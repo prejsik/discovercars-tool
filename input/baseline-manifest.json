@@ -2,18 +2,18 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-11-29T07:53:06.952Z",
-  "workbook_sha256": "49659a008e97be086cbdf63ec5269bae37b1f593f56b9431b20ed47541d0fb8d",
+  "approved_at": "2026-11-29T08:00:47.849Z",
+  "workbook_sha256": "7d0d61ee997daa36ce8f44d64011ebdaf945ce2438cf84236e3a71dfbe722b5e",
   "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE POA ) 29-Nov-26.xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "aed1336a31af5aef663b8120030cae7c44337f6bfe6e5a7318f33a032d9f9641",
+  "previous_baseline_sha256": "49659a008e97be086cbdf63ec5269bae37b1f593f56b9431b20ed47541d0fb8d",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "49659a008e97be086cbdf63ec5269bae37b1f593f56b9431b20ed47541d0fb8d",
+    "workbook_sha256": "7d0d61ee997daa36ce8f44d64011ebdaf945ce2438cf84236e3a71dfbe722b5e",
     "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE POA ) 29-Nov-26.xlsx"
   },
   "coverage": {
-    "sha256": "49659a008e97be086cbdf63ec5269bae37b1f593f56b9431b20ed47541d0fb8d",
+    "sha256": "7d0d61ee997daa36ce8f44d64011ebdaf945ce2438cf84236e3a71dfbe722b5e",
     "rowCount": 19771,
     "groups": [
       "CDMV",
