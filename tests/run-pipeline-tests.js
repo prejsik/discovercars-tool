@@ -215,7 +215,7 @@ for (const stage of ['pages-site', 'pages-validation', 'pages-configure', 'pages
   assert.equal(recovered.failed, false);
   assert.equal(recovered.recorded, true);
   assert.match(recovered.message, /^DiscoverCars\n/);
-  assert.match(recovered.message, /^Import \(ZIP z GitHuba, wymaga logowania\): https:\/\/example\.test\/excel$/m);
+  assert.match(recovered.message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example\.test\/public\/import\?2$/m);
 
   const exhausted = simulatePublication({ failures: { '1': stage, '2': stage }, runAttempt: '2', artifacts: first.artifacts });
   assert.deepEqual(exhausted.attempts, ['1', '2']);
