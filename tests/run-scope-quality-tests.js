@@ -254,7 +254,7 @@ test("partial Telegram keeps Excel links and concise nontechnical completion", (
   assert.match(message, /^DiscoverCars\n/);
   assert.match(message, /Dane cenowe uzyskano dla 1\/1 sprawdzeń \(100%\)/);
   assert.match(message, /nie znaleziono lub nie potwierdzono ceny, nie zmieniano stawek/);
-  assert.match(message, /^Import .*https:\/\/example.test\/import-artifact$/m);
+  assert.match(message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example.test\/import.xlsx$/m);
   assert.doesNotMatch(message, /\bAPI\b|\bDOM\b|8012.*4424.*8012/);
   assert(message.length < 4096);
 });

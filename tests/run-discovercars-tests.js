@@ -1520,7 +1520,7 @@ runTest("Telegram success summary reports actual Excel changes instead of candid
     "Zmiany w Excelu: 0 podwyżek i 6 obniżek stawek.",
     "Średnia obniżka względem bazy: 33,16 PLN/dobę.",
     "",
-    "Import (ZIP z GitHuba, wymaga logowania): https://example.test/import-artifact",
+    "Import (XLSX, najnowszy opublikowany plik): https://example.test/import.xlsx",
     "Panel: https://discovercars-rules-panel.bartek-prejs.workers.dev/?view=prices",
     "Uzasadnienie: Stawki w Excelu → wybierz pozycję → Dlaczego?"
   ].join("\n"));
@@ -1786,7 +1786,7 @@ runTest("Telegram degraded summary keeps safe Excel links without generic warnin
   assert.match(message, /^DiscoverCars\n/);
   assert.doesNotMatch(message, /GOTOWE Z OSTRZEŻENIAMI/);
   assert.doesNotMatch(message, /Ostrzeżenia:/);
-  assert.match(message, /^Import \(ZIP z GitHuba, wymaga logowania\): https:\/\/example\.test\/import-artifact$/m);
+  assert.match(message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example\.test\/import\.xlsx$/m);
 });
 
 runTest("Telegram links to the import artifact when this run has no Pages links", () => {

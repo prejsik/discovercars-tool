@@ -4,7 +4,6 @@ const { buildTelegramSummary } = require('../src/telegramSummary');
 
 const panel = 'https://discovercars-rules-panel.bartek-prejs.workers.dev';
 const artifact = 'https://github.com/prejsik/discovercars-tool/actions/runs/12345/artifacts/123';
-const digest = 'a'.repeat(64);
 const options = {
   env: {
     QUALITY_STATUS: 'degraded',
@@ -13,28 +12,25 @@ const options = {
     PAGES_EXCEL_URL: 'https://example.test/latest-excel/rates-import-ready.xlsx',
     EXCEL_ARTIFACT_URL: artifact
   },
-  manifest: { run_id: '12345', excel_files: { 'rates-import-ready.xlsx': digest } },
   excelAvailable: true
 };
 
 const links = message => message.match(/https:\/\/\S+/g);
 
-test('published message links to a run artifact that survives the next publication', () => {
+test('published message links to the public XLSX on Pages, which needs no login', () => {
   const message = buildTelegramSummary(options);
   assert.deepEqual(links(message), [
-    artifact,
+    options.env.PAGES_EXCEL_URL,
     `${panel}/?view=prices`
   ]);
+  assert.match(message, /^Import \(XLSX, najnowszy opublikowany plik\): /m);
+  assert.doesNotMatch(message, /wymaga logowania/);
   assert.match(message, /Stawki w Excelu.*Dlaczego\?/);
 });
 
-test('a run-bound direct download is available when neither artifact was uploaded', () => {
-  const message = buildTelegramSummary({ ...options, env: { ...options.env, EXCEL_ARTIFACT_URL: '' } });
-  assert.deepEqual(links(message), [
-    `${panel}/api/report/file?kind=import&runId=12345&sha256=${digest}`,
-    `${panel}/?view=prices`
-  ]);
-  assert.match(message, /do następnej publikacji/);
+test('the public XLSX is used even when the artifact upload is missing', () => {
+  const message = buildTelegramSummary({ ...options, env: { ...options.env, EXCEL_ARTIFACT_URL: '', ARTIFACT_URL: '' } });
+  assert.deepEqual(links(message), [options.env.PAGES_EXCEL_URL, `${panel}/?view=prices`]);
 });
 
 test('unpublished runs link the artifact and this run’s panel diagnostics in the same message', () => {
@@ -48,14 +44,6 @@ test('unpublished runs link the artifact and this run’s panel diagnostics in t
     assert.deepEqual(links(message), [artifact, `${panel}/?view=results&runId=12345`]);
     assert.match(message, /^Import \(ZIP z GitHuba, wymaga logowania\): /m);
     assert.match(message, /Panel nie pokazuje uzasadnień z tego przebiegu/);
-  }
-});
-
-test('a missing or mismatched manifest blocks direct download', () => {
-  for (const manifest of [null, { ...options.manifest, run_id: '99999' }]) {
-    const message = buildTelegramSummary({ ...options, manifest, env: { ...options.env, EXCEL_ARTIFACT_URL: '' } });
-    assert.doesNotMatch(message, /^Import/m);
-    assert.doesNotMatch(message, /latest-excel|api\/report\/file/);
   }
 });
 

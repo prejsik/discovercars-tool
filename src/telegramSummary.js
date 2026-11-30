@@ -254,13 +254,6 @@ function resolveQualityStatus(env, quality = {}) {
     ? "failure" : quality.status || env.QUALITY_STATUS || "failure";
 }
 
-/** Returns a download URL checked against the run and checksum by the panel. */
-function publishedImportUrl(runId, manifest) {
-  const digest = manifest?.excel_files?.["rates-import-ready.xlsx"];
-  if (!/^\d+$/.test(runId) || String(manifest?.run_id) !== runId || !/^[a-f0-9]{64}$/.test(digest || "")) return "";
-  return `${PANEL_ORIGIN}/api/report/file?kind=import&runId=${runId}&sha256=${digest}`;
-}
-
 function buildTelegramSummary(options = {}) {
   const env = options.env || process.env;
   const runId = String(env.GITHUB_RUN_ID || String(env.RUN_URL || '').match(/^https:\/\/github\.com\/prejsik\/discovercars-tool\/actions\/runs\/(\d+)$/)?.[1] || '');
@@ -286,10 +279,11 @@ function buildTelegramSummary(options = {}) {
   const excelReady = qualityStatus !== "failure" && options.excelAvailable !== false;
   const pagesPublicationFailed = env.PAGES_PUBLICATION_FAILED === "true";
   const excelPublished = excelReady && !pagesPublicationFailed && Boolean(env.PAGES_EXCEL_URL);
-  const artifactImport = excelReady ? env.EXCEL_ARTIFACT_URL || env.ARTIFACT_URL : "";
-  const directImport = !artifactImport && excelPublished ? publishedImportUrl(runId, options.manifest) : "";
-  const importLine = artifactImport ? `Import (ZIP z GitHuba, wymaga logowania): ${artifactImport}`
-    : directImport ? `Import (XLSX, do następnej publikacji): ${directImport}` : "";
+  // Public GitHub Pages XLSX first (no login); the GitHub artifact ZIP needs a login, so it is only a fallback.
+  const publicImport = excelPublished ? env.PAGES_EXCEL_URL : "";
+  const artifactImport = !publicImport && excelReady ? env.EXCEL_ARTIFACT_URL || env.ARTIFACT_URL : "";
+  const importLine = publicImport ? `Import (XLSX, najnowszy opublikowany plik): ${publicImport}`
+    : artifactImport ? `Import (ZIP z GitHuba, wymaga logowania): ${artifactImport}` : "";
   const panelLines = excelPublished
     ? [`Panel: ${PANEL_ORIGIN}/?view=prices`, "Uzasadnienie: Stawki w Excelu → wybierz pozycję → Dlaczego?"]
     : [`Panel: ${diagnosticsUrl}`, ...(importLine ? ["Panel nie pokazuje uzasadnień z tego przebiegu."] : [])];
@@ -410,7 +404,6 @@ function telegramOptionsFromFiles(env = process.env) {
     recommendationWorkload: safeReadJson(path.join(outputDir, "recommendation-workload.json")),
     results: safeReadJson(path.join(outputDir, "results-latest.json")),
     expectedScope: safeReadJson(path.join(outputDir, "scrape-scope.json")),
-    manifest: safeReadJson(path.join(outputDir, "run-manifest.json")),
     reportAvailable: fs.existsSync(path.join(outputDir, "report.html")),
     excelAvailable: fs.existsSync(path.join(outputDir, "rates-import-ready.xlsx"))
       && fs.existsSync(path.join(outputDir, "rates-updated.xlsx"))
