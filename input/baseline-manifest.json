@@ -2,19 +2,19 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-01T07:43:58.348Z",
-  "workbook_sha256": "d2e5521a9739ffc46a7174927b7261481f906620db6082d886edd9a4c5d0715a",
-  "source_filename": "rates-import-ready-2026-12-01--2027-01-14-run-46469724783.xlsx",
+  "approved_at": "2026-12-01T08:10:23.805Z",
+  "workbook_sha256": "6c7d60f72506f5e663020725b2986d89af51d0d9f84a08700beb41441496e1e3",
+  "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 01-Dec-26 (1).xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "7d0d61ee997daa36ce8f44d64011ebdaf945ce2438cf84236e3a71dfbe722b5e",
+  "previous_baseline_sha256": "d2e5521a9739ffc46a7174927b7261481f906620db6082d886edd9a4c5d0715a",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "d2e5521a9739ffc46a7174927b7261481f906620db6082d886edd9a4c5d0715a",
-    "source_filename": "rates-import-ready-2026-12-01--2027-01-14-run-46469724783.xlsx"
+    "workbook_sha256": "6c7d60f72506f5e663020725b2986d89af51d0d9f84a08700beb41441496e1e3",
+    "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 01-Dec-26 (1).xlsx"
   },
   "coverage": {
-    "sha256": "d2e5521a9739ffc46a7174927b7261481f906620db6082d886edd9a4c5d0715a",
-    "rowCount": 18459,
+    "sha256": "6c7d60f72506f5e663020725b2986d89af51d0d9f84a08700beb41441496e1e3",
+    "rowCount": 19771,
     "groups": [
       "CDMV",
       "CFAV",
@@ -798,7 +798,7 @@
       "SWAV/ZAK1",
       "SWAV/ZLLO"
     ],
-    "firstDate": "2026-12-01",
+    "firstDate": "2026-11-27",
     "lastDate": "2027-12-31"
   },
   "note": "Baseline selected and approved in the authenticated director panel. Original workbook bytes preserved. Shared by both scheduled runs. Broker markup is not recalibrated."
