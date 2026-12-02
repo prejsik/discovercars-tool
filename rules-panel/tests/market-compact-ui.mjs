@@ -52,6 +52,17 @@ try {
    const totals=await page.locator('.map-total').allTextContents();verify('filter uses map problems',()=>assert.ok(totals.length<25&&totals.every(t=>Number(t)>0)));
    await page.getByRole('combobox',{name:'Pokaż',exact:true}).selectOption('all');
    assert.equal(reads.length,mapReads,'Map filtering does not make API requests');
+   const airports=fixture.locations.filter(l=>l.kind==='airport').length;
+   await page.locator('.map-location-filter summary').click();
+   await page.getByRole('button',{name:'Tylko: lotniska',exact:true}).click();
+   assert.equal(await page.locator('.attention-map tbody tr').count(),airports,'Airport shortcut narrows the map');
+   assert.equal((await page.locator('.map-location-filter summary').textContent()),`Lotniska (${airports})`);
+   await page.getByRole('checkbox',{name:/Kraków · Lotnisko/}).uncheck();
+   assert.equal(await page.locator('.attention-map tbody tr').count(),airports-1,'Single branch can be removed');
+   await page.getByRole('button',{name:'Wszystkie oddziały',exact:true}).click();
+   await page.locator('.map-location-filter summary').click();
+   assert.equal(await page.locator('.attention-map tbody tr').count(),25,'Reset shows all branches');
+   assert.equal(reads.length,mapReads,'Branch filter does not make API requests');
   }
   await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
   await page.locator('#band-day-2026-11-04 .band-cell').nth(1).getByText('63,00',{exact:true}).waitFor();

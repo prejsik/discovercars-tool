@@ -6,14 +6,20 @@ import {locationLabel} from './operations.mjs';
 import {groupedLocations} from './panel-format.mjs';
 import {weekdayDate} from './visual-format.mjs';
 
-export function TopOneLocations({values,locations,selected,onChange}) {
+/** Multi-select of branches grouped into airports / other; `selected` null means all. Used by the market map and Top1. */
+export function LocationPicker({values,locations,selected,onChange}) {
  const groups=groupedLocations(values,locations);
  const visible=selected?.filter(value=>values.includes(value))??values;
+ const same=items=>items.length===visible.length&&items.every(item=>visible.includes(item.value));
+ const matched=groups.find(group=>groups.length>1&&same(group.items));
+ const choice=visible.length===values.length?'wszystkie oddziały':matched?`${matched.label.toLowerCase()} (${visible.length})`:`oddziały (${visible.length})`;
+ const summary=choice[0].toUpperCase()+choice.slice(1);
  return <details className="top-one-locations">
-  <summary>{visible.length===values.length?'Wszystkie oddziały':`Oddziały (${visible.length})`}</summary>
+  <summary>{summary}</summary>
   <div className="top-one-options">
    <div className="top-one-option-actions">
     <button type="button" className="text-button" onClick={()=>onChange(null)}>Wszystkie oddziały</button>
+    {groups.length>1&&groups.map(group=><button type="button" key={group.label} className="text-button" aria-pressed={matched===group} onClick={()=>onChange(group.items.map(item=>item.value))}>Tylko: {group.label.toLowerCase()}</button>)}
     <button type="button" className="text-button" onClick={()=>onChange([])}>Wyczyść wybór</button>
    </div>
    {groups.map(group=><fieldset key={group.label}>
