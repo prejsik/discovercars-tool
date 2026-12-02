@@ -33,7 +33,7 @@ runs:
 
         page_base="${PAGE_URL%/}"
         # Copies one file of the live site into the staging tree; returns 1 when it cannot be read.
-        # curl retries transient errors (HTTP 5xx, timeouts) for up to ~2 minutes before giving up.
+        # curl retries transient errors (HTTP 5xx, timeouts) every 10 s for up to ~2 minutes before giving up.
         preserve_file() {
           local rel_path="$1"
           local destination="pages/$rel_path"
@@ -42,7 +42,7 @@ runs:
           fi
           mkdir -p "$(dirname "$destination")"
           local status
-          status=$(curl --silent --show-error --location --retry 4 --retry-delay 10 --retry-connrefused \
+          status=$(curl --silent --show-error --location --retry 12 --retry-delay 10 --retry-connrefused \
             --retry-max-time 120 --max-time 45 \
             --header "Cache-Control: no-cache" --write-out "%{http_code}" \
             "$page_base/$rel_path?publication=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${PAGES_PUBLICATION_TRY}" --output "$destination") || {
@@ -94,6 +94,11 @@ runs:
           rates-updated.xlsx rates-import-ready.xlsx quality-alerts.json run-manifest.json run-log.txt; do
           preserve_file "latest-smoke/$rel_path" || { smoke_preserved=false; break; }
         done
+        # A readable but incomplete old bundle (e.g. a 404 manifest) would fail the whole-site validation later.
+        if [[ "$smoke_preserved" == "true" && "$RUN_TYPE" == "full" ]] \
+          && ! node src/publicationPolicy.js --validate-bundle=pages/latest-smoke; then
+          smoke_preserved=false
+        fi
         if [[ "$smoke_preserved" != "true" ]]; then
           if [[ "$RUN_TYPE" == "full" ]]; then
             echo "::warning::Could not preserve the old smoke report; publishing the full run without latest-smoke."

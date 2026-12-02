@@ -54,6 +54,9 @@ test('requiredPackage accepts only the named rate package in A1',async()=>{
   await assert.rejects(inspectBaseline(titled('Rental rates for packages: INCLUSIVE POA'),documents,{requiredPackage:'INCLUSIVE FP'}),
     error=>error.status===422&&/INCLUSIVE FP/.test(error.message)&&/INCLUSIVE POA/.test(error.message));
   await assert.rejects(inspectBaseline(fixture(),documents,{requiredPackage:'INCLUSIVE FP'}),/\(pusta\)/);
+  await assert.rejects(inspectBaseline(titled('Rental rates for packages: INCLUSIVE FP, INCLUSIVE POA'),documents,{requiredPackage:'INCLUSIVE FP'}),/INCLUSIVE POA/);
+  const poaWithOtherErrors=fixture(text=>text.replace('<sheetData>',`<sheetData><row r="1">${cell('A1','Rental rates for packages: INCLUSIVE POA')}</row>`).replace('>CDMV<','>HACK<'));
+  await assert.rejects(inspectBaseline(poaWithOtherErrors,documents,{requiredPackage:'INCLUSIVE FP'}),/To nie jest cennik pakietu INCLUSIVE FP/);
   assert.equal((await inspectBaseline(fixture(),documents)).rowCount,2,'stored baselines are inspected without the package check');
 });
 test('rejects macros, non-xlsx inputs and corrupt zip',async()=>{

@@ -45,7 +45,7 @@ export function decodeBaseline(input) {
 
 /**
  * Validates a rate workbook and returns its coverage summary.
- * `requiredPackage` (e.g. 'INCLUSIVE FP') rejects a workbook whose A1 title names another rate package;
+ * `requiredPackage` (e.g. 'INCLUSIVE FP') rejects a workbook whose A1 title (`...packages: <name>`) names another package;
  * pass it only for a newly uploaded file, so a stored baseline can always be replaced.
  */
 export async function inspectBaseline(bytes, documents, { allowUnknownZones = false, requiredPackage } = {}) {
@@ -121,9 +121,17 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
   const headers = ['Group', 'Description', 'Rate code', 'Zone', 'Booking start date', 'Booking end date', 'Pickup start date', 'Pickup end date', ...Array(6).fill('Per day')];
   const minimums = [1, 2, 3, 5, 8, 21]; const maximums = [1, 2, 4, 7, 20, 35];
   let row = {}; let rowDateStyles = {}; let rowNumber; let cell; let type; let style; let value = ''; let capture = false; let formula = false;
-  let rowCount = 0; let firstDate; let lastDate; let previousRow = 0; const seenHeaders = new Set(); let packageTitle = '';
+  let rowCount = 0; let firstDate; let lastDate; let previousRow = 0; const seenHeaders = new Set(); let packageTitle = ''; let packageChecked = !requiredPackage;
+  // A1 reads "Rental rates for packages: INCLUSIVE FP"; checked before any row so a wrong package names itself.
+  const checkPackage = () => {
+    packageChecked = true;
+    if (packageTitle.replace(/^.*:/, '').trim().toUpperCase() !== requiredPackage.toUpperCase()) {
+      fail(`To nie jest cennik pakietu ${requiredPackage}. Komorka A1: "${packageTitle || '(pusta)'}". Wybierz plik ${requiredPackage}.`);
+    }
+  };
   const consumeRow = () => {
     if (rowNumber === 1) packageTitle = clean(row.A);
+    else if (!packageChecked) checkPackage();
     if ([2, 3, 4].includes(rowNumber)) {
       seenHeaders.add(rowNumber);
       if (rowNumber === 4 && headers.some((header, index) => clean(row[String.fromCharCode(65 + index)]) !== header)) fail('Uklad kolumn nie odpowiada plikowi importowemu (A-N).');
@@ -172,9 +180,7 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
     },
   });
   if (!rowCount || seenHeaders.size !== 3) fail('Brak kompletnych naglowkow lub stawek w Sheet1.');
-  if (requiredPackage && !packageTitle.toUpperCase().includes(requiredPackage)) {
-    fail(`To nie jest cennik pakietu ${requiredPackage}. Komorka A1: "${packageTitle || '(pusta)'}". Wybierz plik ${requiredPackage}.`);
-  }
+  if (!packageChecked) checkPackage();
   const missing = [...expectedGroups.filter(group => !groups.has(group)), ...expectedZones.filter(zone => !zones.has(zone))];
   if (missing.length) fail(`Brakuje klas/lokalizacji: ${missing.join(', ')}.`);
   const digest = await crypto.subtle.digest('SHA-256', bytes);

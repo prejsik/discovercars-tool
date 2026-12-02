@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildTelegramSummary } = require('../src/telegramSummary');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { buildTelegramSummary, buildTelegramSummaryFromFiles } = require('../src/telegramSummary');
 
 const panel = 'https://discovercars-rules-panel.bartek-prejs.workers.dev';
 const artifact = 'https://github.com/prejsik/discovercars-tool/actions/runs/12345/artifacts/123';
@@ -73,4 +76,16 @@ test('an import computed on an older baseline is withheld instead of linked', ()
       assert.doesNotMatch(message, /Import gotowy/);
     }
   }
+});
+
+test('the CLI reads the run baseline from run-manifest.json in OUTPUT_DIR', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-baseline-'));
+  try {
+    const run = 'c'.repeat(64);
+    fs.writeFileSync(path.join(directory, 'run-manifest.json'), JSON.stringify({ baseline: { workbook_sha256: run } }));
+    for (const file of ['report.html', 'rates-import-ready.xlsx', 'rates-updated.xlsx']) fs.writeFileSync(path.join(directory, file), 'x');
+    const env = { ...options.env, OUTPUT_DIR: directory };
+    assert.match(buildTelegramSummaryFromFiles({ ...env, CURRENT_BASELINE_SHA256: run }), /^Import \(XLSX/m);
+    assert.match(buildTelegramSummaryFromFiles({ ...env, CURRENT_BASELINE_SHA256: 'd'.repeat(64) }), /^Import wstrzymany: baza cennika/m);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

@@ -19,7 +19,8 @@ def check_rate_package(workbook_path: Path, worksheet: str = "Sheet1") -> str:
         title = str(book[worksheet]["A1"].value or "").strip()
     finally:
         book.close()
-    if BASELINE_PACKAGE not in title.upper():
+    # A1 reads "Rental rates for packages: INCLUSIVE FP"; the name after the colon must match exactly.
+    if title.rsplit(":", 1)[-1].strip().upper() != BASELINE_PACKAGE:
         raise ValueError(f"Baseline is not the {BASELINE_PACKAGE} rate package (A1: {title or '(empty)'})")
     return title
 

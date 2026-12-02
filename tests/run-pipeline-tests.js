@@ -355,7 +355,7 @@ try {
 
 let publicationCases = 0;
 function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '500', candidateMissing, invalidDigest,
-  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, runType = 'full', verify }) {
+  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, runType = 'full', remoteFiles = {}, verify }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-publish-'));
   const write = (file, value) => {
     const target = path.join(directory, file);
@@ -401,7 +401,8 @@ function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '5
     }\n`;
     let script = publicationAction.runs.steps.find(step => step.id === 'pages-site').run;
     script = script.replace('node src/publicResults.js output/results-latest.json output/results-public.json', 'cp output/results-latest.json output/results-public.json')
-      .replace('node src/publicationPolicy.js', `node "${path.join(root, 'src/publicationPolicy.js').replaceAll('\\', '/')}"`);
+      .replaceAll('node src/publicationPolicy.js', `node "${path.join(root, 'src/publicationPolicy.js').replaceAll('\\', '/')}"`);
+    for (const [file, value] of Object.entries(remoteFiles)) write(`remote/${file}`, value);
     if (qualityStatus === 'failure') script = pipeline.jobs.assemble.steps.find(step => step.name === 'Withhold unvalidated workbooks').run + '\n' + script;
     script += `\nnode "${path.join(root, 'src/publicationPolicy.js').replaceAll('\\', '/')}" --validate-only=pages\n`;
     const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
@@ -457,6 +458,17 @@ checkPublication({
     assert.equal(exists('pages/latest-smoke'), false);
     assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), 'new');
     assert.match(read('actions-output'), /excel_url=/);
+  }
+});
+// An old smoke report whose manifest answers 404 is incomplete; a full run drops it instead of failing validation.
+checkPublication({
+  reportTime: '2026-10-01T06:00:00Z', excelTime: '2026-10-01T06:00:00Z',
+  remoteFiles: { 'latest-smoke/report.html': 'old-smoke', 'latest-smoke/results-latest.json': '{}' },
+  verify({ result, read, exists }) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /::warning::.*without latest-smoke/);
+    assert.equal(exists('pages/latest-smoke'), false);
+    assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), 'new');
   }
 });
 checkPublication({

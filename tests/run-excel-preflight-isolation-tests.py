@@ -101,6 +101,15 @@ class ProductionValidationTests(unittest.TestCase):
         book.close()
         with self.assertRaisesRegex(ValueError, "INCLUSIVE FP.*INCLUSIVE POA"):
             self.validate(self.config_path, poa)
+        from tools.validate_excel_inputs import check_rate_package
+        book = engine.openpyxl.Workbook()
+        book.active.title = "Sheet1"
+        book["Sheet1"]["A1"] = "Rental rates for packages: INCLUSIVE FP, INCLUSIVE POA"
+        mixed = self.directory / "mixed.xlsx"
+        book.save(mixed)
+        book.close()
+        with self.assertRaisesRegex(ValueError, "INCLUSIVE POA"):
+            check_rate_package(mixed)
         self.assertEqual(self.validate(self.config_path, self.base)["rate_package"],
                          "Rental rates for packages: INCLUSIVE FP")
 
