@@ -79,6 +79,16 @@ try {
  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Warsaw Downtown');
  assert.match(await list.innerText(),/Brak scenariuszy/);
  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('*');
+ await page.locator('.map-location-filter summary').click();
+ await page.locator('.map-location-filter').getByRole('checkbox',{name:/Warszawa · Miasto/}).uncheck();
+ await page.locator('.map-location-filter summary').click();
+ await list.getByRole('button',{name:/Sprawdź scenariusz/}).first().click();
+ await page.getByRole('dialog').waitFor();await page.waitForTimeout(300);
+ assert.equal(await page.getByRole('dialog').isVisible(),true,'Branch filter keeps a reserve scenario open');
+ await page.getByRole('button',{name:'Zamknij szczegóły',exact:true}).click();
+ await page.locator('.map-location-filter summary').click();
+ await page.getByRole('button',{name:'Wszystkie oddziały',exact:true}).click();
+ await page.locator('.map-location-filter summary').click();
  await mkdir('../output/playwright/reserve-drilldown',{recursive:true});
  for(const width of [1440,1024,390,320]){
   await page.setViewportSize({width,height:1000});

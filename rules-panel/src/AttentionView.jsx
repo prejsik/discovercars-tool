@@ -22,9 +22,11 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
  const picked=useMemo(()=>mapLocations===null?map:map.filter(branch=>mapLocations.includes(branch.location)),[map,mapLocations]);
  const visibleMap=reason==='all'?picked:picked.filter(branch=>branch.cells.some(cell=>cell.problem));
  const navigation=picked.some(item=>item.location===location)?picked:map;
+ // Stable reference: ReserveScenarios resets paging and selection whenever its rows change.
+ const reserveRows=useMemo(()=>location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location)),[rows,location,mapLocations]);
  function openBranch(name,date=''){setLocation(name);setHighlight(date);}
  const position=navigation.findIndex(item=>item.location===location),summary=branches.find(item=>item.location===location);
- if(reason==='reserve')return <ReserveScenarios rows={location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location))} location={location} onSelect={onSelect}/>;
+ if(reason==='reserve')return <ReserveScenarios rows={reserveRows} location={location} onSelect={onSelect}/>;
  return <section className="attention-view" aria-label="Przegląd oddziałów">
  {location?<header className="branch-header"><div className="branch-breadcrumb">
   <button className="text-button branch-back" aria-label="Wszystkie oddziały ›" onClick={()=>setLocation('')}><span>Wszystkie oddziały ›</span><span className="mobile-back-label">Oddziały ›</span></button>
