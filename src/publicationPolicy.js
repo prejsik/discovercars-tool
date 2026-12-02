@@ -62,6 +62,10 @@ function runCli(argv = process.argv.slice(2), env = process.env) {
       validatePublicationBundle(path.join(root, directory), directory === 'latest-excel' ? 'excel' : 'report');
     }
   };
+  if (args['validate-bundle']) {
+    validatePublicationBundle(args['validate-bundle'], 'report');
+    return { valid: true };
+  }
   if (args['validate-only']) {
     validateSite(args['validate-only']);
     return { valid: true };

@@ -5,14 +5,14 @@ import { zipSync, strToU8 } from 'fflate';
 import { processBaseline } from '../server/baseline-onboarding-service.mjs';
 import { inspectBaseline } from '../server/baseline.mjs';
 
-function workbook(zones) {
+function workbook(zones, title = 'Rental rates for packages: INCLUSIVE FP') {
   const headers = ['Group','Description','Rate code','Zone','Booking start date','Booking end date','Pickup start date','Pickup end date',...Array(6).fill('Per day')];
   const row = (number, values) => `<row r="${number}">${values.map((value,i) => `<c r="${String.fromCharCode(65+i)}${number}" t="inlineStr"><is><t>${value}</t></is></c>`).join('')}</row>`;
   return zipSync(Object.fromEntries(Object.entries({
     '[Content_Types].xml':'<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
     'xl/workbook.xml':'<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" r:id="rId1"/></sheets></workbook>',
     'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/></Relationships>',
-    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${row(2,['Min days','','','','Date format:','','','',1,2,3,5,8,21])}${row(3,['Max days','','','','dd-MM-yy','','','',1,2,4,7,20,35])}${row(4,headers)}${zones.map((entry,i)=>row(i+5,[...(Array.isArray(entry)?[entry[0],'','',entry[1]]:['CDMV','','',entry]),'01-01-26','31-12-27','31-10-26','31-12-27',500,500,500,500,500,500])).join('')}</sheetData></worksheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${row(1,[title])}${row(2,['Min days','','','','Date format:','','','',1,2,3,5,8,21])}${row(3,['Max days','','','','dd-MM-yy','','','',1,2,4,7,20,35])}${row(4,headers)}${zones.map((entry,i)=>row(i+5,[...(Array.isArray(entry)?[entry[0],'','',entry[1]]:['CDMV','','',entry]),'01-01-26','31-12-27','31-10-26','31-12-27',500,500,500,500,500,500])).join('')}</sheetData></worksheet>`,
   }).map(([name, value]) => [name, strToU8(value)])));
 }
 
@@ -158,4 +158,14 @@ test('unchanged coverage reports no removed pairs and publishes without confirma
   await processBaseline({ ...ctx, publish: true, input: { ...input, sourceRevision: check.sourceRevision,
     previousSha256: check.previousSha256, checkedSha256: check.summary.sha256 } });
   assert.deepEqual(ctx.writes[0].removedPairs, []);
+});
+
+test('a workbook of another rate package (POA) cannot be checked or published as the FP baseline', async () => {
+  const ctx = await setup();
+  const input = { ...ctx.input, content: Buffer.from(workbook(['WALO'], 'Rental rates for packages: INCLUSIVE POA')).toString('base64') };
+  for (const publish of [false, true]) {
+    await assert.rejects(processBaseline({ ...ctx, input, publish, actor: 'director@example.com' }),
+      error => error.status === 422 && /INCLUSIVE FP/.test(error.message));
+  }
+  assert.equal(ctx.writes.length, 0);
 });

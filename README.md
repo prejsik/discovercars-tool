@@ -143,6 +143,10 @@ Uwaga: GitHub Pages moze nie byc dostepne dla prywatnego repozytorium na niektor
 
 Telegram wysyła jedną wiadomość ze statusem i dwoma linkami, gdy import jest gotowy. **Import** prowadzi wprost do pliku XLSX na GitHub Pages, bez logowania. Pod tym adresem zawsze leży najnowszy opublikowany import, więc link ze starszej wiadomości pobierze plik z nowszego przebiegu. **Panel** prowadzi do cen i rynku. Powód zmiany stawki znajdziesz w „Stawki w Excelu” po wybraniu oddziału, klasy i długości najmu oraz kliknięciu „Dlaczego?” przy dacie.
 
+Gdy dyrektor zmieni bazę cennika w trakcie przebiegu, plik importu powstaje na starszej bazie i zawiera jej stawki. Wiadomość nie podaje wtedy linku, tylko „Import wstrzymany”, bo import cofnąłby nowe zmiany w stawkach; następny przebieg policzy już nową bazę. Ten sam komunikat pojawia się, gdy nie da się odczytać bazy z `main`.
+
+Publikacja na Pages kopiuje dotychczasowe pliki strony; chwilowe błędy serwera ponawia przez ok. 2 minuty, a druga próba całej publikacji startuje po 2 minutach. Pełny przebieg nie potrzebuje starego raportu `latest-smoke`: gdy nie da się go pobrać, publikuje bez niego (z ostrzeżeniem) zamiast przerywać.
+
 Jeśli import z tego przebiegu nie trafił na Pages, wiadomość podaje paczkę ZIP z GitHuba (wymaga zalogowania, dostępna przez 14 dni), a panel otwiera diagnostykę przebiegu. Uzasadnienia w widoku cen dotyczą opublikowanych danych. Przy blokadzie jakości lub braku dostępnego importu wiadomość podaje powód. Arkusz rekomendacji jest nadal tworzony jako źródło uzasadnień w panelu.
 
 Status `failure` blokuje publikacje nowego Excela. Raport diagnostyczny i artefakty sa nadal publikowane, jesli ich wygenerowanie bylo mozliwe, a bramka jakosci oznacza run jako nieudany. Zapasowy cron nie powtarza takiego slotu; publikacje mozna ponowic w GitHub Actions przyciskiem `Re-run failed jobs`, bez ponownego scrapowania.
