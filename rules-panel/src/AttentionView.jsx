@@ -6,7 +6,7 @@ import {validDate,dateRange} from './market-model.mjs';
 import {branchOverview,locationLabel} from './operations.mjs';
 import {BandMatrix} from './BandMatrix.jsx';
 import {ReserveScenarios} from './ReserveScenarios.jsx';
-export function AttentionView({data,onSelect,request,model,workspace,service,calendar,onRules,onExcel,active=true,rulesModel=model,filters,onFilters,band,reason,excelSelection}) {
+export function AttentionView({data,onSelect,request,model,workspace,service,calendar,onRules,onExcel,active=true,rulesModel=model,filters,onFilters,band,reason,excelSelection,mapLocations=null}) {
  const {from,to,transmission}=filters;
  const location=filters.location==='*'?'':filters.location;
  const setLocation=value=>onFilters({location:value||'*'});
@@ -18,21 +18,25 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
 
  const dates=useMemo(()=>rangeValid?dateRange(from,to):[],[from,to,rangeValid]);
  const map=useMemo(()=>buildAttentionMap(rows,dates,band),[rows,dates,band]);
- const visibleMap=reason==='all'?map:map.filter(branch=>branch.cells.some(cell=>cell.problem));
+ // The branch picker narrows the map and branch navigation; an opened branch outside it keeps the full list.
+ const picked=useMemo(()=>mapLocations===null?map:map.filter(branch=>mapLocations.includes(branch.location)),[map,mapLocations]);
+ const visibleMap=reason==='all'?picked:picked.filter(branch=>branch.cells.some(cell=>cell.problem));
+ const navigation=picked.some(item=>item.location===location)?picked:map;
  function openBranch(name,date=''){setLocation(name);setHighlight(date);}
- const position=map.findIndex(item=>item.location===location),summary=branches.find(item=>item.location===location);
- if(reason==='reserve')return <ReserveScenarios rows={rows} location={location} onSelect={onSelect}/>;
+ const position=navigation.findIndex(item=>item.location===location),summary=branches.find(item=>item.location===location);
+ if(reason==='reserve')return <ReserveScenarios rows={location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location))} location={location} onSelect={onSelect}/>;
  return <section className="attention-view" aria-label="Przegląd oddziałów">
  {location?<header className="branch-header"><div className="branch-breadcrumb">
   <button className="text-button branch-back" aria-label="Wszystkie oddziały ›" onClick={()=>setLocation('')}><span>Wszystkie oddziały ›</span><span className="mobile-back-label">Oddziały ›</span></button>
-  <button className="icon-button" title="Poprzedni oddział" aria-label="Poprzedni oddział" disabled={position<=0} onClick={()=>openBranch(map[position-1].location)}><ChevronLeft size={18}/></button>
+  <button className="icon-button" title="Poprzedni oddział" aria-label="Poprzedni oddział" disabled={position<=0} onClick={()=>openBranch(navigation[position-1].location)}><ChevronLeft size={18}/></button>
   <h2 title={locationLabel(location)}>{locationLabel(location)}</h2>
-  <button className="icon-button" title="Następny oddział" aria-label="Następny oddział" disabled={position<0||position>=map.length-1} onClick={()=>openBranch(map[position+1].location)}><ChevronRight size={18}/></button>
-  <span className="branch-position">{position+1} z {map.length}</span>
+  <button className="icon-button" title="Następny oddział" aria-label="Następny oddział" disabled={position<0||position>=navigation.length-1} onClick={()=>openBranch(navigation[position+1].location)}><ChevronRight size={18}/></button>
+  <span className="branch-position">{position+1} z {navigation.length}</span>
  </div>{summary&&<p>{summary.missingDates} dni bez MM · {summary.over} z {summary.comparable} MM droższe &gt;10 · {summary.unavailable} brak danych</p>}</header>:<h2>Przegląd oddziałów</h2>}
  {!rangeValid&&<p role="alert">Początek zakresu musi poprzedzać koniec.</p>}
  {!location?<AttentionMap branches={visibleMap} dates={dates} locations={data?.locations??[]} events={calendar?.items??[]} onOpen={openBranch}/>:<>{data&&<BandMatrix group={excelSelection.group} zone={excelSelection.zone} activeView={active} rulesModel={rulesModel} data={data} rows={rows.filter(r=>r.location===location)} dates={dates} location={location} transmission={transmission} model={model} workspace={workspace} service={service} onSelect={onSelect} highlight={highlight} onRules={onRules} onExcel={onExcel}/>}</>}
  {!rows.length&&<p>Brak danych w wybranym zakresie.</p>}
- {!location&&rows.length>0&&reason==='problems'&&!visibleMap.length&&<p>Brak oddziałów z problemami w wybranym paśmie.</p>}
+ {!location&&rows.length>0&&!picked.length&&<p>Wybierz co najmniej jeden oddział.</p>}
+ {!location&&rows.length>0&&picked.length>0&&reason==='problems'&&!visibleMap.length&&<p>Brak oddziałów z problemami w wybranym paśmie.</p>}
  </section>;
 }
