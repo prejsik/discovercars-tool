@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "approvalId": "249bd45c-d953-403b-b361-c92a0db53282",
-  "draftRevision": "c119f56e-5cdc-40e6-8f61-24a712c394eb",
-  "approvedAt": "2026-11-27T09:21:41.176Z",
-  "sourceRevision": "f02a78b143dba54ff7ec86de2e432504dd7b0d12",
-  "policyHash": "c280a107fc684ef288114c222d48d48087ad1a31a2507300b19a6ed9ce0576e3",
+  "approvalId": "aad9cde6-3bb0-4fd0-b62e-4063d2ba4d54",
+  "draftRevision": "d3b1732a-06ac-4106-81f9-ee9b5913b1ac",
+  "approvedAt": "2026-12-02T13:29:06.668Z",
+  "sourceRevision": "8236065fe37a5cf2995f1888253ef45840190ca4",
+  "policyHash": "3809bee76f9d90c7d26174fe4ec823e6b6f8fc7a91b6dfe5ee85e099197da953",
   "validation": "policy-and-source"
 }

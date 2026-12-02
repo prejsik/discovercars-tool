@@ -552,6 +552,110 @@
         "maxDays": 35,
         "minimumRatePlnDay": 140,
         "overrideProtected": false
+      },
+      {
+        "groups": [
+          "CDMV",
+          "CFAV",
+          "CGAV",
+          "CWAV",
+          "CWMR",
+          "EDAV",
+          "EDMV",
+          "FVMD",
+          "PDAH",
+          "PDAV",
+          "SWAV"
+        ],
+        "zones": [
+          "PO1",
+          "POLO",
+          "POT"
+        ],
+        "startDate": "2026-12-02",
+        "endDate": "2026-12-04",
+        "minDays": 1,
+        "maxDays": 1,
+        "minimumRatePlnDay": 140,
+        "overrideProtected": false
+      },
+      {
+        "groups": [
+          "CDMV",
+          "CFAV",
+          "CGAV",
+          "CWAV",
+          "CWMR",
+          "EDAV",
+          "EDMV",
+          "FVMD",
+          "PDAH",
+          "PDAV",
+          "SWAV"
+        ],
+        "zones": [
+          "PO1",
+          "POLO",
+          "POT"
+        ],
+        "startDate": "2026-12-02",
+        "endDate": "2026-12-04",
+        "minDays": 2,
+        "maxDays": 2,
+        "minimumRatePlnDay": 135,
+        "overrideProtected": false
+      },
+      {
+        "groups": [
+          "CDMV",
+          "CFAV",
+          "CGAV",
+          "CWAV",
+          "CWMR",
+          "EDAV",
+          "EDMV",
+          "FVMD",
+          "PDAH",
+          "PDAV",
+          "SWAV"
+        ],
+        "zones": [
+          "PO1",
+          "POLO",
+          "POT"
+        ],
+        "startDate": "2026-12-02",
+        "endDate": "2026-12-04",
+        "minDays": 3,
+        "maxDays": 4,
+        "minimumRatePlnDay": 135,
+        "overrideProtected": false
+      },
+      {
+        "groups": [
+          "CDMV",
+          "CFAV",
+          "CGAV",
+          "CWAV",
+          "CWMR",
+          "EDAV",
+          "EDMV",
+          "FVMD",
+          "PDAH",
+          "PDAV",
+          "SWAV"
+        ],
+        "zones": [
+          "PO1",
+          "POLO",
+          "POT"
+        ],
+        "startDate": "2026-12-02",
+        "endDate": "2026-12-04",
+        "minDays": 5,
+        "maxDays": 7,
+        "minimumRatePlnDay": 135,
+        "overrideProtected": false
       }
     ],
     "bestAvailableRank": true,
