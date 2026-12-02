@@ -111,3 +111,12 @@ body{background:var(--bg)}.brand-symbol{width:28px;height:28px;background:var(--
 .market-workspace{gap:8px}.shared-market-filters{margin-bottom:0}.market-toolbar .view-tabs{margin-bottom:0}
 .compact-market-source{display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap;margin:0;font-size:12px}.compact-market-source .text-button{min-height:28px;padding:2px 4px;font-size:12px}.source-stale{display:inline-flex;align-items:center;gap:4px;color:#77500b}.attention-view>h2{margin:0}.prices-view .duration-chips{max-width:100%;flex-wrap:wrap}.prices-view .duration-chips button{white-space:normal}
 .baseline-removed ul{margin:8px 0;padding-left:20px}.baseline-removed .baseline-confirm{margin:8px 0 0}
+/* Dense map (variant B, 2026-12): 24px rows and two-line dates so more branches and days fit. */
+.attention-map{border-spacing:1px}.attention-map .map-date{display:block}.attention-map thead th{padding:2px 1px;line-height:1.15}
+.attention-view:not(.top-one-comparison) .attention-map{font-size:11px}
+.attention-view:not(.top-one-comparison) .attention-map .map-cell{height:24px;min-height:24px;min-width:36px;padding:0 1px}
+.attention-view:not(.top-one-comparison) .attention-map th:first-child button{height:24px;min-height:24px}
+.attention-view:not(.top-one-comparison) .attention-map .map-total{padding:0 3px}
+.attention-view:not(.top-one-comparison) .attention-map .partial-missing-dot{width:5px;height:5px;right:2px;top:2px}
+.attention-view:not(.top-one-comparison) .attention-map .map-cell svg{width:10px;height:10px}
+@media(max-width:760px){.attention-view:not(.top-one-comparison) .attention-map th:first-child{min-width:130px;max-width:140px}.attention-view:not(.top-one-comparison) .attention-map th:first-child button{width:130px;max-width:130px}}

@@ -32,7 +32,7 @@ try {
   await page.locator('.attention-map tbody tr').nth(24).waitFor();await page.evaluate(()=>document.fonts.ready);
   await screenshot(`map-${width}`);
   const geometry=await page.locator('.attention-map tbody tr').evaluateAll(rows=>rows.map(e=>e.getBoundingClientRect().height));
-  verify('map rows 36-40px',()=>assert.ok(geometry.every(h=>h>=36&&h<=40),String(geometry)));
+  verify('dense map rows 24-26px',()=>assert.ok(geometry.every(h=>h>=24&&h<=26),String(geometry)));
   const mapBox=await page.locator('.attention-map-scroll').boundingBox();
   verify('map in first viewport',()=>assert.ok(mapBox.y<(width===390?844:1000)-100));
   if(width===1440){const noScroll=await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1);verify('desktop page does not scroll',()=>assert.ok(noScroll));}

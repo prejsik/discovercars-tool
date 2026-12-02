@@ -23,7 +23,7 @@ export function MarketMap({branches,dates,locations,onOpen,renderCell,legend,sum
  const today=warsawToday();
  return <>
   <div ref={viewport} className="attention-map-scroll" tabIndex={0} role="region" aria-label={regionLabel}>
-   <table className="attention-map" aria-label={tableLabel}><thead><tr><th scope="col">Oddział</th>{dates.map(date=><th scope="col" key={date} className={isWeekend(date)?'weekend':''}>{weekdayDate(date,true)}{date===today&&<small>dziś</small>}</th>)}{summaryLabel&&<th scope="col" title={summaryLabel}>Σ</th>}</tr></thead>
+   <table className="attention-map" aria-label={tableLabel}><thead><tr><th scope="col">Oddział</th>{dates.map(date=>{const [day,short]=weekdayDate(date,true).split(' ');return <th scope="col" key={date} className={isWeekend(date)?'weekend':''} title={weekdayDate(date)}><span className="map-date">{day}</span> <span className="map-date">{short}</span>{date===today&&<small>dziś</small>}</th>;})}{summaryLabel&&<th scope="col" title={summaryLabel}>Σ</th>}</tr></thead>
    <tbody>{branches.map(branch=>{
     const zones=locations.find(item=>item.scraper_label===branch.location)?.zones??[];
     return <tr key={branch.location}><th scope="row"><button title={`${locationLabel(branch.location)} · ${zones[0]??''}`} onClick={()=>onOpen(branch.location)}><span className="map-branch-name">{locationLabel(branch.location)}</span> <span className="code">{zones[0]}</span></button></th>
