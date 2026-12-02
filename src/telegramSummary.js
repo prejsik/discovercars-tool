@@ -282,12 +282,22 @@ function buildTelegramSummary(options = {}) {
   // Public GitHub Pages XLSX first (no login); the GitHub artifact ZIP needs a login, so it is only a fallback.
   const publicImport = excelPublished ? env.PAGES_EXCEL_URL : "";
   const artifactImport = !publicImport && excelReady ? env.EXCEL_ARTIFACT_URL || env.ARTIFACT_URL : "";
-  const importLine = publicImport ? `Import (XLSX, najnowszy opublikowany plik): ${publicImport}`
+  // The import file holds every rate of the run's baseline, so importing it after the director replaced
+  // the baseline would revert those edits. The workflow sets CURRENT_BASELINE_SHA256 from main ("unknown" on error).
+  const currentBaseline = env.CURRENT_BASELINE_SHA256;
+  const runBaseline = options.runBaselineSha256 || "";
+  const staleBaseline = excelReady && currentBaseline !== undefined
+    && (currentBaseline === "unknown" || !runBaseline || currentBaseline !== runBaseline);
+  const importLine = staleBaseline
+    ? (currentBaseline === "unknown" || !runBaseline
+      ? "Import wstrzymany: nie udało się potwierdzić, że plik powstał na aktualnej bazie cennika. Nie importuj, poczekaj na następny przebieg."
+      : "Import wstrzymany: baza cennika zmieniła się w trakcie przebiegu, a plik powstał na starszej bazie. Nie importuj, bo cofnąłby zmiany w stawkach. Poczekaj na następny przebieg.")
+    : publicImport ? `Import (XLSX, najnowszy opublikowany plik): ${publicImport}`
     : artifactImport ? `Import (ZIP z GitHuba, wymaga logowania): ${artifactImport}` : "";
   const panelLines = excelPublished
     ? [`Panel: ${PANEL_ORIGIN}/?view=prices`, "Uzasadnienie: Stawki w Excelu → wybierz pozycję → Dlaczego?"]
     : [`Panel: ${diagnosticsUrl}`, ...(importLine ? ["Panel nie pokazuje uzasadnień z tego przebiegu."] : [])];
-  const filesReadyPanelStale = pagesPublicationFailed && Boolean(importLine);
+  const filesReadyPanelStale = pagesPublicationFailed && Boolean(importLine) && !staleBaseline;
   const publicationFailure = qualityStatus !== "failure"
     && (pagesPublicationFailed || !reportAvailable || !reportPublished || !importLine);
   const timeLabel = `${formatDuration(runSeconds)} (scraper ${formatDuration(env.SCRAPER_DURATION_SECONDS)})`;
@@ -396,8 +406,10 @@ function buildTelegramSummary(options = {}) {
 /** Reads the run bundle from OUTPUT_DIR (default `output`) into buildTelegramSummary options. */
 function telegramOptionsFromFiles(env = process.env) {
   const outputDir = path.resolve(env.OUTPUT_DIR || "output");
+  const manifest = safeReadJson(path.join(outputDir, "run-manifest.json"));
   return {
     env,
+    runBaselineSha256: manifest?.baseline?.workbook_sha256 || "",
     recommendations: safeReadJson(path.join(outputDir, "final-pricing-recommendations.json")),
     excelSummary: safeReadJson(path.join(outputDir, "excel-rate-update-summary.json")),
     qualityAlerts: safeReadJson(path.join(outputDir, "quality-alerts.json")),

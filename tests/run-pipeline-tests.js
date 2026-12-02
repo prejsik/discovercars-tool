@@ -355,7 +355,7 @@ try {
 
 let publicationCases = 0;
 function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '500', candidateMissing, invalidDigest,
-  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, verify }) {
+  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, runType = 'full', verify }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-publish-'));
   const write = (file, value) => {
     const target = path.join(directory, file);
@@ -388,7 +388,7 @@ function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '5
       while (( $# )); do
         case "$1" in
           --output) destination="$2"; shift 2 ;;
-          --write-out|--header|--retry|--max-time) shift 2 ;;
+          --write-out|--header|--retry|--retry-delay|--retry-max-time|--max-time) shift 2 ;;
           https:*) url="$1"; shift ;;
           *) shift ;;
         esac
@@ -406,7 +406,7 @@ function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '5
     script += `\nnode "${path.join(root, 'src/publicationPolicy.js').replaceAll('\\', '/')}" --validate-only=pages\n`;
     const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
       cwd: directory, input: fakeCurl + script, encoding: 'utf8', timeout: process.platform === 'win32' ? 120000 : 30000,
-      env: { ...process.env, RUN_TYPE: 'full', PAGE_URL: 'https://example.test/', QUALITY_STATUS: qualityStatus,
+      env: { ...process.env, RUN_TYPE: runType, PAGE_URL: 'https://example.test/', QUALITY_STATUS: qualityStatus,
         GITHUB_OUTPUT: path.join(directory, 'actions-output').replaceAll('\\', '/'), GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1',
         PAGES_PUBLICATION_TRY: previousStaging ? '2' : '1', FAILED_PATH: failedPath || '-', FAILED_STATUS: failedStatus }
     });
@@ -446,9 +446,30 @@ checkPublication({
     assert.match(read('actions-output'), /excel_url=/);
   }
 });
+// 18.11 and 24.11: a 503 on the unused smoke report must not block a full run's import publication.
 checkPublication({
+  reportTime: '2026-10-01T06:00:00Z', excelTime: '2026-10-01T06:00:00Z',
   failedPath: 'latest-smoke/run-manifest.json', failedStatus: '503',
-  verify({ result }) { assert.notEqual(result.status, 0); assert.match(result.stdout, /Could not preserve .*HTTP 503/); }
+  verify({ result, read, exists }) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Could not preserve latest-smoke\/run-manifest\.json \(HTTP 503\)/);
+    assert.match(result.stdout, /::warning::.*without latest-smoke/);
+    assert.equal(exists('pages/latest-smoke'), false);
+    assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), 'new');
+    assert.match(read('actions-output'), /excel_url=/);
+  }
+});
+checkPublication({
+  failedPath: 'latest-smoke/run-manifest.json', failedStatus: '503', runType: 'smoke',
+  verify({ result }) { assert.notEqual(result.status, 0); assert.match(result.stdout, /::error::Could not preserve latest-smoke/); }
+});
+checkPublication({
+  excelTime: '2026-10-01T06:00:00Z', failedPath: 'latest-excel/run-manifest.json', failedStatus: '503',
+  verify({ result, exists }) {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /::error::Could not preserve latest-excel\/run-manifest\.json; keeping the existing site/);
+    assert.equal(exists('pages/latest-excel/rates-import-ready.xlsx'), true, 'nothing was overwritten');
+  }
 });
 checkPublication({
   excelTime: '2026-10-01T06:00:00Z', failedPath: 'latest-excel/rates-import-ready.xlsx', failedStatus: '404',

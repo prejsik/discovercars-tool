@@ -92,6 +92,18 @@ class ProductionValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.validate(self.config_path, self.base)
 
+    def test_baseline_of_another_rate_package_blocks_collection(self):
+        self.write_config([self.rule])
+        book = engine.openpyxl.load_workbook(self.base)
+        book["Sheet1"]["A1"] = "Rental rates for packages: INCLUSIVE POA"
+        poa = self.directory / "poa.xlsx"
+        book.save(poa)
+        book.close()
+        with self.assertRaisesRegex(ValueError, "INCLUSIVE FP.*INCLUSIVE POA"):
+            self.validate(self.config_path, poa)
+        self.assertEqual(self.validate(self.config_path, self.base)["rate_package"],
+                         "Rental rates for packages: INCLUSIVE FP")
+
 
 if __name__ == "__main__":
     unittest.main()

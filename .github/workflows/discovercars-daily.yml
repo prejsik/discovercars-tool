@@ -1017,7 +1017,8 @@ jobs:
       - name: Wait before retrying GitHub Pages publication
         if: steps.pages-first.outcome == 'failure'
         shell: bash
-        run: sleep 15
+        # Pages 503s and deploy artifact lookups recover in minutes, not seconds.
+        run: sleep 120
 
       - name: Retry GitHub Pages publication from the same report bundle
         id: pages-retry
@@ -1051,6 +1052,15 @@ jobs:
             echo "::warning::Telegram secrets are missing; notification skipped."
             exit 0
           fi
+
+          # The import holds every rate of the run's baseline: compare it with the baseline now on main.
+          CURRENT_BASELINE_SHA256=unknown
+          if git fetch --quiet --depth=1 origin main; then
+            CURRENT_BASELINE_SHA256="$(git show FETCH_HEAD:input/baseline-manifest.json \
+              | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).workbook_sha256||'unknown'))")" \
+              || CURRENT_BASELINE_SHA256=unknown
+          fi
+          export CURRENT_BASELINE_SHA256="${CURRENT_BASELINE_SHA256:-unknown}"
 
           message="$(node src/telegramSummary.js)"
 

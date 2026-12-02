@@ -32,24 +32,27 @@ runs:
         node src/publicResults.js output/results-latest.json output/results-public.json
 
         page_base="${PAGE_URL%/}"
+        # Copies one file of the live site into the staging tree; returns 1 when it cannot be read.
+        # curl retries transient errors (HTTP 5xx, timeouts) for up to ~2 minutes before giving up.
         preserve_file() {
           local rel_path="$1"
           local destination="pages/$rel_path"
           if [[ -z "$page_base" ]]; then
-            return
+            return 0
           fi
           mkdir -p "$(dirname "$destination")"
           local status
-          status=$(curl --silent --show-error --location --retry 2 --max-time 45 \
+          status=$(curl --silent --show-error --location --retry 4 --retry-delay 10 --retry-connrefused \
+            --retry-max-time 120 --max-time 45 \
             --header "Cache-Control: no-cache" --write-out "%{http_code}" \
             "$page_base/$rel_path?publication=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${PAGES_PUBLICATION_TRY}" --output "$destination") || {
-            echo "::error::Could not preserve $rel_path; keeping the existing site."
-            exit 1
+            echo "Could not preserve $rel_path."
+            return 1
           }
           case "$status" in
             200) ;;
             404) rm -f "$destination" ;;
-            *) echo "::error::Could not preserve $rel_path (HTTP $status); keeping the existing site."; exit 1 ;;
+            *) echo "Could not preserve $rel_path (HTTP $status)."; return 1 ;;
           esac
         }
 
@@ -81,13 +84,25 @@ runs:
           latest-excel/broker-markup-calibration.json \
           latest-excel/quality-alerts.json \
           latest-excel/run-manifest.json; do
-          preserve_file "$rel_path"
+          preserve_file "$rel_path" || { echo "::error::Could not preserve $rel_path; keeping the existing site."; exit 1; }
         done
 
+        # A full run does not depend on the old smoke report, so a read error drops that report
+        # instead of failing the production publication. Smoke and manual runs publish there and still require it.
+        smoke_preserved=true
         for rel_path in report.html results-latest.json pricing-recommendations.json final-pricing-recommendations.json \
           rates-updated.xlsx rates-import-ready.xlsx quality-alerts.json run-manifest.json run-log.txt; do
-          preserve_file "latest-smoke/$rel_path"
+          preserve_file "latest-smoke/$rel_path" || { smoke_preserved=false; break; }
         done
+        if [[ "$smoke_preserved" != "true" ]]; then
+          if [[ "$RUN_TYPE" == "full" ]]; then
+            echo "::warning::Could not preserve the old smoke report; publishing the full run without latest-smoke."
+            rm -rf pages/latest-smoke
+          else
+            echo "::error::Could not preserve latest-smoke; keeping the existing site."
+            exit 1
+          fi
+        fi
 
         if [[ -d manual-reports ]]; then
           mkdir -p pages/manual-reports

@@ -4,6 +4,8 @@ import { searchDiscovercarsLocations } from './location-search.mjs';
 import { hashJson, PanelError } from './workspace-service.mjs';
 
 const bands = ['1', '2', '3-4', '5-7', '8-20', '21-35'];
+/** Rate package of the director-approved baseline (title in cell A1 of Sheet1). */
+export const BASELINE_PACKAGE = 'INCLUSIVE FP';
 const reject = (status, message) => { throw new PanelError(status, message); };
 
 function options(documents, frozen) {
@@ -29,7 +31,7 @@ export async function processBaseline({ repository, storage, input, actor, publi
   search = searchDiscovercarsLocations, clock = () => new Date() }) {
   const snapshot = await repository.snapshot();
   const bytes = decodeBaseline(input);
-  const discovered = await inspectBaseline(bytes, snapshot.documents, { allowUnknownZones: true });
+  const discovered = await inspectBaseline(bytes, snapshot.documents, { allowUnknownZones: true, requiredPackage: BASELINE_PACKAGE });
   const unknownZones = discovered.unknownZones ?? [];
   const additions = input.locationAdditions ?? [];
   if (!Array.isArray(additions) || additions.length > MAX_LOCATION_ADDITIONS || unknownZones.length > MAX_LOCATION_ADDITIONS) {

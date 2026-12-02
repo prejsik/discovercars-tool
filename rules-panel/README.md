@@ -152,6 +152,13 @@ w DiscoverCars, usuniete dotychczasowe dane albo konflikt wersji nie publikuja
 zadnej czesci zmiany. W jednym pliku mozna skonfigurowac do 12 nowych symboli.
 Wyszukiwarka obsluguje konkretne punkty w Polsce, bez pozycji `all locations`.
 
+## Pakiet cennika
+
+Baza musi byc cennikiem pakietu `INCLUSIVE FP`: komorka A1 arkusza `Sheet1`
+brzmi `Rental rates for packages: INCLUSIVE FP`. Plik innego pakietu (np.
+`INCLUSIVE POA`) panel odrzuca juz przy kontroli i nie zapisuje go jako bazy.
+Te sama kontrole wykonuje `tools/validate_excel_inputs.py` przed startem scrapera.
+
 ## Usuniecie klasy z lokalizacji
 
 Nowa baza nie moze po cichu zgubic pary klasa/lokalizacja (np. `FVMD/GDLO`)

@@ -57,3 +57,20 @@ test('missing or blocked import is never advertised as downloadable', () => {
   assert.match(unavailable, /brak linku do pliku importowego/);
   assert.deepEqual(links(unavailable), [`${panel}/?view=results&runId=12345`]);
 });
+
+test('an import computed on an older baseline is withheld instead of linked', () => {
+  const run = 'a'.repeat(64);
+  const current = { ...options, runBaselineSha256: run, env: { ...options.env, CURRENT_BASELINE_SHA256: run } };
+  assert.deepEqual(links(buildTelegramSummary(current)), [options.env.PAGES_EXCEL_URL, `${panel}/?view=prices`]);
+  for (const [sha, runSha, reason] of [['b'.repeat(64), run, /baza cennika zmieniła się w trakcie przebiegu/],
+    ['unknown', run, /nie udało się potwierdzić/], ['b'.repeat(64), '', /nie udało się potwierdzić/]]) {
+    for (const failed of ['false', 'true']) {
+      const message = buildTelegramSummary({ ...options, runBaselineSha256: runSha,
+        env: { ...options.env, CURRENT_BASELINE_SHA256: sha, PAGES_PUBLICATION_FAILED: failed } });
+      assert.match(message, /^Import wstrzymany: /m);
+      assert.match(message, reason);
+      assert.ok(!message.includes('rates-import-ready.xlsx') && !message.includes(artifact), message);
+      assert.doesNotMatch(message, /Import gotowy/);
+    }
+  }
+});

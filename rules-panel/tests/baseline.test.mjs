@@ -47,6 +47,15 @@ for (const [name,edit] of [
   ['formula',text=>text.replace('<c r="I5"','<c r="I5"').replace('<c r="I5" t="inlineStr">','<c r="I5" t="inlineStr"><f>1+1</f>')],
   ['malformed XML',text=>text.replace('</worksheet>','')],
 ]) test(`rejects ${name}`,async()=>assert.rejects(inspectBaseline(fixture(edit),documents),error=>error.status===422));
+test('requiredPackage accepts only the named rate package in A1',async()=>{
+  const titled=title=>fixture(text=>text.replace('<sheetData>',`<sheetData><row r="1">${cell('A1',title)}</row>`));
+  const summary=await inspectBaseline(titled('Rental rates for packages: INCLUSIVE FP'),documents,{requiredPackage:'INCLUSIVE FP'});
+  assert.equal(summary.rowCount,2);
+  await assert.rejects(inspectBaseline(titled('Rental rates for packages: INCLUSIVE POA'),documents,{requiredPackage:'INCLUSIVE FP'}),
+    error=>error.status===422&&/INCLUSIVE FP/.test(error.message)&&/INCLUSIVE POA/.test(error.message));
+  await assert.rejects(inspectBaseline(fixture(),documents,{requiredPackage:'INCLUSIVE FP'}),/\(pusta\)/);
+  assert.equal((await inspectBaseline(fixture(),documents)).rowCount,2,'stored baselines are inspected without the package check');
+});
 test('rejects macros, non-xlsx inputs and corrupt zip',async()=>{
   await assert.rejects(inspectBaseline(fixture(undefined,{'xl/vbaProject.bin':'macro'}),documents));
   await assert.rejects(inspectBaseline(new Uint8Array([1,2,3]),documents));
