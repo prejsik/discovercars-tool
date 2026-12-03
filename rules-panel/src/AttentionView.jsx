@@ -18,10 +18,10 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
 
  const dates=useMemo(()=>rangeValid?dateRange(from,to):[],[from,to,rangeValid]);
  const map=useMemo(()=>buildAttentionMap(rows,dates,band),[rows,dates,band]);
- // The branch picker narrows the map and branch navigation; an opened branch outside it keeps the full list.
+ // The branch filter narrows the map and prev/next; a branch outside it, or picked alone, steps through all branches.
  const picked=useMemo(()=>mapLocations===null?map:map.filter(branch=>mapLocations.includes(branch.location)),[map,mapLocations]);
  const visibleMap=reason==='all'?picked:picked.filter(branch=>branch.cells.some(cell=>cell.problem));
- const navigation=picked.some(item=>item.location===location)?picked:map;
+ const navigation=picked.length>1&&picked.some(item=>item.location===location)?picked:map;
  // Stable reference: ReserveScenarios resets paging and selection whenever its rows change.
  const reserveRows=useMemo(()=>location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location)),[rows,location,mapLocations]);
  function openBranch(name,date=''){setLocation(name);setHighlight(date);}

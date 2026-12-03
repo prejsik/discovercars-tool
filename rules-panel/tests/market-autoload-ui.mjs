@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '../../node_modules/playwright/index.mjs';
 import { strToU8 } from 'fflate';
 import { loadPriceContext,loadPriceSource } from '../server/reports.mjs';
-import {openMarketFilters} from './market-ui-controls.mjs';
+import {openMarketFilters,chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
 const browser=await chromium.launch({headless:true});const context=await browser.newContext();const page=await context.newPage();
 const errors=[];page.on('pageerror',error=>errors.push(error.message));const writes=[];page.on('request',r=>{if(r.method()==='POST')writes.push(r.url());});
@@ -46,7 +46,7 @@ try {
   await page.locator('.attention-map tbody tr').nth(24).waitFor({timeout:60000});
   await page.getByRole('tab',{name:'Wykres',exact:true}).click();
   await openMarketFilters(page);
-  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+  await chooseBranch(page,'Krakow Airport (KRK)');
   await page.locator('.market-chart').waitFor({timeout:60000});
   await page.getByRole('tab',{name:'Kalendarz cen',exact:true}).click();
   await page.getByRole('button',{name:/pn 30.11.2026, MM/}).waitFor();

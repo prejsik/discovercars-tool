@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '../../node_modules/playwright/index.mjs';
 import { priceFixture } from './price-fixture.mjs';
 import { previewPolicy } from '../src/policy.mjs';
-import {openMarketFilters} from './market-ui-controls.mjs';
+import {openMarketFilters,chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
 const browser=await chromium.launch({headless:true});
@@ -28,7 +28,7 @@ try {
   await page.goto(`${origin}/?view=prices`);
   await page.getByRole('heading',{name:'Ceny i rynek',exact:true}).waitFor();
   await page.getByRole('tab',{name:'Wykres',exact:true}).click();
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+ await chooseBranch(page,'Krakow Airport (KRK)');
   await page.locator('.market-chart').waitFor({timeout:60000});
   assert.equal(writes,0,'Automatic report read must not dispatch or write');
   await page.getByRole('tab',{name:'Stawki w Excelu',exact:true}).click();

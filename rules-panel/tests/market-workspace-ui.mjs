@@ -5,7 +5,7 @@ import { chromium } from '../../node_modules/playwright/index.mjs';
 import { strToU8 } from 'fflate';
 import { loadPriceContext,loadPriceSource } from '../server/reports.mjs';
 import { readCalendarEvents,saveCalendarEvent } from '../server/calendar-events.mjs';
-import {openMarketFilters} from './market-ui-controls.mjs';
+import {openMarketFilters,chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
 const browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage();
 const errors=[];page.on('pageerror',e=>errors.push(e.message));const requests=[];context.on('request',r=>{if(r.url().includes('/api/'))requests.push(r.url());});const writes=[];context.on('request',r=>{if(r.method()==='POST')writes.push(new URL(r.url()).pathname);});
@@ -38,7 +38,7 @@ try {
   await page.getByRole('tab',{name:'Wykres',exact:true}).waitFor();
   assert.equal(await page.getByRole('tab',{name:'Przegląd rynku',exact:true}).getAttribute('aria-selected'),'true');
   await page.getByRole('tab',{name:'Wykres',exact:true}).click();
-  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+  await chooseBranch(page,'Krakow Airport (KRK)');
   assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'automatic');
   await page.getByRole('combobox',{name:'Skrzynia',exact:true}).selectOption('all');
   await page.locator('.market-chart').waitFor({timeout:20000});
@@ -83,7 +83,7 @@ try {
   await page.locator('.operations-dashboard').getByRole('button',{name:'Zacznij przegląd',exact:true}).click();
   await page.getByRole('tab',{name:'Wykres',exact:true}).click();
   await openMarketFilters(page);
-  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+  await chooseBranch(page,'Krakow Airport (KRK)');
   await page.getByText('Długość najmu: 3 dni',{exact:true}).click();
   await page.getByRole('checkbox',{name:'8 dni',exact:true}).check();
   assert.equal(await page.locator('.market-chart').count(),2);

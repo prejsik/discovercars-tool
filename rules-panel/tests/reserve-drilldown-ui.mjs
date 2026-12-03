@@ -3,7 +3,7 @@ import {mkdir} from 'node:fs/promises';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 import {strToU8} from 'fflate';
 import {loadPriceContext,loadPriceSource} from '../server/reports.mjs';
-import {openMarketFilters} from './market-ui-controls.mjs';
+import {openMarketFilters,chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
 const browser=await chromium.launch({headless:true});
@@ -36,7 +36,7 @@ try {
  await page.goto(`${origin}/?view=prices`);
  await page.locator('.attention-map tbody tr').first().waitFor();
  // Leave unrelated filters behind, then verify the dashboard drill-down replaces them.
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+ await chooseBranch(page,'Krakow Airport (KRK)');
  await page.locator('.range-picker summary').click();
  await page.getByLabel('Start od',{exact:true}).fill('2026-11-18');
  await page.getByLabel('Start do',{exact:true}).fill('2026-11-19');
@@ -57,7 +57,7 @@ try {
  assert.match(await list.locator('tbody tr').first().innerText(),/Warszawa.*45,00/s);
  await list.getByRole('button',{name:'Pokaż kolejne 20',exact:true}).click();
  assert.equal(await list.locator('tbody tr').count(),40);
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+ await chooseBranch(page,'Krakow Airport (KRK)');
  assert.match(await list.innerText(),/39 scenariuszy/);
  assert.equal(await list.locator('tbody tr').count(),20,'Changing branch resets pagination');
  await list.getByRole('button',{name:'Pokaż kolejne 20',exact:true}).click();
@@ -76,19 +76,17 @@ try {
  await card.click();
  assert.match(await list.innerText(),/65 scenariuszy/);
  assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'all');
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Warsaw Downtown');
+ await chooseBranch(page,'Warsaw Downtown');
  assert.match(await list.innerText(),/Brak scenariuszy/);
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('*');
- await page.locator('.map-location-filter summary').click();
- await page.locator('.map-location-filter').getByRole('checkbox',{name:/Warszawa · Miasto/}).uncheck();
- await page.locator('.map-location-filter summary').click();
+ await chooseBranch(page,'*');
+ await page.locator('.branch-filter-button').click();
+ await page.locator('.branch-filter-pop').getByRole('checkbox',{name:/Warszawa · Miasto/}).uncheck();
+ await page.locator('.branch-filter-button').click();
  await list.getByRole('button',{name:/Sprawdź scenariusz/}).first().click();
  await page.getByRole('dialog').waitFor();await page.waitForTimeout(300);
  assert.equal(await page.getByRole('dialog').isVisible(),true,'Branch filter keeps a reserve scenario open');
  await page.getByRole('button',{name:'Zamknij szczegóły',exact:true}).click();
- await page.locator('.map-location-filter summary').click();
- await page.getByRole('button',{name:'Wszystkie oddziały',exact:true}).click();
- await page.locator('.map-location-filter summary').click();
+ await chooseBranch(page,'*');
  await mkdir('../output/playwright/reserve-drilldown',{recursive:true});
  for(const width of [1440,1024,390,320]){
   await page.setViewportSize({width,height:1000});
@@ -122,7 +120,7 @@ try {
  await fiveDays.click();
  assert.equal(await comparison.getByLabel(/5 dni.*Brak danych/).count(),2);
  await fiveDays.click();
- const picker=page.locator('.top-one-locations');
+ const picker=page.locator('.branch-filter');
  async function checkPickerLayout(width) {
   const checkbox=picker.getByRole('checkbox',{name:/Kraków · Lotnisko/});
   const {width:boxWidth,height:boxHeight,inline}=await checkbox.evaluate(input=>{
@@ -131,23 +129,21 @@ try {
   });
   assert.ok(boxWidth<=20&&boxHeight<=20,`Checkbox is oversized at ${width}px: ${boxWidth}×${boxHeight}`);
   assert.ok(inline,`Checkbox and branch name are not inline at ${width}px`);
-  const all=await picker.getByRole('button',{name:'Wszystkie oddziały',exact:true}).boundingBox();
-  const clear=await picker.getByRole('button',{name:'Wyczyść wybór',exact:true}).boundingBox();
+  const all=await picker.getByRole('button',{name:'Wszystkie',exact:true}).boundingBox();
+  const clear=await picker.getByRole('button',{name:'Wyczyść',exact:true}).boundingBox();
   assert.ok(all.x+all.width+6<=clear.x||all.y+all.height<=clear.y,`Picker actions touch at ${width}px`);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`Open picker overflow ${width}`);
   await page.screenshot({path:`../output/playwright/reserve-drilldown/top-one-picker-${width}.png`});
  }
- await picker.locator('summary').click();
+ await picker.locator('.branch-filter-button').click();
  await checkPickerLayout(1440);
  await page.getByRole('checkbox',{name:/Warszawa · Miasto/}).uncheck();
  assert.equal(await comparison.getByRole('rowheader').count(),1);
  await page.getByRole('checkbox',{name:/Warszawa · Miasto/}).check();
- await page.locator('.top-one-locations summary').click();
+ await picker.locator('.branch-filter-button').click();
  await comparison.getByRole('button',{name:/Kraków · Lotnisko/}).first().click();
  assert.equal(await comparison.getByRole('rowheader').count(),1);
- await page.locator('.top-one-locations summary').click();
- await page.getByRole('button',{name:'Wszystkie oddziały',exact:true}).click();
- await page.locator('.top-one-locations summary').click();
+ await chooseBranch(page,'*');
  assert.equal(await comparison.getByRole('rowheader').count(),2);
  await page.locator('.range-picker summary').click();
  await page.getByLabel('Start do',{exact:true}).fill('2026-11-09');
@@ -159,9 +155,9 @@ try {
   await page.screenshot({path:`../output/playwright/reserve-drilldown/top-one-${width}.png`});
   if(width!==1440){
    await openMarketFilters(page);
-   await picker.locator('summary').click();
+   await picker.locator('.branch-filter-button').click();
    await checkPickerLayout(width);
-   await picker.locator('summary').click();
+   await picker.locator('.branch-filter-button').click();
   }
  }
  assert.equal(priceRequests.length,requestCount,'Drill-down and details reuse loaded report; no extra price API requests');
