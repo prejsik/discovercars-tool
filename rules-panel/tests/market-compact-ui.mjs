@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {chooseBranch,branchFilterText} from './market-ui-controls.mjs';
+import {locationLabel} from '../src/operations.mjs';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 import {compactFixture} from './market-compact-fixture.mjs';
@@ -53,18 +55,41 @@ try {
    await page.getByRole('combobox',{name:'Pokaż',exact:true}).selectOption('all');
    assert.equal(reads.length,mapReads,'Map filtering does not make API requests');
    const airports=fixture.locations.filter(l=>l.kind==='airport').length;
-   await page.locator('.map-location-filter summary').click();
-   await page.getByRole('button',{name:'Tylko: lotniska',exact:true}).click();
-   assert.equal(await page.locator('.attention-map tbody tr').count(),airports,'Airport shortcut narrows the map');
-   assert.equal((await page.locator('.map-location-filter summary').textContent()),`Lotniska (${airports})`);
-   await page.getByRole('checkbox',{name:/Kraków · Lotnisko/}).uncheck();
+   const pop=page.locator('.branch-filter-pop');
+   const filterCount=await page.locator('.branch-filter').count();verify('single branch filter',()=>assert.equal(filterCount,1));
+   await page.locator('.branch-filter-button').click();
+   const names=await pop.locator('.branch-filter-list label span').allTextContents();
+   verify('branch list is alphabetical',()=>assert.deepEqual(names,[...names].sort((a,b)=>a.localeCompare(b,'pl'))));
+   const rowHeight=(await pop.locator('.branch-filter-list li').first().boundingBox()).height;
+   verify('dense branch rows',()=>assert.ok(rowHeight<=(width===390?38:30),`row ${rowHeight}px at ${width}`));
+   await pop.getByLabel('Szukaj oddziału').fill('krak');
+   const found=await pop.locator('.branch-filter-list label span').allTextContents();verify('branch search',()=>assert.deepEqual(found,names.filter(n=>n.startsWith('Kraków'))));
+   await pop.getByLabel('Szukaj oddziału').fill('');
+   await pop.getByRole('button',{name:'Lotniska',exact:true}).click();
+   await pop.waitFor({state:'detached'});
+   assert.equal(await page.locator('.attention-map tbody tr').count(),airports,'Airport preset narrows the map');
+   assert.equal(await branchFilterText(page),`Lotniska (${airports})`);
+   await page.locator('.branch-filter-button').click();
+   await pop.getByRole('checkbox',{name:/Kraków · Lotnisko/}).uncheck();
    assert.equal(await page.locator('.attention-map tbody tr').count(),airports-1,'Single branch can be removed');
-   await page.getByRole('button',{name:'Wszystkie oddziały',exact:true}).click();
-   await page.locator('.map-location-filter summary').click();
-   assert.equal(await page.locator('.attention-map tbody tr').count(),25,'Reset shows all branches');
+   assert.match(await branchFilterText(page),new RegExp(`^${airports-1} oddział(y|ów)$`));
+   await page.mouse.click(5,5);await pop.waitFor({state:'detached'});
    assert.equal(reads.length,mapReads,'Branch filter does not make API requests');
+   await page.locator('.attention-map tbody th button').first().click();
+   await page.locator('.branch-header').waitFor();
+   assert.equal(await page.locator('.branch-position').textContent(),`1 z ${airports-1}`,'Opened row steps through the filtered branches');
+   await page.getByRole('button',{name:'Wszystkie oddziały ›'}).click();
+   assert.equal(await page.locator('.attention-map tbody tr').count(),airports-1,'Back from a map row keeps the filter');
+   const city=fixture.locations.find(l=>l.kind!=='airport').scraper_label;
+   await chooseBranch(page,city);
+   await page.locator('.branch-header').waitFor();
+   assert.equal(await branchFilterText(page),locationLabel(city));
+   await page.getByRole('button',{name:'Wszystkie oddziały ›'}).click();
+   assert.equal(await page.locator('.attention-map tbody tr').count(),25,'Back from a branch picked alone shows all branches');
+   await chooseBranch(page,city);await chooseBranch(page,'*');
+   assert.equal(await page.locator('.attention-map tbody tr').count(),25,'Reset shows all branches');
   }
-  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+  await chooseBranch(page,'Krakow Airport (KRK)');
   await page.locator('#band-day-2026-11-04 .band-cell').nth(1).getByText('63,00',{exact:true}).waitFor();
   if(!before){
    assert.equal(await page.locator('.shared-market-filters').getByLabel('Klasa w tabeli').count(),1);
@@ -111,13 +136,13 @@ try {
    await page.locator('.prices-table tbody tr').first().getByText('64,00',{exact:true}).waitFor();
    assert.equal(matrixReads(),excelReads,'Code selection does not fetch the hidden branch matrix');
   }
-  if(!before){await filters();await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('*');await page.getByText('Wybierz oddział u góry',{exact:true}).waitFor();assert.equal(await page.locator('.prices-table').count(),0);await collapse();}
+  if(!before){await filters();await chooseBranch(page,'*');await page.getByText('Wybierz oddział u góry',{exact:true}).waitFor();assert.equal(await page.locator('.prices-table').count(),0);await collapse();}
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No page overflow '+width);
  }
  if(!before){
   for(const width of [1024,320]){
    await page.setViewportSize({width,height:1000});await page.getByRole('tab',{name:'Przegląd rynku',exact:true}).click();
-   await filters();await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption(fixture.locations[0].scraper_label);await collapse();
+   await filters();await chooseBranch(page,fixture.locations[0].scraper_label);await collapse();
    await page.locator('#band-day-2026-11-05 .band-cell').nth(1).getByText('brak MM',{exact:true}).waitFor();
    await page.locator('#band-day-2026-11-05 .band-cell').nth(1).click();await page.locator('.band-detail').waitFor();
    assert.equal(await page.locator('.band-cell').evaluateAll(cells=>cells.some(e=>e.scrollWidth>e.clientWidth+1)),false,'Full missing-MM labels at '+width);
@@ -126,7 +151,7 @@ try {
    await page.getByRole('button',{name:'Zamknij szczegóły pasma'}).click();
   }
   await page.setViewportSize({width:1440,height:1000});
-  await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('*');
+  await chooseBranch(page,'*');
   await page.locator('.shared-market-filters .range-picker > summary').click();
   await page.locator('.shared-market-filters').getByLabel('Start do',{exact:true}).fill('2026-11-10');
   assert.equal(await page.locator('.attention-map thead th').count(),9);

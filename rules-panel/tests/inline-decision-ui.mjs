@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 import {priceFixture} from './price-fixture.mjs';
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
@@ -31,7 +32,7 @@ try {
  await page.getByRole('button',{name:'Zacznij przegląd',exact:true}).click();
  await page.locator('.attention-map').waitFor();
  await page.getByRole('tab',{name:'Wykres',exact:true}).click();
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+ await chooseBranch(page,'Krakow Airport (KRK)');
  await page.getByRole('button',{name:'04.11.2026, MM 80,00 PLN, konkurencja 74,00 PLN',exact:true}).click();
  const detail=page.locator('.inline-decision');
  await detail.getByText('Zapisana decyzja',{exact:true}).waitFor();

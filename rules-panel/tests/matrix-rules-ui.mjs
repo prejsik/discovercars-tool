@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 import {createModel,previewPolicy} from '../src/policy.mjs';
 import {priceFixture} from './price-fixture.mjs';
-import {openMarketFilters} from './market-ui-controls.mjs';
+import {openMarketFilters,chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 const origin=process.env.PANEL_URL??'http://127.0.0.1:4317';
 const browser=await chromium.launch({headless:true});
 try {
@@ -28,13 +28,13 @@ try {
  await page.getByRole('tab',{name:'Kalendarz cen',exact:true}).click();
  assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'automatic');
  await page.getByRole('tab',{name:'Wykres',exact:true}).click();
- await page.getByRole('combobox',{name:'Oddział',exact:true}).selectOption('Krakow Airport (KRK)');
+ await chooseBranch(page,'Krakow Airport (KRK)');
  await page.getByRole('combobox',{name:'Skrzynia',exact:true}).selectOption('all');
  await page.locator('.shared-market-filters .range-picker > summary').click();
  await page.locator('.shared-market-filters').getByLabel('Start od',{exact:true}).fill('2026-11-05');
  await page.locator('.shared-market-filters').getByLabel('Start do',{exact:true}).fill('2026-11-07');
  await page.getByRole('tab',{name:'Kalendarz cen',exact:true}).click();
- assert.equal(await page.getByRole('combobox',{name:'Oddział',exact:true}).inputValue(),'Krakow Airport (KRK)');
+ assert.equal(await branchFilterText(page),'Kraków · Lotnisko (KRK)');
  assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'all');
  await page.getByRole('tab',{name:'Stawki w Excelu',exact:true}).click();
  assert.equal(await page.locator('.prices-view').getByRole('combobox',{name:'Lokalizacja',exact:true}).count(),0);

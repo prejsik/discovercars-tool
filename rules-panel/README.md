@@ -11,10 +11,12 @@ wygenerowanych Exceli do pliku bazowego.
 Excel i wydarzenia. Wykres i kalendarz odczytuja sam istniejacy raport,
 takze gdy nie powstal nowy Excel. Filtry obejmuja lokalizacje, lotniska/miasto,
 skrzynie, daty startu i kilka dlugosci 2-14 dni. Kazda dlugosc ma osobny
-wykres/kalendarz; brak ceny pozostaje przerwa, a nie zerem. Mape
-`Przeglad rynku` i `Stawki Top1` zaweza wspolny wybor oddzialow `Na mapie`
-(skroty: tylko lotniska, tylko poza lotniskami); otwarty oddzial z listy
-`Oddzial` pokazuje sie niezaleznie od tego wyboru. Porownanie
+wykres/kalendarz; brak ceny pozostaje przerwa, a nie zerem. Jeden filtr
+`Oddzial` (lista alfabetyczna z wyszukiwarka i skrotami Wszystkie / Lotniska /
+Poza lotniskami) obsluguje wszystkie widoki: kilka oddzialow zaweza mape
+`Przeglad rynku` i `Stawki Top1`, a jeden (akcja `tylko`) otwiera jego
+szczegoly, wykres, kalendarz i Excel. Powrot z oddzialu wybranego samodzielnie
+pokazuje wszystkie oddzialy; powrot z wiersza mapy zachowuje filtr. Porownanie
 dotyczy MM i najtanszego innego dostawcy. Roznica za najem to roznica
 PLN/dobe pomnozona przez duration. Czas odczytu konkretnej oferty nie
 jest dostepny w aktualnym HTML; panel pokazuje poczatek zbierania raportu.

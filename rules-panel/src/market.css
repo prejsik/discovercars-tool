@@ -1,19 +1,9 @@
 .market-workspace{display:grid;gap:20px;min-width:0}
-.top-one-locations{position:relative;min-width:0}
-.top-one-locations>summary{cursor:pointer;border:1px solid var(--line);border-radius:5px;background:white;padding:9px 12px;font-size:13px;min-height:40px}
-.top-one-options{position:absolute;top:100%;left:0;z-index:6;width:300px;max-width:calc(100vw - 36px);max-height:320px;overflow:auto;background:white;border:1px solid var(--line);border-radius:5px;padding:10px}
-.top-one-option-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:0 4px 6px;margin-bottom:8px;border-bottom:1px solid var(--line)}
-.top-one-options fieldset{margin:0 0 8px;border:0;padding:0;min-width:0}
-.top-one-options legend{font-weight:600;font-size:13px}
-.top-one-options label.checkbox-label{display:flex;flex-direction:row;align-items:center;gap:9px;min-height:36px;padding:4px;color:var(--ink);cursor:pointer}
-.top-one-options label.checkbox-label:hover{background:var(--nav-active)}
-.top-one-options .checkbox-label input[type="checkbox"]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none}
 .top-one-content{min-width:0}
 .top-one-quotes{display:grid;gap:2px}
 .top-one-comparison .attention-map .map-cell{min-width:70px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .top-one-quotes small{flex:none}
 .top-one-quotes svg{flex:none}
-@media(max-width:600px){.top-one-locations{flex:1 1 100%}.top-one-options{position:static;width:100%}}
 .attention-view{display:grid;gap:16px;min-width:0}.attention-view h2{font-size:18px;margin:0}
 .attention-view .market-filters .attention-sort{flex-basis:100%}
 .reason-filters{display:flex;gap:8px;flex-wrap:wrap}.reason-filters .button{min-height:44px;font-size:12px;white-space:normal}.reason-filters .button[aria-pressed=true]{background:#1f2933;color:#fff;border-color:#1f2933}
@@ -89,9 +79,26 @@
  .context-rule{align-items:start;flex-direction:column}.attention-view .attention-table td:not(:first-child){text-align:left}
 }
 @media(max-width:760px){.attention-view>.market-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.attention-view>.market-filters input,.attention-view>.market-filters select{font-size:12px;padding:9px 4px}.attention-view>.market-filters label{font-size:12px}}
-.top-one-option-actions .text-button[aria-pressed=true]{font-weight:600;text-decoration:underline;text-underline-offset:3px}
-.map-location-filter{flex:0 1 190px;min-width:0}.map-location-filter .top-one-locations>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.shared-market-filters:has(.map-location-filter)>label{flex:0 1 170px}
-.top-one-options{width:340px}
-@media(max-width:760px){.map-location-filter{flex:1 1 100%}}
-.map-location-filter .top-one-locations{position:relative}.map-location-filter .top-one-options{left:auto;right:0}
+/* Branch filter: one alphabetical list for every market view (2026-12). */
+.branch-filter{position:relative;flex:0 1 240px;min-width:0}
+.branch-filter-button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;padding:8px 9px 8px 10px;border:1px solid var(--field-line);border-radius:var(--radius);background:var(--surface);color:var(--ink);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s}
+.branch-filter-button:hover{border-color:var(--field-line-hover)}.branch-filter-button[aria-expanded=true]{border-color:var(--accent)}
+.branch-filter-button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.branch-filter-button svg{flex:none;color:var(--muted)}
+.branch-filter-pop{position:absolute;top:100%;left:0;z-index:20;display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 32px);max-height:min(520px,calc(100vh - 220px));margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg,8px);box-shadow:var(--shadow-pop)}
+.branch-filter-pop .branch-filter-search{position:relative;display:block;flex:none;padding:8px 8px 6px;margin:0}.branch-filter-search svg{position:absolute;left:18px;top:50%;margin-top:-6px;color:var(--muted);pointer-events:none}
+.branch-filter-pop .branch-filter-search input[type=search]:not([type=checkbox]){display:block;width:100%;height:32px;min-height:32px;padding:5px 8px 5px 30px;font-size:13px;box-sizing:border-box}
+.branch-filter-presets{display:flex;gap:4px;padding:0 8px 8px;border-bottom:1px solid var(--line)}
+.branch-filter-presets button{flex:1 1 auto;min-height:28px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
+.branch-filter-presets button:hover{background:var(--surface-hover);border-color:var(--field-line-hover)}.branch-filter-presets button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.branch-filter-list{list-style:none;margin:0;padding:4px;overflow:auto;flex:1 1 auto;min-height:0}
+.branch-filter-list li{display:flex;align-items:center;border-radius:4px}.branch-filter-list li:hover{background:var(--nav-active)}
+.branch-filter-pop .branch-filter-list label{display:flex;flex:1 1 auto;flex-direction:row;align-items:center;gap:8px;min-width:0;min-height:28px;padding:2px 6px;margin:0;color:var(--ink);font-size:13px;font-weight:400;cursor:pointer}
+.branch-filter-list label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.branch-filter-list input[type=checkbox]{width:15px;height:15px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+.branch-only{flex:none;margin-right:4px;padding:2px 6px;border:0;border-radius:3px;background:none;color:var(--accent);font:inherit;font-size:12px;cursor:pointer;opacity:0}
+.branch-filter-list li:hover .branch-only,.branch-only:focus-visible{opacity:1}.branch-only:hover{background:var(--accent-soft,#eaf0fd)}
+.branch-filter-empty{padding:8px 6px;color:var(--muted);font-size:13px}
+.branch-filter-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+@media(hover:none){.branch-only{opacity:1}}
+@media(max-width:760px){.branch-filter{flex:1 1 100%}.branch-filter-pop{position:static;width:100%;max-width:100%;max-height:60vh;box-shadow:none}.branch-filter-pop .branch-filter-list label{min-height:36px}}
+.branch-filter-footer .text-button,.branch-filter-pop .branch-only{min-height:0}

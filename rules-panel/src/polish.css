@@ -185,13 +185,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .duration-chips button:hover:not([aria-pressed="true"]), .duration-chips summary:hover { background: var(--surface-hover); border-color: var(--line-hover); }
 .duration-chips button[aria-pressed="true"] { border-color: var(--ink); }
-.range-picker > summary, .top-one-locations > summary, .duration-select summary {
+.range-picker > summary, .duration-select summary {
   border-color: var(--field-line);
   border-radius: var(--radius);
   transition: border-color 0.12s;
 }
-.range-picker > summary:hover, .top-one-locations > summary:hover, .duration-select summary:hover { border-color: var(--field-line-hover); }
-.range-picker > div, .top-one-options, .duration-select fieldset, .duration-chips details > div {
+.range-picker > summary:hover, .duration-select summary:hover { border-color: var(--field-line-hover); }
+.range-picker > div, .duration-select fieldset, .duration-chips details > div {
   border-color: var(--line);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);

@@ -5,7 +5,7 @@ export function reviewDayLabel(today){const date=new Date(today+'T12:00:00Z');co
 export function groupedLocations(values,locations=[]){
  const options=values.map(value=>typeof value==='string'?{value,label:locationLabel(value)}:value);
  const kindOf=option=>(option.kind??locations.find(l=>l.scraper_label===option.value||l.zones?.includes(option.value))?.kind)==='airport'?'airport':'city';
- return ['airport','city'].map(kind=>({label:kind==='airport'?'Lotniska':'Poza lotniskami',items:options.filter(option=>kindOf(option)===kind).sort((a,b)=>a.label.localeCompare(b.label,'pl'))})).filter(group=>group.items.length);
+ return ['airport','city'].map(kind=>({kind,label:kind==='airport'?'Lotniska':'Poza lotniskami',items:options.filter(option=>kindOf(option)===kind).sort((a,b)=>a.label.localeCompare(b.label,'pl'))})).filter(group=>group.items.length);
 }
 export function reportFreshness(report){
  const raw=report?.sourceStartedAt??report?.generatedAt,date=new Date(raw);

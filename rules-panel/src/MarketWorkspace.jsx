@@ -5,7 +5,8 @@ import {monthLabel} from './visual-format.mjs';
 import {ViewTabs} from './ViewTabs.jsx';
 import { MarketDetail } from './MarketDetail.jsx';
 import { AttentionView } from './AttentionView.jsx';
-import { TopOneComparison,LocationPicker } from './TopOneComparison.jsx';
+import { TopOneComparison } from './TopOneComparison.jsx';
+import { BranchFilter,branchSummary } from './BranchFilter.jsx';
 import { gapLabel,priceScale } from './market-review.mjs';
 import { PricesView } from './PricesView.jsx';
 import { CalendarEvents } from './CalendarEvents.jsx';
@@ -14,7 +15,6 @@ import { dateRange, eventsForDay, lineSegments, money, monthDates, initialMarket
 import './market.css';
 import {locationLabel} from './operations.mjs';
 import {knownGroups} from './policy.mjs';
-import {LocationSelectOptions} from './LocationSelectOptions.jsx';
 import {reportFreshness} from './panel-format.mjs';
 
 const dayLabel=day=>`${day.slice(8)}.${day.slice(5,7)}.${day.slice(0,4)}`;
@@ -30,9 +30,11 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
   const [filtersOpen,setFiltersOpen]=useState(false);
   const [mapLocations,setMapLocations]=useState(null);
   const shownDuration=durations.includes(calendarDuration)?calendarDuration:durations[0];
-  function changeFilters(patch){if('from' in patch)setFrom(patch.from);if('to' in patch)setTo(patch.to);if('transmission' in patch)setTransmission(patch.transmission);if('location' in patch)setLocation(patch.location);}
+  // Back to the map from a branch picked alone in the filter shows all branches again; from a map row it keeps the filter.
+  function changeFilters(patch){if('from' in patch)setFrom(patch.from);if('to' in patch)setTo(patch.to);if('transmission' in patch)setTransmission(patch.transmission);if('location' in patch){setLocation(patch.location);if(patch.location==='*')setMapLocations(old=>old?.length===1?null:old);}}
   const [selected,setSelected]=useState(null);const neighbors=useRef([]);const selectRow=useCallback((row,items=[])=>{neighbors.current=items;setSelected(row);},[]);
-  function changeMapLocations(values){setMapLocations(values);selectRow(null);}
+  /** The branch filter: null = all; one branch opens it (detail, chart, calendar, Excel); several narrow the map and Top1. */
+  function changeLocations(values){setMapLocations(values);setLocation(values?.length===1?values[0]:'*');selectRow(null);}
   const [excelGroup,setExcelGroup]=useState(undefined);
   const [excelVisited,setExcelVisited]=useState(false);const [excelZone,setExcelZone]=useState('');const [excelDuration,setExcelDuration]=useState(3);
   const marketLocations=model.locations.locations??model.locations;
@@ -66,16 +68,15 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
   function shiftMonth(step){const [y,m]=month.split('-').map(Number);changeMonth(new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,7));}
   function openExcel(row){const zones=data.locations.find(l=>l.scraper_label===row.location)?.zones??[];if(zones.length){changeExcel({zone:row.excelSelection?.zone??zones[0],group:row.excelSelection?.group??excelGroup,duration:row.duration,transmission:row.transmission,from:row.date,to:row.date});setView('excel');}}
   const reportLink=report?`/api/report/open?runId=${report.runId}`:null;
-  const pickedLocations=mapLocations?.filter(value=>locations.includes(value)).length;
-  const filterSummary=[view==='top-one'||(view==='attention'&&location==='*')?(mapLocations===null||pickedLocations===locations.length?'Wszystkie':`Oddziały: ${pickedLocations}`):locationLabel(location),transmission==='automatic'?'Automaty':'Wszystkie auta',view==='attention'&&reason==='reserve'?'Top1 · zapas ≥30':view==='attention'&&location==='*'?band.replace('-','–'):view==='attention'?group:durations.join(', ')+' dni'].join(' · ');
+  const chosenLocations=location!=='*'?[location]:mapLocations;
+  const filterSummary=[data?branchSummary(locations,data.locations,chosenLocations):locationLabel(location),transmission==='automatic'?'Automaty':'Wszystkie auta',view==='attention'&&reason==='reserve'?'Top1 · zapas ≥30':view==='attention'&&location==='*'?band.replace('-','–'):view==='attention'?group:durations.join(', ')+' dni'].join(' · ');
   return <section className={`market-workspace ${selected?'has-detail':''}`}>
     {data&&<><button className="mobile-market-filter-toggle" aria-label={`Filtry rynku: ${filterSummary}`} aria-expanded={filtersOpen} aria-controls="shared-market-filters" onClick={()=>setFiltersOpen(open=>!open)}><span>{filterSummary}</span><ChevronDown size={16}/></button><div id="shared-market-filters" className={`market-filters shared-market-filters ${filtersOpen?'is-open':'is-collapsed'}`} aria-label="Filtry rynku">
-      {view==='top-one'?<LocationPicker values={locations} locations={data.locations} selected={mapLocations} onChange={changeMapLocations}/>:<label>Oddział<select value={location} onChange={e=>{setLocation(e.target.value);}}><option value="*">Wszystkie oddziały</option><LocationSelectOptions values={locations} locations={data?.locations??marketLocations}/></select></label>}
+      <BranchFilter values={locations} locations={data.locations} selected={chosenLocations} onChange={changeLocations}/>
       <label>Skrzynia<select value={transmission} onChange={e=>setTransmission(e.target.value)}><option value="automatic">Automaty</option><option value="all">Wszystkie auta</option></select></label>
       {view!=='calendar'&&<details key={view} className="range-picker"><summary>{dayLabel(from)} – {dayLabel(to)}</summary><div><label>Start od<input type="date" value={from} onChange={e=>{setFrom(e.target.value);if(validDate(e.target.value))setMonth(e.target.value.slice(0,7));}}/></label><label>Start do<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div></details>}
       {view==='attention'&&location==='*'&&reason!=='reserve'&&<div><span className="filter-label">Pasmo Excela</span><div className="segmented" role="group" aria-label="Pasmo mapy">{[['2','2'],['3-4','3–4'],['5-7','5–7'],['8-20','8–20']].map(([value,label])=><button key={value} aria-pressed={band===value} onClick={()=>setBand(value)}>{label}</button>)}</div></div>}
       {view==='attention'&&(location==='*'||reason==='reserve')&&<label>Pokaż<select value={reason} onChange={e=>setReason(e.target.value)}><option value="all">Wszystkie oddziały</option><option value="problems">Tylko z problemami</option><option value="reserve">Top1 z zapasem ≥30 PLN/d</option></select></label>}
-      {view==='attention'&&location==='*'&&<div className="map-location-filter"><span className="filter-label">Na mapie</span><LocationPicker values={locations} locations={data.locations} selected={mapLocations} onChange={changeMapLocations}/></div>}
       {view==='attention'&&location!=='*'&&reason!=='reserve'&&<><label>Klasa w tabeli<select value={group} onChange={e=>setExcelGroup(e.target.value)}>{groups.map(g=><option key={g}>{g}</option>)}</select></label><div>{branchZones.length===1?<span className="code" aria-label="Kod w tabeli">{zone}</span>:<><span className="filter-label">Kod w tabeli</span><div className="segmented zone-segments" role="group" aria-label="Kod w tabeli">{branchZones.map(z=><button key={z} className="code" aria-pressed={zone===z} onClick={()=>setExcelZone(z)}>{z}</button>)}</div></>}</div></>}
       {view==='calendar'||view==='top-one'?<DurationChips values={durations} onChange={setDurations}/>:view==='chart'?<details className="duration-select"><summary>Długość najmu: {durations.length?durations.join(', '):'brak'} dni</summary><fieldset><legend>Długości najmu</legend>{Array.from({length:13},(_,i)=>i+2).map(d=><label key={d}><input type="checkbox" checked={durations.includes(d)} onChange={e=>setDurations(old=>e.target.checked?[...old,d].sort((a,b)=>a-b):old.filter(n=>n!==d))}/>{d} dni</label>)}</fieldset></details>:null}
     </div></>}
@@ -93,10 +94,10 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
       {data&&<>
         {view!=='calendar'&&!rangeValid&&<p className="alert error">Wybierz prawidłowy zakres dat, nie dłuższy niż rok.</p>}
         {!durations.length&&<p className="alert">Wybierz co najmniej jedną długość najmu.</p>}
-        {view==='top-one'&&<TopOneComparison data={data} locations={locations} selected={mapLocations} days={days} durations={durations} transmission={transmission}
-         events={calendar.items} onOpen={name=>changeMapLocations([name])} onSelect={selectRow}/>}
+        {view==='top-one'&&<TopOneComparison data={data} locations={locations} selected={chosenLocations} days={days} durations={durations} transmission={transmission}
+         events={calendar.items} onOpen={name=>changeLocations([name])} onSelect={selectRow}/>}
         <div hidden={view==='attention'||view==='top-one'} className="market-counts"><span><strong>{countRows.length}</strong> sprawdzeń w filtrze</span><span>Top1: <strong>{countRows.filter(r=>r.rank===1&&r.marketConfirmed).length}/{countRows.filter(r=>r.rankLabel&&r.marketConfirmed).length}</strong> ocenionych</span><span>Brak MM: <strong>{countRows.filter(r=>r.marketConfirmed&&r.mm===null).length}</strong></span><span>Bez potwierdzonych danych: <strong>{countRows.filter(r=>!r.marketConfirmed).length}</strong></span></div>
-        {(view==='chart'||view==='calendar')&&location==='*'?<p>Wybierz jedną lokalizację. Zestawienie wszystkich lokalizacji jest w „Przegląd rynku”.</p>:view==='chart'?durations.map(duration=><PriceChart key={duration} rows={series(duration)} scale={scale} duration={duration} onSelect={row=>selectRow(row,series(duration))}/>):view==='calendar'?<>
+        {(view==='chart'||view==='calendar')&&location==='*'?<p>Wybierz jeden oddział: w filtrze „Oddział” kliknij „tylko” przy jego nazwie. Zestawienie wielu oddziałów jest w „Przegląd rynku”.</p>:view==='chart'?durations.map(duration=><PriceChart key={duration} rows={series(duration)} scale={scale} duration={duration} onSelect={row=>selectRow(row,series(duration))}/>):view==='calendar'?<>
           <div className="calendar-month"><button className="icon-button" aria-label="Poprzedni miesiąc cen" title="Poprzedni miesiąc" onClick={()=>shiftMonth(-1)}><ChevronLeft size={18}/></button><strong>{monthLabel(month)}</strong><button className="icon-button" aria-label="Następny miesiąc cen" title="Następny miesiąc" onClick={()=>shiftMonth(1)}><ChevronRight size={18}/></button></div>
           {durations.length>=2&&<div className="segmented" role="group" aria-label="Długość widocznego kalendarza">{durations.map(d=><button key={d} aria-pressed={shownDuration===d} onClick={()=>setCalendarDuration(d)}>{d} dni</button>)}</div>}
           {[shownDuration].filter(Boolean).map(duration=><PriceCalendar key={duration} showDurationHeading={durations.length>1} month={month} rows={series(duration,true)} duration={duration} events={calendar.items} zones={applicableZones} reportDates={data.report.startDates} onSelect={row=>selectRow(row,series(duration,true))}/>)}
