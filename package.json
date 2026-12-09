@@ -17,7 +17,7 @@
     "test:price-policy": "node --test tests/price-popularity-minimum.test.js tests/recommended-sort.test.js tests/recommendation-efficiency.test.js tests/price-top1-dom.test.js tests/verification-plan-workflow.test.js tests/api-only-constraints.test.js tests/api-constraint-repair.test.js tests/api-only-integration.test.js && python tests/test_price_popularity_minimum.py && python tests/test_recommendation_verification_plan.py && python tests/test_api_only_constraints.py",
     "test:report-ui": "node tests/run-report-ui-tests.js",
     "test:scoped-floors": "node --test tests/scoped-floor.test.js && python tests/run-scoped-floor-tests.py",
-    "test:rules-panel": "node --test tests/impact-preview.test.mjs tests/impact-preview-job.test.mjs tests/impact-preview-workflow.test.mjs",
+    "test:rules-panel": "node --test tests/impact-preview.test.mjs tests/impact-preview-job.test.mjs tests/impact-preview-workflow.test.mjs && python tests/test_impact_preview_ranges.py",
     "test:excel": "python tools/validate_excel_inputs.py && python tests/run-excel-preflight-isolation-tests.py && python tests/run-fixed-markup-excel-tests.py && python tests/run-excel-rate-updater-tests.py && python tests/run-pricing-policy-tests.py && python tests/run-scoped-floor-tests.py && python tests/run-cap-projection-tests.py && python tests/test_excel_error_diagnostics.py && python tests/test_price_popularity_minimum.py && python tests/test_api_only_constraints.py",
     "test:diagnostics": "node --test tests/telegram-diagnostics.test.js && python tests/test_excel_error_diagnostics.py",
     "test:all": "npm test && npm run test:report-ui && npm run test:excel && node --test tests/scoped-floor.test.js && npm run test:rules-panel && npm run test:diagnostics",

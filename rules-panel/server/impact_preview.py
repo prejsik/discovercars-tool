@@ -3,7 +3,7 @@
 import json
 import math
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -36,6 +36,11 @@ def normalized(value):
 
 
 def grid(path, config):
+    """Read the export as tariff series, each with its pickup ranges and rate cells.
+
+    A series is one row identity without its pickup dates; a booking end equal to the pickup end
+    counts as "pickup end", because the engine moves it with the range.
+    """
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=False)
     try:
         guard(workbook.sheetnames == ["Sheet1"], "invalid_import", "Clean export must contain only Sheet1.")
@@ -43,27 +48,51 @@ def grid(path, config):
         columns = sorted(set(get_duration_columns(sheet, config).values()))
         guard(bool(columns), "invalid_import", "Export has no duration columns.")
         output = {}
-        identities = set()
         for row in sheet.iter_rows(min_row=5):
             pickup = parse_date_value(row[6].value)
             end = parse_date_value(row[7].value)
-            guard(pickup is not None and end is not None, "invalid_import", "Invalid exported pickup dates.")
-            identity = [normalized(cell.value) for cell in row[:8]]
-            identity_key = json.dumps(identity, ensure_ascii=False)
-            guard(identity_key not in identities, "ambiguous_grid", "Duplicate semantic tariff rows cannot be compared safely.")
-            identities.add(identity_key)
+            guard(pickup is not None and end is not None and pickup <= end, "invalid_import", "Invalid exported pickup dates.")
+            booking_end = "pickup end" if parse_date_value(row[5].value) == end else normalized(row[5].value)
+            series = json.dumps([normalized(cell.value) for cell in row[:5]] + [booking_end], ensure_ascii=False)
+            rates = []
             for column, band, low, high in columns:
                 cell = row[column - 1]
                 rate = cell.value
                 guard(rate is None or (type(rate) in (int, float) and math.isfinite(rate) and rate >= 0),
                       "invalid_import", "Formula, nonnumeric or invalid exported rate encountered.")
-                position_key = json.dumps([identity, low, high], ensure_ascii=False)
-                output[position_key] = {"rate": rate, "cell": cell.coordinate, "group": row[0].value,
-                                        "zone": row[3].value, "pickupDate": pickup.isoformat(),
-                                        "pickupEndDate": end.isoformat(), "durationBand": band}
+                rates.append((low, high, band, rate, cell.coordinate))
+            output.setdefault(series, []).append((pickup, end, row[0].value, row[3].value, rates))
         return output, sheet.max_row
     finally:
         workbook.close()
+
+
+def positions(series_rows, boundaries):
+    """Split ranges at the boundaries of both exports, so a merged range and its daily split compare day for day."""
+    output = {}
+    for series, rows in series_rows.items():
+        cuts = boundaries[series]
+        for pickup, end, group, zone, rates in rows:
+            starts = [pickup, *(day for day in cuts if pickup < day <= end)]
+            ends = [day - timedelta(days=1) for day in starts[1:]] + [end]
+            for low_day, high_day in zip(starts, ends):
+                for low, high, band, rate, coordinate in rates:
+                    key = json.dumps([series, low_day.isoformat(), high_day.isoformat(), low, high], ensure_ascii=False)
+                    guard(key not in output, "ambiguous_grid", "Overlapping tariff rows cannot be compared safely.")
+                    output[key] = {"rate": rate, "cell": coordinate, "group": group, "zone": zone,
+                                   "pickupDate": low_day.isoformat(), "pickupEndDate": high_day.isoformat(),
+                                   "durationBand": band}
+    return output
+
+
+def aligned_rates(before_rows, after_rows):
+    """Return both exports' rate cells keyed by the same pickup subranges."""
+    boundaries = {}
+    for series in before_rows.keys() | after_rows.keys():
+        days = {day for rows in (before_rows.get(series, []), after_rows.get(series, []))
+                for pickup, end, *_ in rows for day in (pickup, end + timedelta(days=1))}
+        boundaries[series] = sorted(days)
+    return positions(before_rows, boundaries), positions(after_rows, boundaries)
 
 
 def review_decisions(path, sheet_name):
@@ -105,22 +134,24 @@ def export(task, label, directory):
                             report, config, None, False, import_output_path=imported)
     guard(all(item["status"] not in {"ERROR", "FAIL"} for item in summary["validation"]),
           "validation_failed", "Real export validation reported an error.")
-    rates, rows = grid(imported, config)
+    series_rows, rows = grid(imported, config)
     return {"changeCount": summary["change_count"], "changeStatistics": summary["change_statistics"],
             "activeRecommendationCount": sum(item.get("action") != "hold" for item in task[label]["decisions"]),
             "holdDecisionCount": sum(item.get("action") == "hold" for item in task[label]["decisions"]),
-            "importRowCount": rows, "rateCellCount": len(rates), "skippedTargetCount": summary["skipped_target_count"],
+            "importRowCount": rows, "rateCellCount": sum(len(rates) for items in series_rows.values() for *_, rates in items),
+            "skippedTargetCount": summary["skipped_target_count"],
             "validation": summary["validation"], "recommendationDateScope": summary["recommendation_date_scope"],
             "floorChangeCount": summary["mandatory_zone_floor_change_count"] + summary["mandatory_group_floor_change_count"],
-            "cityCapConflictCount": summary["city_top1_airport_cap_conflict_count"]}, rates, review_decisions(report, config["recommendations_review_sheet"])
+            "cityCapConflictCount": summary["city_top1_airport_cap_conflict_count"]}, series_rows, review_decisions(report, config["recommendations_review_sheet"])
 
 
 def run(task_path):
     task = json.loads(task_path.read_text(encoding="utf-8"))
     directory = task_path.parent
     write_json(directory / "locations.json", task["current"]["locations"])
-    before, before_rates, before_reasons = export(task, "before", directory)
-    after, after_rates, after_reasons = export(task, "after", directory)
+    before, before_rows, before_reasons = export(task, "before", directory)
+    after, after_rows, after_reasons = export(task, "after", directory)
+    before_rates, after_rates = aligned_rates(before_rows, after_rows)
     changed = increased = decreased = added = removed = 0
     samples = []
     preserved = {"status": "baseline_preserved", "reason": "Silnik nie zmienil stawki w tej pozycji."}
