@@ -4067,8 +4067,69 @@ def validate_workbook_relationships(path: Path) -> None:
                     )
 
 
-def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path, max_bytes: int | None = None) -> None:
-    """Publish the one-sheet import only after it passes size and package checks."""
+def compact_pickup_ranges(ws: Any, config: dict[str, Any]) -> dict[str, int]:
+    """Merge tariff rows that differ only by adjacent pickup dates into one pickup range.
+
+    Every day keeps the same rates, so the import means the same to DiscoverCars, only with fewer rows.
+    Use it on the import sheet only: the review workbook keeps one row per changed date for its comments.
+    A booking end equal to the pickup end moves with the merged range; any other booking end must match.
+    """
+    columns = config["columns"]
+    start_col, end_col = int(columns["pickup_start_date"]), int(columns["pickup_end_date"])
+    booking_col = int(columns.get("booking_end_date") or 0)
+    data_start = int(config["data_start_row"])
+    last_row, max_col = ws.max_row, ws.max_column
+    date_columns = {start_col, end_col, booking_col}
+    runs: dict[tuple[Any, ...], list[list[Any]]] = defaultdict(list)
+    for row in range(data_start, last_row + 1):
+        values = [ws.cell(row, col).value for col in range(1, max_col + 1)]
+        start, end = parse_date_value(values[start_col - 1]), parse_date_value(values[end_col - 1])
+        if start is None or end is None or start > end:
+            runs[("row", row)].append([row, start, end, False])
+            continue
+        booking = values[booking_col - 1] if booking_col else None
+        moves_booking = bool(booking_col) and parse_date_value(booking) == end
+        key = (tuple(value for col, value in enumerate(values, 1) if col not in date_columns),
+               moves_booking, None if moves_booking else booking)
+        runs[key].append([row, start, end, moves_booking])
+    merged: list[list[Any]] = []
+    for entries in runs.values():
+        entries.sort(key=lambda entry: (entry[1] is None, entry[1] or date.min, entry[0]))
+        current = None
+        for entry in entries:
+            if current is not None and entry[1] is not None and current[2] + timedelta(days=1) == entry[1]:
+                current[2] = entry[2]
+                continue
+            current = list(entry)
+            merged.append(current)
+    source_count = last_row - data_start + 1 if last_row >= data_start else 0
+    if len(merged) == source_count:
+        return {"source_row_count": source_count, "output_row_count": source_count}
+    merged.sort(key=lambda entry: entry[0])
+    snapshots = [(snapshot_row(ws, row, max_col), start, end, moves_booking)
+                 for row, start, end, moves_booking in merged]
+    ws.delete_rows(data_start, source_count)
+    for row in [row for row in ws.row_dimensions if row >= data_start]:
+        del ws.row_dimensions[row]
+    for row, (snapshot, start, end, moves_booking) in enumerate(snapshots, data_start):
+        write_row_snapshot(ws, row, snapshot)
+        if start is None:
+            continue
+        targets = [(start_col, start), (end_col, end)] + ([(booking_col, end)] if moves_booking else [])
+        for column, day in targets:
+            ws.cell(row, column).value = format_pickup_date_like_template(day, snapshot["cells"][column - 1]["value"])
+    if ws.auto_filter.ref:
+        ws.auto_filter.ref = re.sub(r"\d+$", str(ws.max_row), ws.auto_filter.ref)
+    return {"source_row_count": source_count, "output_row_count": len(snapshots)}
+
+
+def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path, max_bytes: int | None = None,
+                               config: dict[str, Any] | None = None) -> dict[str, int] | None:
+    """Publish the one-sheet import only after it passes size and package checks.
+
+    With `compact_import_ranges` in `config`, adjacent days with identical rates are merged first.
+    Returns the row counts of that merge, or None without it.
+    """
     for sheet in list(workbook.worksheets):
         if sheet.title != sheet_name:
             workbook.remove(sheet)
@@ -4078,6 +4139,8 @@ def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path
                 cell.comment = None
     # Saving recommendations leaves this VML reference in memory after comments are removed.
     workbook[sheet_name].legacy_drawing = None
+    compaction = (compact_pickup_ranges(workbook[sheet_name], config)
+                  if config and config.get("compact_import_ranges") else None)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clear_frozen_panes(workbook)
     with TemporaryDirectory(dir=output_path.parent, prefix=".excel-import-") as temporary:
@@ -4088,6 +4151,7 @@ def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path
             raise ValueError(f"Import workbook is {size} bytes, exceeding the limit of {max_bytes} bytes.")
         validate_workbook_relationships(staged)
         staged.replace(output_path)
+    return compaction
 
 
 def enforce_group_price_parity(
@@ -4623,6 +4687,7 @@ def apply_updates(
             input_workbook_sha256, baseline_confirmation,
         )
 
+    import_compaction = None
     if not dry_run:
         if output_path is None:
             raise ValueError("Output path is required unless --dry-run is used.")
@@ -4640,7 +4705,8 @@ def apply_updates(
         workbook.save(output_path)
         validate_workbook_relationships(output_path)
         if import_output_path is not None:
-            save_import_ready_workbook(workbook, sheet_name, import_output_path, config.get("max_import_bytes"))
+            import_compaction = save_import_ready_workbook(
+                workbook, sheet_name, import_output_path, config.get("max_import_bytes"), config)
 
     return {
         "workbook": str(workbook_path),
@@ -4650,6 +4716,7 @@ def apply_updates(
         "import_output": str(import_output_path) if import_output_path else None,
         "max_import_rows": get_import_row_limit(config),
         "import_row_count": ws.max_row,
+        "import_compaction": import_compaction,
         "recommendation_date_scope": {
             "start_date": min(recommendation_scope_dates).isoformat() if recommendation_scope_dates else None,
             "end_date": max(recommendation_scope_dates).isoformat() if recommendation_scope_dates else None,

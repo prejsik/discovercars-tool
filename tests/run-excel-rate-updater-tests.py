@@ -331,6 +331,78 @@ def test_preserved_source_ranges():
     print("Source range preservation, scoped market changes and holiday boundaries passed.")
 
 
+def daily_tariff(path):
+    """Expand every Sheet1 range to single pickup days, so merged and unmerged files compare equal."""
+    workbook = openpyxl.load_workbook(path, read_only=True)
+    days = Counter()
+    for values in workbook["Sheet1"].iter_rows(min_row=5, max_col=14, values_only=True):
+        start, end = parse_date_value(values[6]), parse_date_value(values[7])
+        booking_end = "pickup end" if parse_date_value(values[5]) == end else values[5]
+        day = start
+        while day <= end:
+            days[(*values[:5], booking_end, day, *values[8:14])] += 1
+            day += timedelta(days=1)
+    workbook.close()
+    return days
+
+
+def test_import_merges_adjacent_identical_days():
+    """Only the import merges adjacent days with equal rates; the review workbook keeps daily rows."""
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        source, recommendations, pricing = (directory / name for name in ("source.xlsx", "recommendations.json", "pricing.json"))
+        report, import_file = (directory / name for name in ("report.xlsx", "import.xlsx"))
+        pricing.write_text(json.dumps({"pricing": {}}), encoding="utf-8")
+        config = merge_fixture_config({
+            "baseline_manifest_file": "", "pricing_rules_file": str(pricing),
+            "location_zones": {"Market": ["WALO"]}, "fixed_import_zones": ["BBDO"],
+            "apply_groups": ["CDMV"], "excluded_groups": [], "protected_rate_periods": [],
+            "city_top1_airport_cap": {"enabled": False}, "group_price_parity": {"enabled": False},
+            "pickup_date_expansion": {"enabled": True, "mode": "source_ranges", "start_date": "2026-11-24",
+                                      "drop_rows_before_start_date": True},
+            "compact_import_ranges": True,
+        })
+
+        def day(group, zone, pickup, rate, booking_end=None):
+            return [group, None, None, zone, "01-01-26", booking_end or pickup, pickup, pickup, *([rate] * 6)]
+        build_minimal_workbook(source, [
+            day("CDMV", "WALO", "27-11-26", 150), day("CDMV", "WALO", "25-11-26", 150),  # unsorted days
+            day("CDMV", "WALO", "26-11-26", 150), day("CDMV", "WALO", "28-11-26", 160),  # new rate splits
+            day("CDMV", "WALO", "29-11-26", 160), day("CDMV", "WALO", "01-12-26", 160),  # gap on 30.11 splits
+            day("CDMV", "BBDO", "25-11-26", 150), day("CDMV", "BBDO", "26-11-26", 150),  # other zone merges apart
+            # The updater aligns booking end to pickup end before the merge.
+            day("CDMV", "BBDO", "27-11-26", 150, "31-12-27"), day("CDMV", "BBDO", "28-11-26", 150, "31-12-27"),
+            day("CDMV", "WALO", "24-11-26", 150),  # recommendation changes this day, so it stays separate
+        ])
+        recommendations.write_text(json.dumps({"recommendations": [{
+            "action": "decrease", "recommendation_type": "top1_undercut", "location": "Market",
+            "start_date": "2026-11-24", "rental_days": 2, "suggested_rate_pln_day": 100,
+            "benchmark_rate_pln_day": 101, "data_quality_status": "ok",
+        }]}), encoding="utf-8")
+        summary = apply_updates(source, recommendations, report, config, None, False, import_output_path=import_file)
+        assert all(item["status"] != "FAIL" for item in summary["validation"])
+        workbook = openpyxl.load_workbook(import_file, read_only=True)
+        rows = sorted(row[3:9] for row in workbook["Sheet1"].iter_rows(min_row=5, max_col=9, values_only=True))
+        workbook.close()
+        assert_equal(rows, sorted([
+            ("BBDO", "01-01-26", "28-11-26", "25-11-26", "28-11-26", 150),
+            ("WALO", "01-01-26", "24-11-26", "24-11-26", "24-11-26", 150),
+            ("WALO", "01-01-26", "27-11-26", "25-11-26", "27-11-26", 150),
+            ("WALO", "01-01-26", "29-11-26", "28-11-26", "29-11-26", 160),
+            ("WALO", "01-01-26", "01-12-26", "01-12-26", "01-12-26", 160),
+        ]), "only adjacent days with equal rates and booking rule merge; booking end follows the merged pickup end")
+        assert_equal(summary["import_compaction"], {"source_row_count": 11, "output_row_count": 5}, "merge summary")
+        assert_equal(summary["import_row_count"], 4 + 5, "summary counts the merged import")
+        assert_equal(daily_tariff(import_file), daily_tariff(report), "every day keeps its rates")
+        report_book = openpyxl.load_workbook(report, read_only=True)
+        assert_equal(report_book["Sheet1"].max_row, 4 + 11, "review workbook keeps daily rows")
+        report_book.close()
+        summary = apply_updates(source, recommendations, report, {**config, "compact_import_ranges": False}, None, False,
+                                import_output_path=import_file)
+        assert_equal((summary["import_compaction"], summary["import_row_count"]), (None, 4 + 11), "merge is opt-in")
+    print("Import merges adjacent identical days.")
+
+
 def test_import_cutoff_and_fixed_zones():
     """Exercise both export files with past, active and fixed pickup ranges."""
     with tempfile.TemporaryDirectory() as temporary:
@@ -386,6 +458,7 @@ def test_import_cutoff_and_fixed_zones():
 def main():
     test_preserved_source_ranges()
     test_import_cutoff_and_fixed_zones()
+    test_import_merges_adjacent_identical_days()
     for retired_rule in ("fixed_rate_groups", "mirrored_rate_groups", "competitor_evidence_sheet"):
         try:
             merge_fixture_config({retired_rule: {"CFAV": 200} if retired_rule.endswith("groups") else "Evidence"})
@@ -2399,7 +2472,7 @@ def main():
             for start, end, _ in intervals:
                 source_coverage[group, zone, start] += 1
                 source_coverage[group, zone, end + timedelta(days=1)] -= 1
-        for output_file in (baseline_real_output_path, baseline_real_import_path):
+        for output_file in (baseline_real_output_path,):
             header_workbook = openpyxl.load_workbook(output_file)
             assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot,
                          "Sheet1 rows 1-4 values and formatting")
@@ -2440,13 +2513,23 @@ def main():
             assert_equal(unmapped_output_rows, expected_unmapped_rows,
                          "import-only zones preserve every live row and rate without market or minimum changes")
             assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
-            assert_equal(baseline_real_ws.max_row, baseline_real_summary["import_row_count"], "all generated rows exported")
+            assert_equal(baseline_real_ws.max_row - 4, baseline_real_summary["import_compaction"]["source_row_count"],
+                         "all generated rows reach the import before merging")
             assert_equal(min(pickup_dates), cutoff, "real workbook starts at the export cutoff")
             assert_equal(max(pickup_ends), expected_pickup_end, "real workbook retains the entire future pickup range")
             for key, expected_rates in frozen_source_rates.items():
                 if key[1] not in fixed_import_zones:
                     expected_rates = expected_production_floor_rates(*key, expected_rates, production_floor_config)
                 assert_equal(frozen_output_rates.get(key), expected_rates, f"real frozen baseline rates for {key}")
+        header_workbook = openpyxl.load_workbook(baseline_real_import_path)
+        assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
+        import_rows = header_workbook["Sheet1"].max_row
+        header_workbook.close()
+        assert_equal(import_rows, baseline_real_summary["import_row_count"], "all merged rows exported")
+        assert import_rows < baseline_real_summary["import_compaction"]["source_row_count"], "daily baseline rows merged"
+        assert_equal(daily_tariff(baseline_real_import_path), daily_tariff(baseline_real_output_path),
+                     "merged import keeps every day's rates from the review workbook")
+        assert baseline_real_import_path.stat().st_size <= production_config["max_import_bytes"]
         assert_equal(engine.sha256_file(real_workbook_path), real_source_sha256, "actual production baseline bytes preserved")
 
     print("All Excel rate updater tests passed.")

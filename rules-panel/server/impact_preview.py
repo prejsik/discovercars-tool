@@ -96,6 +96,9 @@ def export(task, label, directory):
     write_json(directory / f"{label}-excel.json", excel)
     write_json(directory / f"{label}-recommendations.json", task[label])
     config = load_config(directory / f"{label}-excel.json")
+    # Positions are compared per pickup range, so both sides keep the engine's ranges unmerged.
+    # The preview publishes nothing; the daily run checks the import size.
+    config.update({"compact_import_ranges": False, "max_import_bytes": None})
     report = directory / f"{label}-report.xlsx"
     imported = directory / f"{label}-import.xlsx"
     summary = apply_updates(Path(task["artifacts"]["baselineWorkbook"]), directory / f"{label}-recommendations.json",
