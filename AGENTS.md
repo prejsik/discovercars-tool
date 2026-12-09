@@ -10,7 +10,8 @@ Ten plik czytają oba narzędzia; `CLAUDE.md` tylko go importuje. Repozytorium j
 
 ## Pliki importowe DiscoverCars
 
-- Każdy plik XLSX do importu może mieć maksymalnie 1 MB. Przed przekazaniem do importu sprawdź rozmiar zapisanego pliku i przyjmij 1 000 000 bajtów jako bezpieczny limit. Liczba wierszy jest tylko wskaźnikiem, bo rozmiar zależy od danych i kompresji.
+- Plik XLSX do importu może mieć maksymalnie 2 900 000 bajtów (`max_import_bytes`). Portal DiscoverCars przyjął 9.12.2026 cennik 2,8 MB, więc dawny limit 1 MB był za niski. Przed przekazaniem do importu sprawdź rozmiar zapisanego pliku; liczba wierszy jest tylko wskaźnikiem, bo rozmiar zależy od danych i kompresji.
+- Plik importowy scala sąsiednie dni o identycznych stawkach w jeden zakres odbioru (`compact_import_ranges`). Pełny raport `rates-updated.xlsx` zostawia wiersze bez scalania.
 
 ## Co uruchamia scalenie
 

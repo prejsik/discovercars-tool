@@ -65,7 +65,8 @@
     "ZLLO"
   ],
   "max_import_rows": null,
-  "max_import_bytes": 1000000,
+  "max_import_bytes": 2900000,
+  "compact_import_ranges": true,
   "max_recommendation_duration_days": 20,
   "duration_band_evidence_max_days": {
     "8-20": 14
