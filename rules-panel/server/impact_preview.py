@@ -90,7 +90,7 @@ def aligned_rates(before_rows, after_rows):
     boundaries = {}
     for series in before_rows.keys() | after_rows.keys():
         days = {day for rows in (before_rows.get(series, []), after_rows.get(series, []))
-                for pickup, end, *_ in rows for day in (pickup, end + timedelta(days=1))}
+                for pickup, end, *_ in rows for day in (pickup, end + timedelta(days=1) if end < date.max else pickup)}
         boundaries[series] = sorted(days)
     return positions(before_rows, boundaries), positions(after_rows, boundaries)
 
