@@ -18,11 +18,15 @@ Ten plik czytają oba narzędzia; `CLAUDE.md` tylko go importuje. Repozytorium j
 - „DiscoverCars daily run” startuje z `main` codziennie rano i wieczorem: pobiera ceny, przygotowuje rekomendacje do arkusza stawek, publikuje raport na GitHub Pages i wysyła podsumowanie na Telegram. Scalona zmiana działa od najbliższego przebiegu.
 - Zmiana rekomendacji, minimów, narzutów lub plików w `input/` wpływa na ceny MM Cars Rental: to wysokie ryzyko. Po zielonym CI zapytaj użytkownika przed scaleniem.
 - `gh workflow run` i wdrożenie `rules-panel` (Wrangler) uruchamiaj tylko na wyraźną prośbę.
+- Scalenie zmiany w `rules-panel/` albo w plikach, które panel importuje, nie wdraża panelu: po scaleniu zapytaj o wdrożenie. Procedura z serwera: `rules-panel/README.md`, sekcja „Wdrozenie z serwera OVH”.
 
 ## Testy
 
 - Lokalnie: `npm test` (Node i Python); pełny zestaw: `npm run test:all`.
 - Na GitHubie „DiscoverCars regression tests” uruchamia się dla każdego PR.
+- Serwer OVH nie ma polecenia `python` ani `openpyxl` (testy padają z `spawnSync python ENOENT`): `python3 -m venv <scratch>/venv && <scratch>/venv/bin/pip install openpyxl`, testy z `PATH=<scratch>/venv/bin:$PATH`. Samo dowiązanie `python` poza venv gubi pakiety.
+- `npm run test:ui` w `rules-panel` wymaga dwóch serwerów: `vite` na porcie 4317 i `vite preview` na 4318 (po `npm run build`). Testy nadpisują zrzuty w `rules-panel/docs/`, więc po nich je cofnij. `pkill -f "vite preview"` w tym samym poleceniu ubija własną powłokę.
+- `git fetch --depth=1` (fragment workflow uruchomiony lokalnie) spłyca pełny klon: testuj w kopii albo przywróć historię przez `git fetch --unshallow origin`.
 
 ## Publiczne repo
 

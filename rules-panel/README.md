@@ -230,6 +230,38 @@ Domyslnie `http://127.0.0.1:4317`. Przy zajetym porcie wybierz inny przez
 `-- --port 4319`. Nie wystawiaj Vite ani katalogu `dist` przez publiczny tunel:
 lokalny serwer nie ma logowania. Nie dodawaj `.local` do GitHuba.
 
+## Wdrozenie z serwera OVH
+
+Tylko na wyrazna prosbe. Worker dziala na prywatnym koncie Cloudflare
+(`account_id` w `wrangler.jsonc`, nie zmieniaj go). Domyslne logowanie
+Wranglera na serwerze jest firmowe i daje "Authentication error [code: 10000]";
+w folderze `rules-panel` aktywny jest profil `panel-prywatne` (Workers zapis,
+konto odczyt). Nie wdrazaj przez MCP Cloudflare.
+
+1. Czysty `main`. Kazde wdrozenie wgrywa tez `policy-snapshot.json`, budowany z
+   `pricing-rules.config.example.json`, `excel-rate-update.config.example.json`,
+   `locations.config.json` i `input/baseline-manifest.json`: porownaj te pliki
+   z poprzednio wdrozonym commitem, nie tylko folder `rules-panel`.
+2. `npm run check:deploy`.
+3. `npx wrangler deploy --strict --message "PR #... - opis"`.
+4. `npx wrangler deployments status` (`deployments list` chwile po wdrozeniu
+   bywa nieaktualne).
+5. `npx wrangler tail --format pretty` do pliku przez ok. 80 s: cron
+   `* * * * *` z wynikiem `ok` (`--format json` przez `timeout` nic nie zapisuje).
+
+Strona jest za Cloudflare Access (bez logowania 302), wiec wygladu na produkcji
+nie sprawdzisz z serwera.
+
+Gdy profil wygasnie: `npx wrangler auth create panel-prywatne --browser=false
+--scopes account:read user:read workers:write workers_scripts:write
+workers_routes:write workers_tail:read`, potem `wrangler auth activate
+panel-prywatne` w `rules-panel`. Link logowania przekaz uzytkownikowi przez
+`request_secret` (pole `url`, `delivery: "file"`) dopiero, gdy potwierdzi, ze
+jest przy przegladarce; wkleja adres `http://localhost:8976/oauth/callback?...`,
+ktory wywolujesz `curl` na serwerze. Wrangler czeka na logowanie tylko 120 s:
+wydluz przez `NODE_OPTIONS="--require <plik>.cjs"` z nadpisaniem `setTimeout`
+dla 120000.
+
 ## Weryfikacja
 
 ```powershell
