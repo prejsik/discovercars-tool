@@ -108,7 +108,7 @@ try {
  await page.getByLabel('Start do',{exact:true}).fill('2026-11-05');
  await page.locator('.range-picker summary').click();
  assert.equal(await comparison.locator('tbody tr').count(),2);
- assert.equal(await comparison.getByRole('columnheader').count(),2);
+ assert.equal(await comparison.getByRole('columnheader').count(),4);
  assert.match(await comparison.locator('tbody tr').first().innerText(),/Kraków.*60,00.*60,00/s);
  assert.match(await comparison.locator('tbody tr').last().innerText(),/Warszawa.*80,00.*80,00/s);
  await page.getByRole('combobox',{name:'Skrzynia',exact:true}).selectOption('automatic');
@@ -148,7 +148,7 @@ try {
  await page.locator('.range-picker summary').click();
  await page.getByLabel('Start do',{exact:true}).fill('2026-11-09');
  await page.locator('.range-picker summary').click();
- assert.equal(await comparison.getByRole('columnheader').count(),6);
+ assert.equal(await comparison.getByRole('columnheader').count(),8);
  for(const width of [1440,390,320]){
   await page.setViewportSize({width,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`Top1 comparison overflow ${width}`);

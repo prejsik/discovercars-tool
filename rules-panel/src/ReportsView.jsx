@@ -25,7 +25,16 @@ export function ReportsView({ workspace, service, onRefresh, onPublished }) {
     return () => {cancelled=true;};
   },[targetId,needsFetch,service,status.checkedAt]);
   const diagnosticRecord = needsFetch ? diagnostics?.report : report;
-  return <details className="reports-diagnostics technical-details" open={requestedId?true:undefined}><summary>Diagnostyka uruchomienia · przebieg {targetId??"niepotwierdzony"} · start {timestamp(lastRun?.createdAt??report?.sourceStartedAt)} · {report?.quality==='failure'?'Excel nieopublikowany':excel?'Excel dostępny':'brak Excela'}</summary><section className="reports-view" aria-labelledby="results-heading">
+  return <>
+   <div className="comparison-scroll"><table className="comparison" aria-label="Przebiegi i pliki">
+    <thead><tr><th>Etap</th><th>Czas polski</th><th>Przebieg</th><th>Stan</th></tr></thead>
+    <tbody>
+     <tr><th>{requestedId?'Wybrany przebieg':'Ostatni przebieg'}</th><td>{timestamp((needsFetch?diagnostics?.run:lastRun)?.createdAt??diagnosticRecord?.sourceStartedAt)}</td><td>{targetId??'—'}</td><td>{runLabel(needsFetch?diagnostics?.run:lastRun)}</td></tr>
+     <tr><th>Raport cen</th><td>{timestamp(diagnosticRecord?.generatedAt)}</td><td>{diagnosticRecord?.runId??'—'}</td><td>{diagnosticRecord?.quality==='success'?'Poprawny':diagnosticRecord?.quality==='failure'?'Błąd':'Niepotwierdzony'}</td></tr>
+     <tr><th>Ostatni dostępny Excel</th><td>{timestamp(excel?.generatedAt)}</td><td>{excel?.runId??'—'}</td><td>{!excel?'Brak pliku':!targetId?'Nie potwierdzono zgodności':excel.runId===targetId?'Ten sam przebieg':'Inny przebieg'}</td></tr>
+    </tbody>
+   </table></div>
+   <details className="reports-diagnostics technical-details" open={requestedId?true:undefined}><summary>Diagnostyka uruchomienia · przebieg {targetId??"niepotwierdzony"} · start {timestamp(lastRun?.createdAt??report?.sourceStartedAt)} · {report?.quality==='failure'?'Excel nieopublikowany':excel?'Excel dostępny':'brak Excela'}</summary><section className="reports-view" aria-labelledby="results-heading">
     <div className="section-title"><h2 id="results-heading">Wyniki scrapera</h2><button className="icon-button" title="Odśwież wyniki" aria-label="Odśwież wyniki" disabled={busy} onClick={onRefresh}><RotateCcw size={18}/></button></div>
     <details className="technical-details"><summary>Harmonogram</summary><div className="schedule-summary" aria-label="Plan harmonogramu"><span>Planowany start · czas polski</span>{__SCRAPER_PLAN__.map(slot=><span key={slot.slot}><strong>{slot.time}</strong> · rolling {slot.rollingDays} dni</span>)}</div></details>
     {status.error && <div className="alert error" role="alert">{status.error}</div>}
@@ -61,7 +70,7 @@ export function ReportsView({ workspace, service, onRefresh, onPublished }) {
     </details>
     <details className="technical-details"><summary>Wersje raportu i Excela</summary><dl className="source-list">{[['Raport',report],['Excel',excel]].map(([label,record])=><div key={label}><dt>{label}</dt><dd>{record?.runId ?? 'Brak przebiegu'}<small>{record?.revision ?? 'Brak wersji'}</small></dd></div>)}</dl></details>
     {executions?.latest && <details className="technical-details"><summary>Ostatnia próba uruchomienia</summary><p>{runLabel(executions.latest)} · {timestamp(executions.latest.createdAt)} · <a href={executions.latest.url} target="_blank" rel="noreferrer">GitHub Actions</a></p></details>}
-  </section></details>;
+  </section></details></>;
 }
 
 function ResultFacts({ record }) {

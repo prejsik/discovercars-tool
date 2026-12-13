@@ -59,7 +59,8 @@ try {
   await page.locator('.operations-dashboard').waitFor();
   await page.locator('.dashboard-metric').first().waitFor();
   assert.equal(await page.locator('.dashboard-metric').count(),4);
-  assert.equal(await page.locator('.dashboard-urgent, .dashboard-branches').count(),0);
+  assert.equal(await page.locator('.ranking tbody tr').count(),2);
+  assert.match(await page.locator('.ranking thead').innerText(),/Udział Top1/);
   const switcher=page.getByRole('group',{name:'Skrzynia na Pulpicie'});
   assert.equal(await switcher.getByRole('button',{name:'Automaty',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('.dashboard-status > div').nth(2).getByRole('button').count(),0);

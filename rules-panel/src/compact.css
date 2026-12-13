@@ -1,0 +1,243 @@
+/* Variant A. The baseline and location workspace keeps the original shell. */
+.app-shell.compact {
+  display:block; background:#f6f6f4; color:#202124;
+  --bg:#f6f6f4; --ink:#202124; --muted:#56595e; --line:#d9dada;
+  --neutral:white; --neutral-ink:#51565d; --over-2:#ffdcd6; --over-2-ink:#872519;
+  --over-3:#ffbcb1; --over-3-ink:#762015; --under-2:#d7efe3; --under-2-ink:#145539;
+  --under-3:#a6e0c3; --under-3-ink:#10492f;
+  font-variant-numeric:tabular-nums;
+}
+.compact .sidebar {
+  position:static; height:auto; flex-direction:row; align-items:center;
+  gap:24px; padding:0 22px; background:#202124; color:white; border:0; min-height:48px;
+}
+.compact .brand { margin:0; color:white; flex:none }
+.compact .brand strong { font-size:17px }
+.compact .nav-time { margin-left:auto; font-size:12px; color:#eee }
+.compact main { padding:8px 22px 10px }
+.compact .page-heading { margin:0 0 6px }
+.compact .page-heading h1 { font-size:22px }
+.compact:is([data-view="prices"],[data-view="results"]) .page-heading:has(.heading-actions:empty) {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+.compact .view-tabs { margin:0; background:white }
+.compact .view-tabs button[aria-selected="true"] { border-color:#ffb000 }
+.compact .market-workspace { gap:5px; grid-template-columns:minmax(0,1fr) }
+.compact .market-toolbar { grid-row:1; background:white; padding-inline:8px }
+.compact .market-filters { margin:0 }
+.compact .attention-view,.compact .band-workspace,.compact .prices-view { gap:5px; min-width:0 }
+.compact .compact-market-source { margin:0; gap:8px }
+.compact .attention-map { border-spacing:0; background:white; font-size:13px }
+.compact .attention-map thead th { background:#e8e9e9; padding:3px 4px; font-size:12px }
+.compact .attention-map thead th.weekend { background:#d9dbdc }
+.compact .attention-map tbody :is(td,th) { text-align:center; border-bottom:1px solid #e1e2e3; background:white }
+.compact .attention-map tbody th { font-size:12px }
+.compact .attention-map tbody th:first-child button,.compact .attention-map .map-cell {
+  height:23px; min-height:23px; font-size:12px; border-radius:0;
+}
+.compact .attention-map .map-cell { min-width:48px; padding-inline:3px; white-space:nowrap }
+.compact .top-one-comparison .map-cell { min-width:62px }
+.compact .attention-map .map-total { background:#f1f2f2; padding:0 4px }
+.compact .map-legend { gap:4px 12px; margin:0 }
+.compact .map-legend span { white-space:normal }
+.compact .matrix-controls,.compact .overview-actions {
+  display:flex; flex-wrap:wrap; gap:4px 18px; align-items:center; justify-content:space-between;
+}
+.compact .matrix-controls .technical-details { padding:2px 0; margin:0 }
+.compact .branch-header { margin:2px 0 }
+.compact .band-matrix td { vertical-align:middle; text-align:right; background:white }
+.compact .band-matrix thead th { background:#e8e9e9 }
+.compact .band-matrix .extra-rate { width:9% }
+.compact .band-matrix .price-badge { font-size:12px }
+.compact .chart-line.competitor { stroke-dasharray:6 4 }
+.compact .market-chart { background:white; padding:10px; min-width:0 }
+.compact .gap-title { font-size:13px; font-weight:600 }
+.compact .market-chart svg { display:block }
+.compact .market-counts { padding-block:5px }
+.compact .market-calendar { gap:4px }
+.compact .calendar-section-heading { margin:0 }
+.compact .market-calendar-grid { background:var(--line); gap:1px }
+.compact .market-calendar-grid > span { background:#f3f4f4 }
+.compact .market-day { border-radius:0; min-height:70px }
+.compact .market-day.outside-report { background:#f3f4f4; color:var(--muted) }
+.compact .comparison-scroll { overflow:auto; min-width:0; max-width:100%; margin-block:5px }
+.compact .comparison {
+  width:100%; border-spacing:0; font-size:13px; background:white; white-space:nowrap;
+}
+.compact .comparison :is(td,th) { text-align:right; padding:1px 9px; border-bottom:1px solid #e1e2e3; height:24px }
+.compact .comparison th { font-weight:500 }
+.compact .comparison thead th,.compact .prices-table thead th,.compact .reserve-table thead th { background:#e8e9e9; font-weight:600; color:#41464c }
+.compact .comparison th:first-child { position:sticky; left:0; text-align:left }
+.compact .comparison tbody th { background:white }
+.compact .comparison .chosen > * { background:#e9eff7; font-weight:600 }
+.compact .comparison .text-button { padding:0; min-height:0; font-size:inherit; color:var(--ink) }
+.compact .comparison .text-button:hover { text-decoration:underline }
+.compact .comparison tr:hover > * { box-shadow:inset 0 0 0 80px #20345f09 }
+.compact .comparison caption { text-align:left; font-weight:600; padding-block:5px }
+.compact .ranking .flag { background:#ffdcd6; color:#872519 }
+.compact .ranking meter { width:90px; margin-right:12px }
+.compact .ranking meter::-webkit-meter-optimum-value { background:#17633c }
+.compact .dashboard-status { padding:5px 0; margin:0 }
+.compact .dashboard-heading { margin:6px 0; gap:8px }
+.compact .dashboard-heading p { margin:0; font-size:12px }
+.compact .overview-actions > * { margin:0 }
+.compact .dashboard-metrics { grid-template-rows:auto; margin:6px 0; gap:1px; background:var(--line) }
+.compact .dashboard-metric {
+  display:flex; flex-flow:row wrap; grid-row:auto; align-items:center; border-radius:0;
+  gap:2px 8px; padding:4px 9px; border:1px solid transparent;
+}
+.compact .dashboard-metric:hover { border-color:var(--ink) }
+.compact .dashboard-metric strong { order:-1; font-size:19px }
+.compact .dashboard-metric small { flex-basis:100% }
+.compact .dashboard-metric span:first-child { min-height:0 }
+.compact .class-totals { margin:8px 0; font-weight:500 }
+.compact .group-table { background:white }
+.compact .floor-columns { display:none }
+.compact .rule-row .dates-cell { min-width:0; overflow-wrap:anywhere; white-space:normal }
+.compact .dates-cell .status-label { white-space:normal }
+.compact .market-workspace>div { min-width:0 }
+.compact .check-label { display:flex; flex-direction:row; width:auto; align-items:center; gap:7px; justify-content:start }
+.compact .check-label input { width:16px; height:16px; min-height:0; flex:none }
+.compact .reserve-choices summary { cursor:pointer; color:var(--accent) }
+.compact .reserve-choices .button { margin:2px }
+@media(min-width:761px) {
+  .compact .sidebar nav { display:flex; flex-wrap:wrap; gap:12px; margin:0 }
+  .compact .sidebar .nav-item { width:auto; color:white; background:transparent; min-height:48px; padding:0 7px; border-radius:0; font-size:14px }
+  .compact .sidebar .nav-item:hover { background:#37383a }
+  .compact .sidebar .nav-item.active { box-shadow:inset 0 -3px #ffb000 }
+  .compact .sidebar .nav-item svg { display:none }
+  .compact .sidebar .nav-count { background:#ffb000; color:#202124; border:0 }
+  .compact .sidebar :focus-visible { outline:2px solid #ffb000; outline-offset:-3px }
+  .compact .market-workspace :is(.market-filters,.price-filters,.market-toolbar,.branch-header) :is(select,button,summary):not(.branch-only),
+  .compact .operations-dashboard :is(.button,.segmented button) { min-height:32px; height:auto; padding-block:4px }
+  .compact .market-filters>label { flex-basis:165px }
+  .compact .market-filters>label:last-child { flex-basis:230px }
+  .compact .prices-view .price-filters label { flex:0 1 124px }
+  .compact .price-filters { gap:8px }
+  .compact .price-filters .segmented { margin:0 }
+  .compact .price-filters .duration-chips button { padding-inline:6px; min-width:0; font-size:12px }
+  .compact .prices-view>.evidence-note { max-width:none; margin:0 }
+  .compact .prices-view .prices-table { table-layout:auto; background:white; min-width:920px }
+  .compact .prices-view .prices-table :is(td,th) { padding:3px 7px; vertical-align:middle; font-size:13px; height:33px }
+  .compact .prices-view .prices-table th:not(:first-child) { text-align:right }
+  .compact .prices-table .price-explain { padding:2px; min-height:24px }
+  .compact .reserve-table { background:white; table-layout:auto }
+  .compact .reserve-table :is(td,th):last-child { width:146px }
+  .compact .reserve-table th:not(:first-child) { text-align:right }
+  .compact .reserve-table :is(td,th) { padding:3px 8px; font-size:13px; vertical-align:middle }
+  .compact .reserve-table .icon-button { min-height:28px; height:28px }
+  .compact .reserve-table small { display:inline; margin-left:6px }
+  .compact .group-table :is(.group-head,.group-row) { grid-template-columns:1fr 2fr 1fr 1.5fr; padding:6px 12px }
+  .compact .group-premium,.compact .group-head>span:nth-child(3) { text-align:right }
+  .compact .rule-row,.compact .table-head { padding:6px 12px; gap:10px }
+  .compact .rule-section h2 { margin:10px 0 5px }
+  .compact .section-toolbar,.compact .table-caption,.compact .context-line { margin:6px 0 }
+}
+@media(min-width:1100px) {
+  .compact .market-calendar-grid .market-day {
+    display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto;
+    align-items:center; gap:2px; min-height:58px; padding:5px 9px;
+  }
+  .compact .market-day strong { grid-row:2; font-size:16px }
+  .compact .market-day small { text-align:right }
+  .compact .market-day small:first-of-type { grid-area:2/2 }
+  .compact .market-day small:only-of-type { grid-column:1/-1; text-align:left }
+  .compact .market-day small:last-child:not(:only-of-type) { grid-area:1/2; font-weight:600 }
+  .compact .dashboard-status > div { display:block; line-height:1.35; padding:0 10px }
+  .compact .dashboard-status > div > span { margin-right:6px }
+  .compact .dashboard-status small { display:block }
+  .compact .dashboard-status :is(.text-button,strong) { font-size:13px; min-height:0 }
+  .compact .operations-dashboard { display:grid; gap:0; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .compact .operations-dashboard > * { grid-column:1/-1 }
+  .compact .operations-dashboard .dashboard-heading { grid-column:1; padding-right:8px; margin:4px 0 }
+  .compact .operations-dashboard .overview-actions { grid-column:2; justify-content:end; gap:8px }
+  .compact .operations-dashboard .overview-actions .button { font-size:12px; padding-inline:6px }
+  .compact .dashboard-metric { padding:4px 6px; gap:2px 5px }
+  .compact .dashboard-metric span:first-child { font-size:12px }
+  .compact .operations-dashboard .review-actions { gap:5px }
+  .compact .dashboard-heading .button { font-size:13px }
+  .compact .dashboard-metrics { margin:2px 0; grid-template-columns:1fr 1.25fr 1.2fr 1.16fr }
+  .compact .dashboard-metric small { flex-basis:auto; font-size:12px }
+  .compact .ranking :is(td,th) { line-height:1.25; padding-block:0; height:23px }
+  .compact .ranking .text-button { line-height:1.25 }
+  .compact .attention-view:not(.top-one-comparison) .attention-map :is(.map-cell,th:first-child button) { height:23px; min-height:23px }
+  .compact .attention-map thead th { padding-block:2px; line-height:1.05 }
+  .compact .attention-map th:first-child button { width:260px; max-width:100% }
+  .compact .attention-view:has(>.attention-map-scroll)>h2 { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  .compact .market-toolbar .view-tabs button { min-height:34px }
+  .compact .market-toolbar .view-tabs { gap:12px }
+  .compact .rules-view-switch { float:left; margin:0 10px 0 0 }
+  .compact .rules-register { clear:both; gap:5px }
+  .compact .rules-view-switch:has([aria-pressed=true]:last-child) { float:none }
+  .compact .rule-row .rule-primary>div { line-height:1.25 }
+  .compact .rule-row .rule-primary :is(.rule-groups,.rule-scope) { display:inline; margin-right:6px }
+  .compact .rule-row .rule-title { margin-bottom:2px; font-size:13px }
+  .compact .floor-table .rate-cell strong { font-size:14px }
+
+  .compact .floor-table { --rule-columns:minmax(235px,1.7fr) 123px minmax(345px,2fr) minmax(155px,1fr) 34px }
+  .compact .floor-table .duration-cell,.compact .floor-table .table-head>span:nth-child(3) { display:none }
+  .compact .floor-table .floor-columns { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; text-align:right; font-size:13px; font-weight:500 }
+  .compact .floor-columns>span>span { display:block }
+  .compact .floor-table .rate-cell { text-align:right }
+  .compact .floor-table .table-head>span:nth-child(2) { text-align:right }
+  .compact .band-matrix .band-date { height:34px }
+  .compact .band-matrix .band-cell { height:33px; padding:3px 6px }
+  .compact .band-matrix .text-button { min-height:30px; padding-block:2px }
+}
+@media(max-width:1099px) {
+  .compact .sidebar { gap:8px; padding-inline:12px }
+  .compact .sidebar nav { gap:2px }
+  .compact .sidebar .nav-item { font-size:12px }
+  .compact .band-matrix .extra-rate,.compact .nav-time { display:none }
+}
+@media(max-width:760px) {
+  .compact main { padding:6px 10px 12px }
+  .compact .sidebar { min-height:44px }
+  .compact .sidebar .nav-item { font-size:11px }
+  .compact .nav-time { display:block; font-size:11px; text-align:right }
+  .compact .brand strong { font-size:15px }
+  .compact .market-toolbar { padding:0 }
+  .compact .comparison :is(td,th) { padding:5px; height:35px; font-size:12px }
+  .compact .dashboard-status { row-gap:6px; line-height:1.28 }
+  .compact .dashboard-status > div { gap:1px; padding-right:4px }
+  .compact .dashboard-status > div:nth-child(even) { padding-left:6px }
+  .compact .dashboard-status :is(strong,.text-button) { min-height:0; font-size:13px }
+  .compact .dashboard-heading { display:flex; gap:4px }
+  .compact .dashboard-heading h2 { font-size:16px }
+  .compact .dashboard-heading .button { margin:0; padding:6px; font-size:12px }
+  .compact .overview-actions .review-actions { display:grid; gap:4px; grid-template-columns:repeat(2,minmax(0,1fr)); width:100% }
+  .compact .overview-actions .review-actions .button { white-space:normal; line-height:1.25 }
+  .compact .overview-actions .button svg { flex:none }
+  .compact .dashboard-metric { display:grid; grid-template-columns:auto 1fr; grid-template-rows:auto auto; gap:1px 5px; padding:4px; line-height:1.25 }
+  .compact .dashboard-metric > span:first-child { font-size:12px; min-height:0 }
+  .compact .dashboard-metric small { grid-area:2/1/auto/-1; font-size:12px }
+  .compact .ranking .text-button { white-space:normal; line-height:1.15; text-align:left }
+  .compact .ranking th:first-child { max-width:128px; min-width:118px; white-space:normal }
+  .compact .ranking thead th { white-space:normal; line-height:1.1 }
+  .compact .ranking :is(td,th) { padding:3px 4px }
+  .compact .ranking meter { display:none }
+  .compact .overview-actions { align-items:start }
+  .compact .overview-actions .button { font-size:12px; padding:4px }
+  .compact .group-row .group-premium { grid-row:auto; grid-column:1; font-size:12px }
+  .compact .group-premium::before { content:"Dopłata "; color:var(--muted) }
+  .compact .matrix-controls { align-items:start }
+  .compact .market-day { padding:2px }
+  .compact .map-legend { font-size:12px }
+  .compact .market-chart { padding:4px }
+  .compact .prices-view .prices-table { display:table; table-layout:auto; background:white; white-space:nowrap; font-size:12px }
+  .compact .prices-view .prices-table thead { display:table-header-group }
+  .compact .prices-view .prices-table tbody { display:table-row-group }
+  .compact .prices-view .prices-table tr { display:table-row }
+  .compact .prices-view .prices-table :is(td,th) { display:table-cell; padding:4px; font-size:12px; height:36px; vertical-align:middle; border-bottom:1px solid var(--line) }
+  .compact .prices-view .prices-table td::before { display:none }
+  .compact .prices-view .prices-table tr:not(.decision-row)>:first-child { position:sticky; left:0; background:white; text-align:left }
+  .compact .decision-evidence { white-space:normal; width:calc(100vw - 42px); position:sticky; left:0; text-align:left }
+  .compact .price-context,.compact .price-filters { gap:5px }
+  .compact .prices-view .price-filters label { flex:1 1 98px }
+  .compact .price-filters .duration-chips button { padding:4px 6px }
+  .compact .price-filters .duration-chips .band-hint { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .compact .prices-view .evidence-note { font-size:12px }
+  .compact .market-counts { gap:4px 12px; padding:5px 0 }
+  .compact .market-toolbar .text-button { font-size:12px; padding:4px }
+  .compact .market-workspace .market-toolbar { gap:2px 12px }
+}

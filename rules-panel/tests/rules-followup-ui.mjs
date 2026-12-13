@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 const before=process.argv.includes('--before'),origin=process.env.PANEL_URL??'http://127.0.0.1:4318';
 const browser=await chromium.launch(),page=await browser.newPage();page.on('pageerror',e=>console.error(e.message));
+await page.clock.setFixedTime(new Date('2026-11-04T10:00:00Z'));
 const snapshot=await(await page.request.get(`${origin}/policy-snapshot.json`)).json();
 const model=structuredClone(snapshot.documents);model.pricing.pricing.locationTypeFloorsPlnDay.minimumRatesByKind.airport+=1;
 const workspace={snapshot,draft:{revision:'a',model},history:[],capabilities:{sharedDraft:true,publish:false,preview:true},status:{available:false},preview:{draftRevision:'a',status:'success',dataCollectedAt:'2026-11-04T08:37:00Z',impact:{increasedRateCells:14411,decreasedRateCells:2,unchangedRateCells:1000,samples:[{position:{zone:'KRLO',group:'CDMV',pickupDate:'2026-12-20',durationBand:'3-4'},beforeRate:30,afterRate:50}]}}};

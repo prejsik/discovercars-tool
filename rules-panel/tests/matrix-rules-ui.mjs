@@ -53,7 +53,7 @@ try {
  await page.getByRole('group',{name:'Pasmo mapy'}).getByRole('button',{name:'2',exact:true}).click();
  await page.locator('.attention-map tbody tr').first().getByRole('button',{name:/Brak potwierdzonych danych/}).first().waitFor();
  await page.getByRole('group',{name:'Pasmo mapy'}).getByRole('button',{name:'3–4',exact:true}).click();
- assert.equal(await page.locator('.attention-map thead th').count(),16,'First report date plus 13, with branch and summary columns');
+ assert.equal(await page.locator('.attention-map thead th').count(),18,'First report date plus 13, with branch and summary columns');
  assert.match(await page.locator('.attention-map thead th').nth(1).innerText(),/04.11/,'Use first report date, even if earlier than today');
  await page.locator('.attention-map').getByRole('button',{name:/04.11.2026: MM droższe/}).click();
  assert.equal(await page.locator('#band-day-2026-11-04.highlight-day').count(),1);
@@ -99,7 +99,7 @@ try {
  for(const width of [1440,1024,390,320]){
   await page.setViewportSize({width,height:1000});
   const rowHeight=await page.locator('.band-date').first().evaluate(e=>e.getBoundingClientRect().height);
-  assert.equal(rowHeight,44,'Matrix rows stay 44px at '+width);
+  assert.equal(rowHeight,width>=1100?34:44,'Matrix rows fit at '+width);
   const cell=page.getByRole('button',{name:'śr 04.11.2026 · 3–4 dni'});
   const rateBox=await cell.locator('strong').boundingBox(),badgeBox=await cell.locator('.price-badge').boundingBox();
   assert.ok(Math.abs(rateBox.y+rateBox.height/2-badgeBox.y-badgeBox.height/2)<2,'Rate and badge share one line');

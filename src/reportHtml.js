@@ -567,18 +567,18 @@ function buildHtmlReport(payload, options = {}) {
   <link rel="icon" href="data:,">
   <style>
     :root {
-      --bg: #0c1015;
-      --panel: #121820;
-      --panel-raised: #18212b;
-      --line: #34404d;
-      --line-soft: #252e39;
-      --control-line: #4a5665;
+      --bg: #f6f6f4;
+      --panel: #fff;
+      --panel-raised: #f1f2f2;
+      --line: #d9dada;
+      --line-soft: #e1e2e3;
+      --control-line: #858789;
       --radius: 6px;
-      --text: #edf2f7;
-      --muted: #a9b4c0;
-      --focus: #79b8ff;
-      --yellow-bg: #caa300;
-      --yellow-text: #253040;
+      --text: #202124;
+      --muted: #56595e;
+      --focus: #1459b0;
+      --yellow-bg: #ffdfa1;
+      --yellow-text: #513300;
       --blue-bg: #1e5bd7;
       --blue-text: #ffffff;
       --orange-bg: #a44800;
@@ -587,7 +587,7 @@ function buildHtmlReport(payload, options = {}) {
       --magenta-text: #ffffff;
       --red-bg: #c62828;
       --red-text: #ffffff;
-      color-scheme: dark;
+      color-scheme: light;
       --dropdown-open-dur: 200ms;
       --dropdown-pre-scale: 0.97;
       --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -608,7 +608,7 @@ function buildHtmlReport(payload, options = {}) {
       font-family: "Segoe UI", Arial, sans-serif;
       font-size: 14px;
       line-height: 1.45;
-      padding: 24px;
+      padding: 12px 20px;
       font-variant-numeric: tabular-nums;
       -webkit-font-smoothing: antialiased;
     }
@@ -626,12 +626,12 @@ function buildHtmlReport(payload, options = {}) {
     .meta {
       flex-basis: 100%;
       color: var(--muted);
-      margin-bottom: 18px;
+      margin-bottom: 6px;
       font-size: 13px;
     }
 
     .legend-panel {
-      margin: 0 0 14px;
+      margin: 0 0 7px;
       border: 1px solid var(--line);
       border-radius: var(--radius);
       background: var(--panel);
@@ -639,7 +639,7 @@ function buildHtmlReport(payload, options = {}) {
 
     .legend-panel > summary {
       cursor: pointer;
-      padding: 9px 12px;
+      padding: 5px 10px;
       color: var(--text);
       font-size: 13px;
       font-weight: 600;
@@ -659,15 +659,14 @@ function buildHtmlReport(payload, options = {}) {
       flex-wrap: wrap;
       gap: 10px;
       align-items: end;
-      margin: 0 0 18px;
-      padding: 12px 14px;
+      margin: 0 0 8px;
+      padding: 8px;
       border: 1px solid var(--line);
-      border-radius: 8px;
-      background: rgba(18, 24, 32, 0.94);
+      border-radius: 4px;
+      background: var(--panel);
       position: sticky;
       top: 0;
       z-index: 15;
-      backdrop-filter: blur(8px);
     }
 
     .toolbar > label, .filter-label { color: var(--muted); font-size: 12px; }
@@ -708,7 +707,7 @@ function buildHtmlReport(payload, options = {}) {
       transition: background 120ms, border-color 120ms;
     }
 
-    button:hover { background: #243140; border-color: #7b8797; }
+    button:hover { background: #e8e9e9; border-color: #7b8797; }
     button:disabled { cursor: default; opacity: 0.55; }
 
     :focus-visible {
@@ -747,7 +746,7 @@ function buildHtmlReport(payload, options = {}) {
       max-height: 280px;
       overflow-y: auto;
       border: 1px solid var(--control-line);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--panel);
       box-shadow: 0 12px 28px #00000080;
       padding: 6px;
@@ -762,7 +761,7 @@ function buildHtmlReport(payload, options = {}) {
       font-size: 13px;
       cursor: pointer;
     }
-    .multi-option:hover { background: #242b35; }
+    .multi-option:hover { background: #e8e9e9; }
     .multi-option input { flex: 0 0 auto; margin: 1px 0 0; }
 
     .summary {
@@ -770,24 +769,42 @@ function buildHtmlReport(payload, options = {}) {
       flex-wrap: wrap;
       gap: 8px 18px;
       color: var(--muted);
-      margin-bottom: 14px;
+      margin-bottom: 7px;
       font-size: 13px;
     }
 
     .summary strong { color: var(--text); }
     .summary-label { flex-basis: 100%; color: var(--text); font-weight: 600; }
     .report-range { display: block; margin-top: 5px; }
-    .date-error { color: #ffb4a9; margin: 0 0 14px; font-size: 14px; }
-    input[aria-invalid="true"] { border-color: #ffb4a9 !important; }
+    .date-error { color: #a62320; margin: 0 0 7px; font-size: 14px; }
+    input[aria-invalid="true"] { border-color: #a62320 !important; }
     .empty-state p { margin-top: 0; }
     .view-feedback { position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: min(420px, calc(100vw - 40px)); padding: 12px 16px; background: #173627; border: 1px solid #56886a; border-radius: 4px; font-size: 14px; color: #dcfce7; pointer-events: none; }
-    .copy-fallback { margin-bottom: 14px; }
+    .copy-fallback { margin-bottom: 7px; }
     .copy-fallback input { width: 100%; padding: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
     #copy-view { min-width: 112px; }
-    .report-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 20px; margin-bottom: 8px; }
-    .report-heading h1 { margin: 0; }
+    .report-heading {
+      display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+      gap:4px 20px; margin-bottom:8px; background:#202124; color:white; padding:8px 14px;
+    }
+    .report-heading h1 { margin:0; font-size:19px; }
+    .report-heading a { color:white; }
+    .report-heading .meta { color:#eee; margin:0; }
+    .report-heading .report-range { display:inline-block; margin:0 12px; }
+    .positive-gap { background:#ffdcd6; color:#872519; }
+    .negative-gap { background:#d7efe3; color:#145539; }
+    .gap { text-align:right; font-weight:600; }
+    @media screen and (min-width:1221px) {
+      .summary-label { flex-basis:auto; }
+      .toolbar { gap:6px; }
+      #report-results table { border-radius:0; overflow:visible; }
+      #report-results thead th { position:sticky; top:var(--filters-height,0); z-index:2; }
+      .scenario-heading th { position:sticky; top:calc(var(--filters-height,0px) + var(--columns-height,0px)); z-index:1; }
+      .toolbar .filter-field, .toolbar .multi-filter > summary { min-width:118px; }
+      .scenario td, .scenario th { font-size:12px; }
+    }
     .report-nav { margin: 0; }
-    a { color: #9dccff; text-underline-offset: 3px; }
+    a { color: #154f99; text-underline-offset: 3px; }
     .report-nav a { display: inline-flex; min-height: 36px; align-items: center; font-size: 13px; }
     .quality-banner summary { cursor: pointer; padding: 8px 0; }
     .quality-banner ul { margin: 4px 0; padding-left: 20px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -843,11 +860,10 @@ function buildHtmlReport(payload, options = {}) {
       font-weight: 700;
     }
 
+    .scenario-heading th { text-align:left; background:#f1f2f2; padding:5px 8px; }
+    .scenario-heading h2 { margin:0; font-size:14px; }
+    .scenario-errors td { text-align:left; }
     .scenario {
-      margin: 0 0 34px;
-      padding-top: 8px;
-      border-top: 1px solid var(--line);
-      overflow-x: visible;
       content-visibility: auto;
       contain-intrinsic-block-size: auto calc(60px + var(--scenario-row-count) * 28px);
     }
@@ -868,23 +884,21 @@ function buildHtmlReport(payload, options = {}) {
       border-spacing: 0;
       background: var(--panel);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 4px;
       overflow: hidden;
       table-layout: fixed;
     }
 
-    col.col-index { width: 3%; }
-    col.col-location { width: 16%; }
-    col.col-company { width: 11%; }
-    col.col-rate { width: 7%; }
-    col.col-mm-rate { width: 8%; }
-    col.col-rank { width: 8%; }
-    col.col-count { width: 11%; }
+    col.col-location { width:16%; }
+    col.col-company { width:11%; }
+    col.col-rate { width:7%; }
+    col.col-mm-rate, col.col-gap { width:8%; }
+    col.col-rank, col.col-count { width:7%; }
 
     th, td {
       border: 0;
       border-bottom: 1px solid var(--line-soft);
-      padding: 6px 9px;
+      padding: 5px 6px;
       text-align: left;
       white-space: normal;
       vertical-align: middle;
@@ -895,7 +909,7 @@ function buildHtmlReport(payload, options = {}) {
     th {
       color: var(--muted);
       font-weight: 600;
-      background: #171e27;
+      background: #e8e9e9;
       border-bottom-color: var(--line);
       font-size: 11px;
     }
@@ -908,25 +922,20 @@ function buildHtmlReport(payload, options = {}) {
 
     tbody tr:last-child td { border-bottom: 0; }
 
-    tbody tr:hover td:not(.view-cell) { background-color: #18212b; }
+    tbody tr:hover td:not(.view-cell) { background-color: #f1f2f2; }
 
-    th:nth-child(4), th:nth-child(6), th:nth-child(8), th:nth-child(9), th:nth-child(10), th:nth-child(11),
-    td:nth-child(4), td:nth-child(6), td:nth-child(8), td:nth-child(9), td:nth-child(10), td:nth-child(11) {
-      text-align: right;
-      white-space: nowrap;
+    tr > :is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(9),:nth-child(11)) {
+      text-align:right;
     }
+    .scenario td { font-variant-numeric:tabular-nums; }
+    .scenario tr:hover td { box-shadow:inset 0 0 0 70px #20345f09; }
 
     .view-cell { padding: 0; }
-    .offer-view { display: block; padding: 6px 9px; min-height: 100%; }
+    .offer-view { display: block; padding: 5px 6px; min-height: 100%; }
     .offer-view-automatic { display: none; }
     body[data-offer-view="automatic"] .offer-view-all { display: none; }
     body[data-offer-view="automatic"] .offer-view-automatic { display: block; }
     .rank-cell, .count-cell { color: var(--text); }
-
-    td.index {
-      color: var(--text);
-      text-align: center;
-    }
 
     td.location {
       color: var(--text);
@@ -969,14 +978,14 @@ function buildHtmlReport(payload, options = {}) {
 
     .errors {
       margin-top: 10px;
-      color: #ffb4a9;
+      color: #a62320;
     }
 
     .empty-state {
       margin: 24px 0;
-      padding: 24px;
+      padding: 12px 20px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--panel);
       color: var(--muted);
       text-align: center;
@@ -1009,40 +1018,32 @@ function buildHtmlReport(payload, options = {}) {
       .multi-options { max-width: calc(100vw - 20px); }
       .filter-field:nth-of-type(even) .multi-options { left: auto; right: 0; }
       .results-status { margin-top: 0; }
-      .scenario { margin-bottom: 26px; contain-intrinsic-block-size: auto calc(42px + var(--scenario-row-count) * 288px); }
+      .scenario { margin-bottom: 10px; contain-intrinsic-block-size: auto calc(42px + var(--scenario-row-count) * 288px); }
       table, tbody, tr, td { display: block; width: 100%; }
       table { border: 0; border-radius: 0; background: transparent; overflow: visible; }
       colgroup, thead { display: none; }
       tbody { display: grid; gap: 10px; }
-      tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 36%); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
-      td, td.index,
-      td:nth-child(4), td:nth-child(6), td:nth-child(8), td:nth-child(9), td:nth-child(10), td:nth-child(11) {
-        display: block;
-        border: 0;
-        border-bottom: 1px solid #3d434b;
-        padding: 7px 9px;
-        text-align: left;
-        white-space: normal;
-      }
-      td { min-width: 0; font-size: 13px; }
-      td.index { display: none; }
-      td.location { grid-column: 1 / -1; font-size: 14px; padding: 12px 9px; }
-      td:nth-child(3), td:nth-child(5), td:nth-child(7) { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 4px; }
-      td:nth-child(4), td:nth-child(6), td:nth-child(8) { text-align: right; }
-      td:nth-child(9) { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-      td:nth-child(10), td:nth-child(11) { border-bottom: 0; }
-      td:nth-child(10)::before, td:nth-child(11)::before { display: block; font-size: 12px; margin-bottom: 3px; }
+      tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 36%); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--panel); }
+      td { min-width:0; padding:5px 8px; font-size:13px; }
+      td.location { grid-column:1/-1; background:#e8e9e9; padding:8px; font-size:14px; }
+      .scenario tr > td:nth-child(-n+5):not(.location) { padding:5px 8px; text-align:left; }
+      .scenario td:nth-child(-n+5) .offer-view { padding:0; }
+      td:nth-child(2)::before, td:nth-child(3)::before,
+      td:nth-child(4)::before, td:nth-child(5)::before { display:block; font-size:12px; margin-bottom:2px; }
+      td:nth-child(6),td:nth-child(8),td:nth-child(10) { display:grid; grid-template-columns:38px minmax(0,1fr); align-items:center; gap:4px; }
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary, button, .multi-option { min-height: 44px; }
       .multi-option { align-items: center; font-size: 14px; }
       .multi-option input { width: 18px; height: 18px; }
       .multi-options { max-height: min(280px, 45vh); }
       td::before { color: var(--muted); font-weight: 400; }
-      td:nth-child(3)::before { content: "Top 1"; }
-      td:nth-child(5)::before { content: "Top 2"; }
-      td:nth-child(7)::before { content: "Top 3"; }
-      td:nth-child(9)::before { content: "MM PLN/d"; }
-      td:nth-child(10)::before { content: "Pozycja MM"; }
-      td:nth-child(11)::before { content: "Tańsze oferty"; }
+      .scenario-heading, .scenario-errors { grid-template-columns:1fr; }
+      td:nth-child(2)::before { content:"MM PLN/d"; }
+      td:nth-child(3)::before { content:"Pozycja MM"; }
+      td:nth-child(4)::before { content:"Tańsze oferty"; }
+      td:nth-child(5)::before { content:"MM − konk."; }
+      td:nth-child(6)::before { content:"Top 1"; }
+      td:nth-child(8)::before { content:"Top 2"; }
+      td:nth-child(10)::before { content:"Top 3"; }
     }
   </style>
 </head>
@@ -1111,6 +1112,15 @@ function buildHtmlReport(payload, options = {}) {
     const copyFallback = document.getElementById("copy-fallback");
     const loadMoreControl = document.getElementById("load-more");
     const reportResults = document.getElementById("report-results");
+    // Both rows can wrap as the viewport changes. Keep the date and duration
+    // just below the column labels while comparing many branches.
+    const headerObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+      for (const {target} of entries) {
+        const key = target === toolbar ? "--filters-height" : "--columns-height";
+        reportResults.style.setProperty(key, target.offsetHeight + "px");
+      }
+    }) : null;
+    headerObserver?.observe(toolbar);
     const multiControls = ["filter-location", "filter-duration", "filter-state", "filter-top1"].map((id) => document.getElementById(id));
     const compactViewport = window.matchMedia("(max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px)");
     const reportMinDate = ${JSON.stringify(minStartDate)};
@@ -1164,6 +1174,25 @@ function buildHtmlReport(payload, options = {}) {
         + "</td>";
     }
 
+    // Compare the displayed daily PLN amounts in grosze. Other currencies
+    // and missing quotes are not comparable. The embedded report stays unchanged.
+    function gapCell(view) {
+      function grosze(text) {
+        const match = String(text).replace(/\\s/g, "").match(/^(\\d+),(\\d{2})PLN\\/d$/);
+        return match ? Number(match[1] + match[2]) : null;
+      }
+      const mm = grosze(view[11]);
+      // buildReportView already marks MM in the class field after each name.
+      const others = [0,5,8]
+        .filter(name => view[name] && !view[name + 1])
+        .map(name => grosze(view[name + 2])).filter(value => value > 0);
+      if (!(mm > 0) || !others.length) return '<td class="gap">—</td>';
+      const gap = mm - Math.min(...others);
+      const tone = gap > 0 ? "positive-gap" : gap < 0 ? "negative-gap" : "";
+      const value = (gap / 100).toLocaleString("pl-PL", {signDisplay:"exceptZero",minimumFractionDigits:2,maximumFractionDigits:2});
+      return '<td class="gap ' + tone + '">' + value + '</td>';
+    }
+
     function buildRow(row, index) {
       const automatic = row[2];
       const all = row[3];
@@ -1176,17 +1205,17 @@ function buildHtmlReport(payload, options = {}) {
         + '" data-mm-state-all="' + all[15]
         + '" data-top1-high-automatic="' + automatic[16]
         + '" data-top1-high-all="' + all[16] + '">'
-        + '<td class="index">' + (index + 1) + "</td>"
         + '<td class="location">' + escapeHtml(row[0]) + "</td>"
+        + viewCell(mode, view[11], view[12])
+        + viewCell(mode, view[13], "rank-cell")
+        + viewCell(mode, view[14], "count-cell")
+        + gapCell(view)
         + viewCell(mode, view[0], view[1])
         + viewCell(mode, view[2], view[3], view[4])
         + viewCell(mode, view[5], view[6])
         + viewCell(mode, view[7])
         + viewCell(mode, view[8], view[9])
         + viewCell(mode, view[10])
-        + viewCell(mode, view[11], view[12])
-        + viewCell(mode, view[13], "rank-cell")
-        + viewCell(mode, view[14], "count-cell")
         + "</tr>";
     }
 
@@ -1196,14 +1225,17 @@ function buildHtmlReport(payload, options = {}) {
       return '<details class="errors"><summary>Błędy (' + errors.length + ")</summary><ul>" + items + "</ul></details>";
     }
 
-    function buildScenarioTable(scenario, rows) {
+    const tableHeader = '<table aria-label="Porównanie cen: wszystkie wybrane scenariusze"><colgroup><col class="col-location"><col class="col-mm-rate"><col class="col-rank"><col class="col-count"><col class="col-gap"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"></colgroup>'
+        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
+
+    function buildScenarioBody(scenario, rows) {
       const safeTitle = escapeHtml(scenario.title);
-      return '<section class="scenario" style="--scenario-row-count: ' + rows.length + '" data-date="' + escapeHtml(scenario.date) + '" data-duration="' + escapeHtml(scenario.duration) + '">'
-        + "<h2>" + safeTitle + "</h2>"
-        + '<table aria-label="Porównanie cen: ' + safeTitle + '"><colgroup><col class="col-index"><col class="col-location"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-mm-rate"><col class="col-rank"><col class="col-count"></colgroup>'
-        + '<thead><tr><th scope="col">#</th><th scope="col">Lokalizacja</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th><th scope="col">MM PLN/d</th><th scope="col" title="Pozycja MM Cars Rental w rankingu firm">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th></tr></thead>'
-        + "<tbody>" + rows.map(buildRow).join("") + "</tbody></table>"
-        + buildErrors(scenario.errors) + "</section>";
+      const errors = buildErrors(scenario.errors);
+      return '<tbody class="scenario" style="--scenario-row-count: ' + rows.length + '" data-date="' + escapeHtml(scenario.date) + '" data-duration="' + escapeHtml(scenario.duration) + '">'
+        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + safeTitle + '</h2></th></tr>'
+        + rows.map(buildRow).join("")
+        + (errors ? '<tr class="scenario-errors"><td colspan="11">' + errors + '</td></tr>' : '')
+        + '</tbody>';
     }
 
     function activeFilterSuffix() {
@@ -1286,12 +1318,15 @@ function buildHtmlReport(payload, options = {}) {
       const startIndex = append ? renderedScenarioCount : 0;
       const html = matchingScenariosCache
         .slice(startIndex, shownSections)
-        .map(({ scenario, rows }) => buildScenarioTable(scenario, rows))
+        .map(({ scenario, rows }) => buildScenarioBody(scenario, rows))
         .join("");
       if (append) {
-        reportResults.insertAdjacentHTML("beforeend", html);
+        reportResults.querySelector("table").insertAdjacentHTML("beforeend", html);
       } else {
-        reportResults.innerHTML = html;
+        const previousHead = reportResults.querySelector("thead");
+        if (previousHead) headerObserver?.unobserve(previousHead);
+        reportResults.innerHTML = html ? tableHeader + html + "</table>" : "";
+        if (html) headerObserver?.observe(reportResults.querySelector("thead"));
       }
       renderedScenarioCount = shownSections;
       emptyState.hidden = matchingScenariosCache.length > 0;
@@ -1471,7 +1506,7 @@ function buildHtmlReport(payload, options = {}) {
       const previousCount = renderedScenarioCount;
       visibleScenarioLimit += scenarioPageSize;
       renderScenarioPage(true);
-      const nextHeading = reportResults.children[previousCount]?.querySelector("h2");
+      const nextHeading = reportResults.querySelector("table")?.tBodies[previousCount]?.querySelector("h2");
       if (nextHeading) {
         nextHeading.tabIndex = -1;
         nextHeading.focus();

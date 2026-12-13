@@ -1,5 +1,6 @@
 import React,{useMemo} from 'react';
 import {CalendarDays} from 'lucide-react';
+import {branchRanking} from './dashboard-model.mjs';
 import {MarketMap} from './AttentionMap.jsx';
 import {eventsForDay,money} from './market-model.mjs';
 import {locationLabel} from './operations.mjs';
@@ -24,13 +25,18 @@ export function TopOneComparison({data,locations,selected,days,durations,transmi
   }
   return result;
  },[data.rows,branches,days,durations,transmission]);
+ const compared=useMemo(()=>{
+  const byLocation=new Map(branchRanking([...indexed.values()]).map(item=>[item.location,item]));
+  return branches.map(branch=>byLocation.get(branch.location)??{...branch,top:0,comparable:0})
+   .sort((a,b)=>(b.comparable?b.top/b.comparable:-1)-(a.comparable?a.top/a.comparable:-1));
+ },[branches,indexed]);
  if(!branches.length)return <p>Wybierz co najmniej jeden oddział.</p>;
  if(!days.length||!durations.length)return null;
  return <section className="attention-view top-one-comparison" aria-label="Stawki Top1">
   <h2>Stawki Top1</h2>
-  <MarketMap branches={branches} dates={days} locations={data.locations} onOpen={onOpen}
+  <MarketMap branches={compared} dates={days} locations={data.locations} onOpen={onOpen}
    tableLabel="Porównanie stawek Top1" regionLabel="Mapa stawek Top1 według dat startu"
-   legend={<><span><i className="legend-square tone-under-2" aria-hidden="true"/>MM Cars Rental</span><span><i className="legend-square tone-neutral" aria-hidden="true"/>Konkurencja</span><span><i className="legend-square tone-nodata" aria-hidden="true"/>? brak danych</span><span>Top1 · PLN brutto/dobę</span></>}
+   legend={<><span><i className="legend-square tone-under-2" aria-hidden="true"/>MM Cars Rental</span><span><i className="legend-square tone-neutral" aria-hidden="true"/>Konkurencja</span><span><i className="legend-square tone-nodata" aria-hidden="true"/>? brak danych</span><span>Top1 · PLN brutto/dobę · udział MM wśród par z obiema cenami, z remisami</span></>}
    renderCell={({location},date,zones)=>{
     if(!reportDates.has(date))return <span className="map-cell tone-nodata" title="Brak danych" role="img" aria-label="Brak danych">?</span>;
     const entries=eventsForDay(events,date,zones);

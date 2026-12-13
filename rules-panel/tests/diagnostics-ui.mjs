@@ -30,7 +30,7 @@ try {
   assert.match(await page.getByRole('table',{name:'Pozycje blokujące Excel'}).innerText(),/79,49/);
   const search=page.getByRole('searchbox',{name:'Filtruj problematyczne pozycje'});
   await search.fill('PO1');
-  assert.equal(await page.locator('tbody tr').count(),1);
+  assert.equal(await page.getByRole('table',{name:'Pozycje blokujące Excel'}).locator('tbody tr').count(),1);
   await search.fill('');
   for(const width of [1440,768,390,320]) {
     await page.setViewportSize({width,height:1100});
@@ -40,9 +40,9 @@ try {
   await page.goto(`${origin}/?view=results&runId=555`);
   await page.locator('.incident-details > summary').click();
   await page.getByText('Stawka zachowana z bazy',{exact:true}).first().waitFor();
-  assert.equal(await page.locator('tbody tr').count(),20);
+  assert.equal(await page.getByRole('table',{name:'Pozycje blokujące Excel'}).locator('tbody tr').count(),20);
   await page.getByRole('button',{name:'Następne pozycje',exact:true}).click();
-  assert.equal(await page.locator('tbody tr').count(),1);
+  assert.equal(await page.getByRole('table',{name:'Pozycje blokujące Excel'}).locator('tbody tr').count(),1);
   await page.getByText('Zasady i baza użyte w tym przebiegu',{exact:true}).click();
   assert.match(await page.getByRole('link',{name:'Zasady cenowe z tego przebiegu'}).getAttribute('href'),/\/a{40}\//);
   assert.equal(await page.getByText('Nie potwierdzono źródła',{exact:true}).count(),0);

@@ -19,6 +19,7 @@ page.on('console', message => {
   if (message.type() === 'error' && !expectedLocalFallback) errors.push(message.text());
 });
 try {
+  await page.clock.setFixedTime(new Date('2026-11-04T10:00:00Z'));
   const snapshot = await (await context.request.get(`${origin}/policy-snapshot.json`)).json();
   const original = snapshot.documents.pricing.pricing.mandatoryScopedFloorsPlnDay ?? [];
   await page.route('**/api/workspace', route => route.fulfill({ status: 404, json: {} }));
