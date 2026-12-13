@@ -66,6 +66,7 @@ import './redesign.css';
 import { useCalendarEvents } from './CalendarEvents.jsx';
 import { RuleCalendar } from './RuleCalendar.jsx';
 import {
+  DURATION_BANDS,
   createModel,
   buildRules,
   validateModel,
@@ -86,6 +87,8 @@ import {
   DRAFT_KEY,
 } from "./draft.mjs";
 import "./polish.css";
+import "./compact.css";
+import logo from "./mm-cars-rental.svg";
 
 const money = (value) =>
   new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 2 }).format(value);
@@ -548,7 +551,7 @@ function App() {
         .includes(search.toLocaleLowerCase("pl")),
   );
   return (
-    <div className="app-shell">
+    <div className={view === "baseline" ? "app-shell" : "app-shell compact"} data-view={view}>
       <a className="skip-link" href="#main">
         Przejdź do treści
       </a>
@@ -562,6 +565,7 @@ function App() {
           }}
           aria-label="MM Cars Rental, zasady DiscoverCars"
         >
+          {view === 'baseline' ? <>
           <span className="brand-symbol">
             <SlidersHorizontal size={23} />
           </span>
@@ -569,6 +573,7 @@ function App() {
             <strong>MM Cars Rental</strong>
             <span>DiscoverCars</span>
           </span>
+          </> : <><img src={logo} width="29" height="29" alt=""/><strong>DiscoverCars</strong></>}
         </a>
         <nav aria-label="Panel DiscoverCars">
           {nav.map(([id, label, Icon]) => (
@@ -586,6 +591,7 @@ function App() {
             </button>
           ))}
         </nav>
+        {view!=='baseline' && workspaceData?.status?.report && <span className="nav-time">Odczyt {timestamp(workspaceData.status.report.sourceStartedAt)}</span>}
       </aside>
       <div className="workspace">
         <main id="main" ref={mainRef} tabIndex={-1}>
@@ -931,8 +937,9 @@ function RuleRows({ rules, model, changedIds, blocked, expanded, onEdit, onDates
         : <span className="readonly-icon" title="Reguła tylko do odczytu" aria-label="Reguła tylko do odczytu"><LockKeyhole size={16} /></span>}
     </div>
   </article>;
-  return <div className="rule-table">
-    <div className="table-head"><span>Reguła i zakres</span><span>Minimum / dobę</span><span>Najem</span><span>Daty startu</span><span className="sr-only">Działania</span></div>
+  const matrix=rules.every(rule=>['location','mandatory'].includes(rule.category));
+  return <div className={matrix?'rule-table floor-table':'rule-table'}>
+    <div className="table-head"><span>Reguła i zakres</span><span>Minimum / dobę</span><span>Najem</span>{matrix&&<div className="floor-columns">{DURATION_BANDS.map(([lo,hi])=><span key={lo}>{lo===hi?lo:lo+'–'+hi} d</span>)}</div>}<span>Daty startu</span><span className="sr-only">Działania</span></div>
     {groupRuleBands(rules).map(family => family.length === 1 ? row(family[0]) : <details className="rule-family" key={`${family[0].id}:${expanded}`} open={expanded || family.some(rule => changedIds.has(rule.id))}>
       <summary className={`rule-row ${family.some(rule => changedIds.has(rule.id)) ? "changed" : ""}`}>
         <RuleCells rule={family[0]} title={titleFor(family[0])} family={family} model={model} changed={family.some(rule => changedIds.has(rule.id))} />
@@ -966,6 +973,15 @@ function RuleCells({ rule, title, family, model, changed }) {
       {rule.category === "priority" && locationFloor && <small className="subordinate-floor">Nadrzędne: lotnisko {airportFloor} · miasto {money(locationFloor.minimumRatesByKind.city)} PLN</small>}
     </div>
     <div className="duration-cell" data-label="Najem">{family ? <span className="family-bands">{family.map(item=><span key={item.id}>{item.minDays===item.maxDays?`${item.minDays} d`:`${item.minDays}–${item.maxDays}`} <strong>{money(item.amount)}</strong></span>)}</span> : rule.minDays ? days(rule) : "Wszystkie długości"}</div>
+    {['location','mandatory'].includes(rule.category)&&<div className="floor-columns">
+      {DURATION_BANDS.map(([lo,hi])=>{
+        const items=(family??[rule]).filter(item=>item.minDays<=hi&&item.maxDays>=lo);
+        return <span key={lo}>{items.length?items.map(item=><span key={item.id}>
+          {(item.minDays>lo||item.maxDays<hi)&&<small>{days(item)} </small>}
+          {money(item.amount)}
+        </span>):'—'}</span>;
+      })}
+    </div>}
     <div className="dates-cell" data-label="Daty startu">{period(rule)}
       {expired && <span className="status-label muted">Okres zakończony</span>}
       {!expired && rule.startDate > today() && <span className="status-label">Nadchodzący okres</span>}
@@ -995,10 +1011,11 @@ function Groups({ model, onToggle, stale }) {
         </span>
       </div>
       {pending&&<GroupConfirmation pending={pending} onClose={()=>setPending(null)} onSave={onToggle}/>}
+      <p className="class-totals">{model.excel.apply_groups.length} z rekomendacją · {knownGroups(model).filter(group=>!model.excel.apply_groups.includes(group)).length} bez rekomendacji · {knownGroups(model).filter(group=>parity.premium_adjustments_pln_day?.[group]!=null).length} z dopłatą</p>
       <div className="group-table">
         <div className="group-head">
           <span>Klasa</span>
-          <span>Powiązanie cenowe</span>
+          <span>Powiązanie cenowe</span><span>Dopłata / dobę</span>
           <span>Rekomendacje rynkowe</span>
         </div>
         {knownGroups(model).map((group) => {
@@ -1011,9 +1028,10 @@ function Groups({ model, onToggle, stale }) {
                 {parity.base_groups.includes(group)
                   ? "Wspólna cena grupy bazowej"
                   : premium !== undefined
-                    ? `Grupa bazowa + ${money(premium)} PLN / dobę`
+                    ? "Grupa bazowa"
                     : "Stawka z pliku bazowego"}
               </span>
+              <span className="group-premium">{premium!=null?`${money(premium)} PLN`:"—"}</span>
               <label className="switch-label">
                 <input
                   type="checkbox"
@@ -1039,6 +1057,35 @@ function GroupConfirmation({pending,onClose,onSave}) {
  useEffect(()=>{const previous=document.activeElement;const element=ref.current;element.showModal();return()=>{element.close();previous?.focus();};},[]);
  return <dialog ref={ref} className="editor-dialog" aria-labelledby="group-confirm-title" onCancel={e=>{e.preventDefault();if(!saving)onClose();}}><form onSubmit={async e=>{e.preventDefault();setSaving(true);try{await onSave(pending.group,pending.enabled,reason);onClose();}catch(e){setError(e.message);}finally{setSaving(false);}}}><div className="dialog-body"><h2 id="group-confirm-title">{pending.enabled?'Włączyć':'Wyłączyć'} rekomendacje dla {pending.group}?</h2><ReasonField value={reason} onChange={setReason}/>{error&&<p role="alert">{error}</p>}</div><footer className="dialog-footer"><button type="button" className="button" disabled={saving} onClick={onClose}>Anuluj</button><button className="button primary" disabled={saving||reason.trim().length<3}>Zapisz w szkicu</button></footer></form></dialog>;
 }
+function MinimumComparison({model,query,onSelect}) {
+  const {zone,group,pickupDate}=query;
+  const rows = useMemo(()=>{
+    const ranges=[];
+    // The base rate changes the final correction, not the underlying minimum.
+    // Check every duration because eligibility can end inside an Excel band.
+    for (let duration=DURATION_BANDS[0][0];duration<=DURATION_BANDS.at(-1)[1];duration++) {
+      const {floor,protected:protectedDate,marketAllowed,omitted}=previewPolicy(model,{zone,group,pickupDate,duration});
+      const previous=ranges.at(-1);
+      if (previous && previous.floor===floor && previous.protectedDate===protectedDate &&
+          previous.marketAllowed===marketAllowed && previous.omitted===omitted &&
+          !DURATION_BANDS.some(([start])=>start===duration)) {
+        previous.maxDays=duration;
+      } else {
+        ranges.push({minDays:duration,maxDays:duration,floor,protectedDate,marketAllowed,omitted});
+      }
+    }
+    return ranges;
+  },[model,zone,group,pickupDate]);
+  return <div className="comparison-scroll"><table className="comparison" aria-label="Porównanie minimów według długości najmu">
+    <thead><tr><th>Najem</th><th>Minimum</th><th>Ochrona</th><th>Rekomendacje</th></tr></thead>
+    <tbody>{rows.map(row=><tr key={row.minDays} className={query.duration>=row.minDays && query.duration<=row.maxDays?'chosen':''}>
+      <th scope="row"><button className="text-button" onClick={()=>onSelect(row.minDays)}>{days(row)}</button></th>
+      <td>{row.omitted?'Brak pozycji':Number.isFinite(row.floor)?money(row.floor)+' PLN':'Brak minimum'}</td>
+      <td>{row.protectedDate?'Tak':'Nie'}</td><td>{row.marketAllowed?'Dozwolone':'Wyłączone'}</td>
+    </tr>)}</tbody>
+  </table></div>;
+}
+
 function Preview({ model, rules }) {
   const zones = locationOptions(model).map(item => ({ zone: item.value, label: item.label }));
   const [query, setQuery] = useState({
@@ -1152,6 +1199,7 @@ function Preview({ model, rules }) {
           </div>
           <ShieldCheck size={32} />
         </div>
+        {queryValid && <MinimumComparison model={model} query={query} onSelect={duration=>set("duration",duration)}/>}
         <dl className="result-facts">
           <div>
             <dt>Rekomendacje rynkowe</dt>

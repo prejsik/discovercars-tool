@@ -39,7 +39,7 @@ try {
   verify('map in first viewport',()=>assert.ok(mapBox.y<(width===390?844:1000)-100));
   if(width===1440){const noScroll=await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1);verify('desktop page does not scroll',()=>assert.ok(noScroll));}
   const neutral=await page.locator('.map-cell.tone-neutral').allTextContents();
-  verify('neutral cells use dot',()=>assert.ok(neutral.length&&neutral.every(t=>t==='·')));
+  verify('neutral cells show signed prices',()=>assert.ok(neutral.length&&neutral.every(t=>t==='+0,40'||t==='−0,30')));
   const title=await page.locator('.map-cell.tone-neutral').first().getAttribute('title');
   verify('exact neutral value in title',()=>assert.match(title??'',/0,4|0,3|2,4|2,3/));
   const aria=await page.locator('.map-cell.tone-neutral').first().getAttribute('aria-label');verify('neutral tooltip matches accessible label',()=>assert.equal(title,aria));
@@ -102,6 +102,16 @@ try {
    await page.locator('#band-day-2026-11-04 .band-cell').nth(1).getByText('63,00',{exact:true}).waitFor();
   }
   await collapse();
+  if(!before){
+   const compare=page.getByRole('checkbox',{name:'Porównaj 3 i 4 dni dla wszystkich dat'});
+   await compare.check();
+   const comparison=page.locator('#band-day-2026-11-04 td');
+   assert.equal(await comparison.count(),9);
+   assert.deepEqual((await comparison.allTextContents()).slice(-3),['65,00','63,00','−2,00']);
+   assert.equal(await comparison.nth(1).textContent(),'74,00');
+   assert.equal(await comparison.nth(4).textContent(),'74,00');
+   await compare.uncheck();
+  }
   const matrixWidth=await page.locator('.band-matrix').evaluate(e=>e.getBoundingClientRect().width);
   await page.locator('#band-day-2026-11-04 .band-cell').nth(1).click();await page.locator('.band-detail').waitFor();
   await screenshot(`band-detail-${width}`);
@@ -154,8 +164,8 @@ try {
   await chooseBranch(page,'*');
   await page.locator('.shared-market-filters .range-picker > summary').click();
   await page.locator('.shared-market-filters').getByLabel('Start do',{exact:true}).fill('2026-11-10');
-  assert.equal(await page.locator('.attention-map thead th').count(),9);
-  assert.notEqual(await page.locator('.attention-map thead th').last().evaluate(e=>getComputedStyle(e).borderLeftWidth),'2px','A seven-day range has no divider before the summary');
+  assert.equal(await page.locator('.attention-map thead th').count(),11);
+  assert.notEqual(await page.locator('.attention-map thead th').nth(8).evaluate(e=>getComputedStyle(e).borderLeftWidth),'2px','A seven-day range has no divider before the summary');
  }
  assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
  assert.deepEqual(failures,[]);

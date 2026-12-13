@@ -4,6 +4,8 @@ import { knownGroups, DURATION_BANDS } from './policy.mjs';
 import { timestamp } from './display.mjs';
 import './price-views.css';
 import {weekdayDate as dayLabel} from './visual-format.mjs';
+import {signedPrice} from './visual-format.mjs';
+import {PriceBadge} from './PriceBadge.jsx';
 import {DurationChips} from './PriceCalendar.jsx';
 
 const money=value=>typeof value==='number'&&Number.isFinite(value)?value.toLocaleString('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2}):'Brak danych';
@@ -48,7 +50,7 @@ export function PricesView({model,workspace,service,selection,onSelectionChange,
     <form className="price-filters" onSubmit={event=>{event.preventDefault();load(true);}}>
       {zones.length>1&&<div><span className="filter-label">Kod w tabeli</span><div className="segmented zone-segments" role="group" aria-label="Kod w tabeli">{zones.map(code=><button type="button" key={code} className="code" aria-pressed={zone===code} onClick={()=>setZone(code)}>{code}</button>)}</div></div>}
       <label>Klasa w Excelu<select value={group} onChange={e=>setGroup(e.target.value)}>{groups.map(item=><option key={item}>{item}</option>)}</select></label>
-      <DurationChips values={[duration]} onChange={values=>setDuration(values[0])} single includeOne ariaLabel="Długość najmu w Excelu" labelFor={d=>d===1?'1 dzień':`${d} dni · Excel ${bandLabel(d)}`}/>
+      <DurationChips values={[duration]} onChange={values=>setDuration(values[0])} single includeOne ariaLabel="Długość najmu w Excelu" labelFor={d=>d===1?'1 dzień':<>{d} dni<span className="band-hint"> · Excel {bandLabel(d)}</span></>}/>
       {!sharedFilters&&<label>Skrzynia<select value={transmission} onChange={e=>setTransmission(e.target.value)}><option value="all">Wszystkie auta</option><option value="automatic">Tylko automaty</option></select></label>}
       <button className="button" disabled={busy||!report||!excel||!zone||!group}><RotateCcw size={17}/>{busy?'Odczytywanie plików…':'Odśwież'}</button>
     </form>
@@ -63,12 +65,20 @@ export function PricesView({model,workspace,service,selection,onSelectionChange,
       {data.warnings.map((text,i)=><p className="freshness-warning" key={i}>{text}</p>)}
       {!sharedFilters&&<div className="price-date-filters"><label>Start od<input type="date" value={from} onChange={e=>{setFrom(e.target.value);setLimit(20);}}/></label><label>Start do<input type="date" value={to} onChange={e=>{setTo(e.target.value);setLimit(20);}}/></label><span>{rows.length} dat startu</span></div>}
       {noPredictions&&<p className="evidence-note">Brak zapisanej prognozy dla klasy</p>}
-      <table className="prices-table"><thead><tr><th>Start najmu</th><th>Baza użyta w Excelu</th><th>MM na stronie</th><th>Najtańsza konkurencja</th><th>Do importu</th><th>Prognoza / decyzja</th></tr></thead><tbody>
+      <div className="comparison-scroll"><table className="prices-table"><thead><tr><th>Start najmu</th><th>MM na stronie</th><th>Konkurent</th><th>MM − konk.</th><th>Pozycja MM</th><th>Firma</th><th>Baza</th><th>Do importu</th><th>Import − baza</th><th>Prognoza / decyzja</th></tr></thead><tbody>
         {rows.slice(0,limit).map(row=><React.Fragment key={row.date}><tr className={selected===row.date?'selected-price':''}>
-          <td data-label="Start najmu">{dayLabel(row.date)}</td><td data-label="Baza użyta w Excelu">{money(row.baseline)}</td><td data-label="MM na stronie">{money(row.mm)}<small>{row.rank}</small></td><td data-label="Najtańsza konkurencja">{money(row.competitor)}<small>{row.provider}</small></td><td data-label="Do importu"><strong>{money(row.importRate)}</strong>{row.changed!==null&&<small>{row.changed?`${row.importRate>row.baseline?'+':''}${money(row.importRate-row.baseline)} względem bazy`:'Bez zmiany względem bazy'}</small>}</td>
+          <td data-label="Start najmu">{dayLabel(row.date)}</td>
+          <td data-label="MM na stronie">{row.mm==null&&row.competitor!=null?'Brak MM':money(row.mm)}</td>
+          <td data-label="Najtańsza konkurencja">{money(row.competitor)}</td>
+          <td data-label="MM − konkurent">{row.mm!=null&&row.competitor!=null?<PriceBadge gap={row.competitor-row.mm}/>: '—'}</td>
+          <td data-label="Pozycja MM">{row.rank??'—'}</td>
+          <td data-label="Firma">{row.provider??'—'}</td>
+          <td data-label="Baza użyta w Excelu">{money(row.baseline)}</td>
+          <td data-label="Do importu"><strong>{money(row.importRate)}</strong></td>
+          <td data-label="Import − baza">{row.baseline!=null&&row.importRate!=null?signedPrice(row.importRate-row.baseline):'—'}</td>
           <td data-label="Prognoza / decyzja"><div className="price-decision-line">{row.predicted!=null?<span title="Prognoza po narzucie brokera">{money(row.predicted)}</span>:!noPredictions&&<span title="Brak zapisanej prognozy dla klasy">Brak prognozy</span>}<button className="text-button price-explain" aria-expanded={selected===row.date} aria-controls={`decision-${row.date}`} onClick={()=>setSelected(selected===row.date?'':row.date)}>{selected===row.date?<ChevronUp size={15}/>:<ChevronDown size={15}/>}Dlaczego?</button></div></td>
-        </tr>{selected===row.date&&<tr className="decision-row"><td colSpan="6"><DecisionEvidence row={row} data={data} duration={duration}/></td></tr>}</React.Fragment>)}
-      </tbody></table>
+        </tr>{selected===row.date&&<tr className="decision-row"><td colSpan="10"><DecisionEvidence row={row} data={data} duration={duration}/></td></tr>}</React.Fragment>)}
+      </tbody></table></div>
       {!rows.length&&<p>Brak pozycji w wybranym zakresie.</p>}
       {rows.length>limit&&<button className="button" onClick={()=>setLimit(value=>value+20)}>Pokaż kolejne 20 dat</button>}
       <details className="technical-details"><summary>Źródła i wersje</summary><dl className="source-list"><div><dt>Uruchomienie raportu / Excela</dt><dd>{data.report.runId} / {data.excel.runId}</dd></div><div><dt>Wersja użyta przez Excel</dt><dd>{data.excel.revision}</dd></div><div><dt>SHA256 użytej bazy</dt><dd>{data.excel.baselineSha256}</dd></div><div><dt>Zbieranie danych od</dt><dd>{timestamp(data.report.sourceStartedAt)}</dd></div></dl></details>

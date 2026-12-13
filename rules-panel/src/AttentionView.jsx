@@ -3,7 +3,7 @@ import {ChevronLeft,ChevronRight} from 'lucide-react';
 import {AttentionMap} from './AttentionMap.jsx';
 import {buildAttentionMap} from './attention-map.mjs';
 import {validDate,dateRange} from './market-model.mjs';
-import {branchOverview,locationLabel} from './operations.mjs';
+import {branchOverview,countLabel,locationLabel} from './operations.mjs';
 import {BandMatrix} from './BandMatrix.jsx';
 import {ReserveScenarios} from './ReserveScenarios.jsx';
 export function AttentionView({data,onSelect,request,model,workspace,service,calendar,onRules,onExcel,active=true,rulesModel=model,filters,onFilters,band,reason,excelSelection,mapLocations=null}) {
@@ -34,7 +34,7 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
   <h2 title={locationLabel(location)}>{locationLabel(location)}</h2>
   <button className="icon-button" title="Następny oddział" aria-label="Następny oddział" disabled={position<0||position>=navigation.length-1} onClick={()=>openBranch(navigation[position+1].location)}><ChevronRight size={18}/></button>
   <span className="branch-position">{position+1} z {navigation.length}</span>
- </div>{summary&&<p>{summary.missingDates} dni bez MM · {summary.over} z {summary.comparable} MM droższe &gt;10 · {summary.unavailable} brak danych</p>}</header>:<h2>Przegląd oddziałów</h2>}
+ </div>{summary&&<p>{countLabel(summary.missingDates,'dzień','dni','dni')} bez MM · MM droższe o ponad 10 zł/d w {summary.over} z {summary.comparable} porównań · bez danych {summary.unavailable}</p>}</header>:<h2>Przegląd oddziałów</h2>}
  {!rangeValid&&<p role="alert">Początek zakresu musi poprzedzać koniec.</p>}
  {!location?<AttentionMap branches={visibleMap} dates={dates} locations={data?.locations??[]} events={calendar?.items??[]} onOpen={openBranch}/>:<>{data&&<BandMatrix group={excelSelection.group} zone={excelSelection.zone} activeView={active} rulesModel={rulesModel} data={data} rows={rows.filter(r=>r.location===location)} dates={dates} location={location} transmission={transmission} model={model} workspace={workspace} service={service} onSelect={onSelect} highlight={highlight} onRules={onRules} onExcel={onExcel}/>}</>}
  {!rows.length&&<p>Brak danych w wybranym zakresie.</p>}

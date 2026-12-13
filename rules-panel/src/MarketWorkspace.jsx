@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChartLine, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileSpreadsheet, ListFilter, Search, Table2, TriangleAlert } from 'lucide-react';
 import {PriceCalendar,DurationChips} from './PriceCalendar.jsx';
-import {monthLabel} from './visual-format.mjs';
+import {monthLabel,weekdayDate,signedPrice} from './visual-format.mjs';
 import {ViewTabs} from './ViewTabs.jsx';
 import { MarketDetail } from './MarketDetail.jsx';
 import { AttentionView } from './AttentionView.jsx';
@@ -63,7 +63,7 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
   const series=(duration,calendarMonth=false)=>{const source=calendarMonth?(data?.rows??[]).filter(r=>r.transmission===transmission&&r.location===location):rows;const calendarDays=calendarMonth?monthDates(month).filter(day=>data.report.startDates.includes(day)):days;const found=new Map(source.filter(r=>r.duration===duration).map(r=>[r.date,r]));return calendarDays.map(date=>found.get(date)??{date,duration,location,transmission,mm:null,competitor:null,marketConfirmed:false,gap:null,missingScenario:true});};
   const countRows=data&&view==='calendar'?series(shownDuration,true).filter(row=>!row.missingScenario):rows;
   useEffect(()=>{setSelected(null);},[location,transmission,durations,from,to,view,active]);
-  useEffect(()=>{if(!request||handledRequest.current===request.id||!data||!from||!to)return;handledRequest.current=request.id;setView('attention');setReason(request.reason==='reserve'?'reserve':!request.reason||request.reason==='all'?'all':'problems');if(request.transmission)setTransmission(request.transmission);if(request.reason==='reserve'&&request.range){setFrom(request.range.from);setTo(request.range.to);}setLocation(request.row?.location??'*');setMapLocations(null);selectRow(null);},[request,data,from,to,selectRow]);
+  useEffect(()=>{if(!request||handledRequest.current===request.id||!data||!from||!to)return;handledRequest.current=request.id;setView('attention');setReason(request.reason==='reserve'?'reserve':!request.reason||request.reason==='all'?'all':'problems');if(request.transmission)setTransmission(request.transmission);if(request.range){setFrom(request.range.from);setTo(request.range.to);}setLocation(request.row?.location??'*');setMapLocations(null);selectRow(null);},[request,data,from,to,selectRow]);
   function changeMonth(value){if(monthDates(value).length)setMonth(value);}
   function shiftMonth(step){const [y,m]=month.split('-').map(Number);changeMonth(new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,7));}
   function openExcel(row){const zones=data.locations.find(l=>l.scraper_label===row.location)?.zones??[];if(zones.length){changeExcel({zone:row.excelSelection?.zone??zones[0],group:row.excelSelection?.group??excelGroup,duration:row.duration,transmission:row.transmission,from:row.date,to:row.date});setView('excel');}}
@@ -80,10 +80,10 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
       {view==='attention'&&location!=='*'&&reason!=='reserve'&&<><label>Klasa w tabeli<select value={group} onChange={e=>setExcelGroup(e.target.value)}>{groups.map(g=><option key={g}>{g}</option>)}</select></label><div>{branchZones.length===1?<span className="code" aria-label="Kod w tabeli">{zone}</span>:<><span className="filter-label">Kod w tabeli</span><div className="segmented zone-segments" role="group" aria-label="Kod w tabeli">{branchZones.map(z=><button key={z} className="code" aria-pressed={zone===z} onClick={()=>setExcelZone(z)}>{z}</button>)}</div></>}</div></>}
       {view==='calendar'||view==='top-one'?<DurationChips values={durations} onChange={setDurations}/>:view==='chart'?<details className="duration-select"><summary>Długość najmu: {durations.length?durations.join(', '):'brak'} dni</summary><fieldset><legend>Długości najmu</legend>{Array.from({length:13},(_,i)=>i+2).map(d=><label key={d}><input type="checkbox" checked={durations.includes(d)} onChange={e=>setDurations(old=>e.target.checked?[...old,d].sort((a,b)=>a-b):old.filter(n=>n!==d))}/>{d} dni</label>)}</fieldset></details>:null}
     </div></>}
-    <div className="market-toolbar"><ViewTabs items={tabs} value={view} onChange={value=>{setView(value);setFiltersOpen(false);}} label="Widok cen"/>{reportLink&&<a className="text-button" href={reportLink} target="_blank" rel="noreferrer"><ExternalLink size={16}/>Pełny raport HTML</a>}</div>
+    <div className="market-toolbar"><ViewTabs items={tabs} value={view} onChange={value=>{setView(value);setFiltersOpen(false);}} label="Widok cen"/>{view!=='excel'&&<div className="market-source compact-market-source" title={`Zbieranie cen od ${timestamp(data?.report.sourceStartedAt??report?.sourceStartedAt)}. Ceny na DiscoverCars: PLN brutto/dobę, najtańsze oferty niezależnie od klasy. Dokładne czasy poszczególnych odczytów nie są zapisane.`}><span>{report||data?freshness.label:'Brak potwierdzonego raportu cenowego.'}</span>{freshness.stale&&<span className="source-stale"><TriangleAlert size={14}/>starsze niż 24 h</span>}<button className="text-button" disabled={busy||!report} onClick={load}><Search size={15}/>{busy?'Odczytywanie…':data?'Wczytaj najnowsze':'Wczytaj raport'}</button></div>}{reportLink&&<a className="text-button" href={reportLink} target="_blank" rel="noreferrer"><ExternalLink size={16}/>Pełny raport HTML</a>}</div>
     {excelVisited&&<div hidden={view!=='excel'}><PricesView active={active&&view==='excel'} sharedFilters zones={branchZones} selection={excelSelection} onSelectionChange={changeExcel} model={model} workspace={workspace} service={service}/></div>}
     <div hidden={view==='excel'} className={view==='top-one'?'top-one-content':undefined}>
-      <div className="market-source compact-market-source" title={`Zbieranie cen od ${timestamp(data?.report.sourceStartedAt??report?.sourceStartedAt)}. Ceny na DiscoverCars: PLN brutto/dobę, najtańsze oferty niezależnie od klasy. Dokładne czasy poszczególnych odczytów nie są zapisane.`}><span>{report||data?freshness.label:'Brak potwierdzonego raportu cenowego.'}</span>{freshness.stale&&<span className="source-stale"><TriangleAlert size={14}/>starsze niż 24 h</span>}<button className="text-button" disabled={busy||!report} onClick={load}><Search size={15}/>{busy?'Odczytywanie…':data?'Wczytaj najnowsze':'Wczytaj raport'}</button></div>
+
       {error&&<div className="alert error" role="alert">{error}</div>}
       {busy&&<p role="status">Odczytywanie raportu cenowego…</p>}
 
@@ -118,6 +118,8 @@ function PriceChart({rows,duration,scale,onSelect}) {
   const {min,max}=scale;
   const x=i=>left+(width-left-right)*(rows.length<=1?.5:i/(rows.length-1));const y=v=>top+(height-top-bottom)*(1-(v-min)/(max-min));
   const labels=rows.length?[...new Set([0,Math.floor((rows.length-1)/2),rows.length-1])].filter(i=>i>=0):[];
+  const peak=Math.max(1,...rows.map(row=>Math.abs(row.gap??0)));
+  const bar=Math.min(32,(width-left-right)/Math.max(1,rows.length)*.62);
   const current=rows.find(r=>r.date===hovered)??null;
   return <section className="market-chart" ref={container} aria-label={`Porównanie cen, ${duration} dni`}><div className="chart-heading"><h2>{duration} dni</h2><div className="chart-legend"><span className="mm-line">MM Cars</span><span className="competitor-line">Najtańszy konkurent</span><span>PLN/dobę</span></div></div>
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} aria-label={`Ceny według dat startu, ${duration} dni`}>
@@ -126,6 +128,27 @@ function PriceChart({rows,duration,scale,onSelect}) {
       {rows.map((row,i)=><g key={row.date} role="button" tabIndex={0} aria-label={`${dayLabel(row.date)}, MM ${money(row.mm)} PLN, konkurencja ${money(row.competitor)} PLN`} onMouseEnter={()=>setHovered(row.date)} onFocus={()=>setHovered(row.date)} onClick={()=>onSelect(row)} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();onSelect(row);}}}><title>{dayLabel(row.date)} · MM {money(row.mm)} · {row.provider??'Konkurencja'} {money(row.competitor)}</title><rect x={x(i)-Math.max(4,(width-left-right)/Math.max(1,rows.length)/2)} y={top} width={Math.max(8,(width-left-right)/Math.max(1,rows.length))} height={height-top-bottom} fill="transparent"/>{['mm','competitor'].map(key=>row[key]!==null?<circle key={key} className={`chart-point ${key}`} cx={x(i)} cy={y(row[key])} r={row.date===hovered?5:3}/>:null)}</g>)}
       {labels.map(i=><text key={i} x={x(i)} y={height-9} textAnchor={i===0?'start':i===rows.length-1?'end':'middle'}>{rows[i].date.slice(8)}.{rows[i].date.slice(5,7)}</text>)}
     </svg>
+    <div className="gap-title">MM − konkurent · PLN/dobę</div>
+    <svg width="100%" height="128" viewBox={`0 0 ${width} 128`} aria-label="Różnica cen w PLN za dobę">
+      <line className="chart-grid" x1={left-16} x2={width} y1="64" y2="64"/>
+      <text x="12" y="68">0</text>
+      {rows.map((row,i)=>{
+        const missing=!Number.isFinite(row.gap)||!row.marketConfirmed;
+        const value=missing?0:-row.gap;
+        const size=Math.abs(value)*46/peak;
+        return <g key={row.date}>
+          <title>{dayLabel(row.date)} · {gapLabel(row.gap)}</title>
+          <rect x={x(i)-bar/2} y={value>0?64-size:64} width={bar} height={size} fill={value>0?'#ab3725':'#17633c'}/>
+          {bar>=23&&<text x={x(i)} y={value>=0?57-size:79+size} textAnchor="middle">{missing?'?':signedPrice(value,0)}</text>}
+        </g>;
+      })}
+    </svg>
+    <div className="comparison-scroll"><table className="comparison daily-prices" aria-label="Dokładne stawki według daty odbioru">
+      <thead><tr><th>Odbiór</th>{rows.map(row=><th key={row.date}>{weekdayDate(row.date,true)}</th>)}</tr></thead>
+      <tbody>{[['mm','MM'],['competitor','Konkurent'],['gap','MM − konk.']].map(([key,label])=><tr key={key}><th>{label}</th>
+        {rows.map(row=><td key={row.date}>{!row.marketConfirmed?'?':key==='mm'&&row.mm===null?'brak MM':key==='gap'?Number.isFinite(row.gap)?signedPrice(-row.gap):'—':money(row[key])}</td>)}
+      </tr>)}</tbody>
+    </table></div>
     <div className="chart-readout" aria-live="polite">{current?<><strong>{dayLabel(current.date)}</strong><span>MM: {money(current.mm)}</span><span>{current.provider??'Konkurencja'}: {money(current.competitor)}</span><span>{gapLabel(current.gap)} · {gapLabel(current.totalGap,true)}</span></>:<span>{rows.length?`${dayLabel(rows[0].date)} – ${dayLabel(rows.at(-1).date)}`:'Brak dat w wybranym zakresie'}</span>}</div>
   </section>;
 }

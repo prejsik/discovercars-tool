@@ -75,6 +75,8 @@ async function run() {
     await page.goto(pathToFileURL(reportPath).href);
 
     assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await page.locator("#report-results table").count(), 1);
+    assert.equal(await page.locator("td.gap").first().innerText(), "+20,00");
     await page.locator("#load-more").click();
     assert.equal(await page.locator(".scenario:visible").count(), 30);
     assert.equal(await page.locator(".scenario").nth(20).locator("h2").evaluate((element) => element === document.activeElement), true);
@@ -82,8 +84,8 @@ async function run() {
     assert.equal(await page.locator("#report-filters").getAttribute("hidden"), "");
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
     await page.locator(".scenario").first().scrollIntoViewIfNeeded();
-    await page.waitForFunction(() => document.querySelector("tbody tr")?.innerText.includes("Manual Competitor"));
-    assert.match(await page.locator("tbody tr").first().innerText(), /Manual Competitor/);
+    await page.waitForFunction(() => document.querySelector("tbody tr[data-location]")?.innerText.includes("Manual Competitor"));
+    assert.match(await page.locator("tbody tr[data-location]").first().innerText(), /Manual Competitor/);
 
     await page.locator("#toggle-filters").click();
     for (const id of ["filter-location", "filter-duration", "filter-state", "filter-top1"]) {
@@ -95,7 +97,8 @@ async function run() {
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 
     await page.selectOption("#filter-transmission", "automatic");
-    assert.doesNotMatch(await page.locator("tbody tr").first().innerText(), /Manual Competitor/);
+    assert.doesNotMatch(await page.locator("tbody tr[data-location]").first().innerText(), /Manual Competitor/);
+    assert.equal(await page.locator("td.gap").first().innerText(), "+10,00");
     await page.fill("#filter-date-from", "2026-08-20");
     await page.locator("#filter-duration > summary").click();
     await page.locator("#filter-duration input[value='5']").check();
@@ -143,7 +146,7 @@ async function run() {
     await page.reload();
     assert.equal(await page.locator(".scenario:visible").count(), 20);
     assert.equal(await page.locator("#report-filters").getAttribute("hidden"), "");
-    assert.equal(await page.locator("tbody tr").first().evaluate((row) => getComputedStyle(row).display), "grid");
+    assert.equal(await page.locator("tbody tr[data-location]").first().evaluate((row) => getComputedStyle(row).display), "grid");
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -170,7 +173,7 @@ async function run() {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const printedSections = await page.locator(".scenario").evaluateAll(elements => elements.map(element => ({
       visibility: getComputedStyle(element).contentVisibility,
-      text: element.querySelector("tbody tr").innerText
+      text: element.querySelector("tr[data-location]").innerText
     })));
     assert.equal(printedSections.length, 30, "Print layout must preserve every loaded scenario");
     assert.ok(printedSections.every(section => section.visibility === "visible" && section.text.includes("Manual Competitor")));
@@ -184,6 +187,12 @@ async function run() {
     const automatic = signalFixture.scenarios[0].offer_views_by_location[signalFixture.locations[0]].automatic;
     automatic.mm_cars_rental = null;
     automatic.top_3 = [{ provider_name: "Competitor", total_price: 400, currency: "PLN", rental_days: 2 }];
+    const second = signalFixture.scenarios[0].offer_views_by_location[signalFixture.locations[1]].automatic;
+    second.top_3 = [
+      { ...second.mm_cars_rental, provider_name: "MM-Cars Rental" },
+      { provider_name: "Competitor", total_price: 222.5, currency: "PLN", rental_days: 2 },
+      { provider_name: "Other", total_price: 50, currency: "EUR", rental_days: 2 }
+    ];
     const signalPath = path.join(tempDir, "signals.html");
     fs.writeFileSync(signalPath, buildHtmlReport(signalFixture), "utf8");
     await page.goto(pathToFileURL(signalPath).href);
@@ -195,6 +204,7 @@ async function run() {
     assert.equal(await page.locator("#summary-high").innerText(), "1");
     await page.selectOption("#filter-location-type", "all");
     assert.equal(await page.locator("#summary-checks-label").innerText(), "sprawdzenia lokalizacji");
+    assert.deepEqual(await page.locator("td.gap").allTextContents(), ["—", "-10,25"]);
     for (const width of [375, 768, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await page.reload();

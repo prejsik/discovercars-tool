@@ -75,8 +75,14 @@ try {
     .click();
   await page.getByLabel("Lokalizacja", { exact: true }).selectOption("WR1");
   assert.match(await page.locator(".result-primary").innerText(), /75 PLN/);
+  const minima = page.getByRole("table", { name: "Porównanie minimów według długości najmu" });
+  assert.match(await minima.locator("tr.chosen").innerText(), /75 PLN/);
+  await minima.getByRole("button", { name: "2 dni", exact: true }).click();
+  assert.equal(await page.getByLabel("Długość najmu", { exact: true }).inputValue(), "2");
+  await minima.getByRole("button", { name: "3–4 dni", exact: true }).click();
   await page.getByLabel("Lokalizacja", { exact: true }).selectOption("SZLO");
   assert.match(await page.locator(".result-primary").innerText(), /130 PLN/);
+  assert.match(await minima.locator("tr.chosen").innerText(), /130 PLN/);
   await page.getByRole("button", { name: /Zmiany do publikacji:/ }).click();
   await page.getByText('Eksport i przywracanie szkicu', { exact: true }).click();
   const [download] = await Promise.all([
