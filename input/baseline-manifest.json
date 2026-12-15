@@ -2,18 +2,18 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-15T08:54:00.503Z",
-  "workbook_sha256": "b68077922112049f19f20224b3e6285706db537b3cef565a0d985b3ae46b7a15",
-  "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 15-Dec-26 (1).xlsx",
+  "approved_at": "2026-12-15T10:03:25.354Z",
+  "workbook_sha256": "5606ac3d716ad1390e1f11ecd33e035f9cd7ed8981320a1d6efd4508399ad436",
+  "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 15-Dec-26 (2).xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "ca16568b94f7dfc776531c91906a168edf21081f53255b016f71d2ec752067ab",
+  "previous_baseline_sha256": "b68077922112049f19f20224b3e6285706db537b3cef565a0d985b3ae46b7a15",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "b68077922112049f19f20224b3e6285706db537b3cef565a0d985b3ae46b7a15",
-    "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 15-Dec-26 (1).xlsx"
+    "workbook_sha256": "5606ac3d716ad1390e1f11ecd33e035f9cd7ed8981320a1d6efd4508399ad436",
+    "source_filename": "MM Cars Rental Rental Rates ( INCLUSIVE FP ) 15-Dec-26 (2).xlsx"
   },
   "coverage": {
-    "sha256": "b68077922112049f19f20224b3e6285706db537b3cef565a0d985b3ae46b7a15",
+    "sha256": "5606ac3d716ad1390e1f11ecd33e035f9cd7ed8981320a1d6efd4508399ad436",
     "rowCount": 60592,
     "groups": [
       "CDMV",
