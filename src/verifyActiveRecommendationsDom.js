@@ -169,10 +169,12 @@ function hasCompleteListing(evidence) {
 }
 
 // Rebuild with the same policy, never by editing a stale target or learning a new markup.
-function rebuildDomRecommendation(item, record, pricingOptions) {
+// `diagnostics.reason` names the first failed rule so blocked checks can be counted by cause.
+function rebuildDomRecommendation(item, record, pricingOptions, diagnostics = {}) {
+  const fail = (reason) => { diagnostics.reason = reason; return null; };
   const repairInput = hasApiOnlyConstraintRepairMarker(item);
   const canonicalRepair = repairInput && isCanonicalApiOnlyConstraintRepair(item, pricingOptions);
-  if (repairInput && !canonicalRepair) return null;
+  if (repairInput && !canonicalRepair) return fail("repair_not_canonical");
   const rebuildOptions = canonicalRepair
     ? { ...pricingOptions, apiOnlyConstraintRentalDays: [] }
     : pricingOptions;
@@ -181,15 +183,15 @@ function rebuildDomRecommendation(item, record, pricingOptions) {
     || !record.input || record.input_fingerprint !== inputFingerprint(record.input)
     || record.policy_fingerprint !== inputFingerprint(pricingOptions)
     || !isFreshVerification(record.verified_at, Date.now(), MAX_CURRENT_RUN_AGE_MS)
-    || !Array.isArray(record.offers) || !record.offers.length) return null;
+    || !Array.isArray(record.offers) || !record.offers.length) return fail("record_invalid");
   const evidence = record.evidence;
   if (evidence?.automatic_filter_confirmed !== true || evidence.price_sort_confirmed !== true
-    || evidence.ranking_complete !== true) return null;
+    || evidence.ranking_complete !== true) return fail("ranking_incomplete");
   const offers = record.offers;
   if (offers.some((offer) => !offer || typeof offer !== "object" || offer.source !== "dom" || offer.transmission !== "automatic"
     || typeof offer.provider !== "string" || !offer.provider.trim()
     || offer.location !== item.location || offer.currency !== "PLN"
-    || !Number.isFinite(offer.totalPrice) || offer.totalPrice <= 0)) return null;
+    || !Number.isFinite(offer.totalPrice) || offer.totalPrice <= 0)) return fail("offer_invalid");
   const byProvider = new Map();
   for (const offer of offers) {
     const key = normalizeProviderForComparison(offer.provider);
@@ -201,9 +203,9 @@ function rebuildDomRecommendation(item, record, pricingOptions) {
     && evidence.ranking_goal === 'price_top1'
     && sorted.some(offer => isMmCarsProvider(offer.provider))
     && sorted.some(offer => !isMmCarsProvider(offer.provider));
-  if (sorted.length < 3 && ((!completeListing && !completePriceTop1) || sorted.length < 2)) return null;
+  if (sorted.length < 3 && ((!completeListing && !completePriceTop1) || sorted.length < 2)) return fail("too_few_providers");
   const days = Number(item.rental_days);
-  if (!Number.isSafeInteger(days) || days < 1 || days > 14) return null;
+  if (!Number.isSafeInteger(days) || days < 1 || days > 14) return fail("rental_days_invalid");
   const formatted = sorted.map((offer) => ({ provider_name: offer.provider, total_price: offer.totalPrice,
     rental_days: days, currency: "PLN", transmission: "automatic", source: "dom" }));
   const view = { top_3: formatted.slice(0, 3), mm_cars_rental: formatted.find((offer) => isMmCarsProvider(offer.provider_name)) || null };
@@ -219,10 +221,13 @@ function rebuildDomRecommendation(item, record, pricingOptions) {
   try {
     decision = buildPricingRecommendations({ generated_at: record.verified_at, run_id: item.source_run_id,
       locations: [item.location], scenarios: [scenario] }, rebuildOptions).decisions[0];
-  } catch { return null; }
+  } catch { return fail("pricing_error"); }
   if (!decision || decision.requires_popularity_verification || decision.data_quality_status === 'popularity_unavailable'
     || (sorted.length < 3 && decision.action !== "hold" && decision.target_rank !== 1
-      && decision.recommendation_type !== 'minimum_fallback')) return null;
+      && decision.recommendation_type !== 'minimum_fallback')) {
+    return fail(!decision ? "no_decision" : decision.requires_popularity_verification || decision.data_quality_status === 'popularity_unavailable'
+      ? "popularity_unavailable" : "not_top1_with_few_providers");
+  }
   const rebuilt = { ...item, benchmark_provider: null, benchmark_rate_pln_day: null, target_rank: null,
     recommendation_type: null, site_target_rate_pln_day: null, predicted_site_rate_pln_day: null,
     requires_popularity_verification: false,
@@ -254,6 +259,15 @@ function rebuildDomRecommendation(item, record, pricingOptions) {
     input_fingerprint: record.input_fingerprint
   };
   return rebuilt;
+}
+
+function scrapeFailureKind(message) {
+  const text = String(message || "");
+  if (/did not confirm the resolved location ID/i.test(text)) return "location_unconfirmed";
+  if (/autocomplete|pick-?up location/i.test(text)) return "location_select_failed";
+  if (/deadline|timeout|timed out/i.test(text)) return "timeout";
+  if (/No automatic offers/i.test(text)) return "no_automatic_offers";
+  return "other";
 }
 
 function keyOf(item) {
@@ -363,6 +377,8 @@ async function verifyGroup(group, options) {
     driverAge: 30,
     timeoutMs: options.timeoutMs,
     headless: true,
+    // A tall viewport renders more result cards per read pass, so deep price rankings finish within the DOM budget.
+    viewportHeight: 3600,
     locationConcurrency: Math.min(3, locations.length),
     directCandidateLimit: 2,
     directOffersWaitMs: 1000,
@@ -412,7 +428,10 @@ async function verifyGroup(group, options) {
 
   const decisions = group.map((item) => {
     const domOffers = resultsByLocation.get(String(item.location).toLowerCase()) || [];
-    if (!domOffers.length) return blockRecommendation(item, "dom_recommendation_failed", ["no_dom_offers"]);
+    if (!domOffers.length) {
+      const failure = (output.failures || []).find((entry) => String(entry.location).toLowerCase() === String(item.location).toLowerCase());
+      return blockRecommendation(item, "dom_recommendation_failed", ["no_dom_offers", ...(failure ? [`scrape_${scrapeFailureKind(failure.error)}`] : [])]);
+    }
     if (domOffers.some((offer) => offer.source !== "dom" || offer.transmission !== "automatic"
       || !offer.provider || !Number.isFinite(offer.totalPrice) || offer.totalPrice <= 0 || !offer.currency)) {
       return blockRecommendation(item, "dom_recommendation_failed", ["invalid_independent_dom_evidence"]);
@@ -426,10 +445,12 @@ async function verifyGroup(group, options) {
     if (options.pricingOptions?.recommendedFallbackToMinimum) {
       record.recommended_ranking = output.recommendedRankingByLocation?.[item.location] || { status: 'failed', reason: 'missing_recommended_observation' };
     }
-    const rebuilt = rebuildDomRecommendation(item, record, options.pricingOptions);
+    const diagnostics = {};
+    const rebuilt = rebuildDomRecommendation(item, record, options.pricingOptions, diagnostics);
     if (rebuilt) return rebuilt;
     if (options.pricingOptions !== undefined) {
-      return blockRecommendation(item, "dom_recommendation_failed", ["incomplete_independent_dom_ranking"]);
+      return blockRecommendation(item, "dom_recommendation_failed",
+        ["incomplete_independent_dom_ranking", ...(diagnostics.reason ? [`rebuild_${diagnostics.reason}`] : [])]);
     }
     if (evidence && (evidence.automatic_filter_confirmed !== true || evidence.price_sort_confirmed !== true
       || evidence.ranking_complete !== true)) {

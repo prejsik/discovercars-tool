@@ -108,7 +108,7 @@ runTest("automatic transmission filter removes manual and unknown offers", () =>
   );
 });
 
-runTest("DiscoverCars search API parser uses data.offers and ignores filter pseudo-prices", () => {
+runTest("DiscoverCars search API parser uses data.offers, ignores filter pseudo-prices and keeps DiscoverCars choice", () => {
   const offers = extractOffersFromSearchApiPayload(
     {
       data: {
@@ -159,7 +159,8 @@ runTest("DiscoverCars search API parser uses data.offers and ignores filter pseu
     offers.map((offer) => [offer.provider, offer.totalPrice, offer.transmission]),
     [
       ["Manual Supplier", 120, "manual"],
-      ["Automatic Supplier", 150, "automatic"]
+      ["Automatic Supplier", 150, "automatic"],
+      ["DiscoverCars choice", 99, "automatic"]
     ]
   );
   assert.equal(filterOffersByTransmission(offers, "automatic")[0].provider, "Automatic Supplier");

@@ -297,3 +297,45 @@ test("Top1 reread reaches the next page before it can confirm the full listing",
   assert.equal(result.domEvidence.observed_offer_count, 6);
   assert.ok(result.offers.some(offer => offer.provider === "Hertz"));
 });
+
+test("price_top1 reads an anonymous DiscoverCars choice card as a competitor", async () => {
+  const choiceCard = `<div class="SearchList-Card" data-search-list-card-index="0" data-offer-id="choice-0">
+    <article class="SearchCar">
+      <h3 class="CarTitle-Name">Opel Corsa</h3>
+      <img alt="Opel Corsa" class="SearchCar-CarImage">
+      <div class="SupplierInfo-Wrapper"><div class="SupplierInfo-RatingScore">8.3</div>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="-273 381 64 32" width="64" height="32"><path d="M0 0"></path></svg></div>
+      <p>Total for 1 day PLN 60.00</p>
+      <p>Automatic transmission</p>
+    </article>
+  </div>`;
+  const { offers, domEvidence } = await extractFixture(browser, resultsPage({
+    cards: [choiceCard, offerCard({ provider: "MM Cars Rental", price: "125.00", index: 1 })],
+    count: 2
+  }));
+
+  assert.deepEqual(offers.map((offer) => [offer.provider, offer.totalPrice]), [
+    ["DiscoverCars choice", 60],
+    ["MM Cars Rental", 125]
+  ]);
+  assert.equal(domEvidence.ranking_goal, "price_top1");
+});
+
+test("a supplier card without a logo or the choice mark stays unread", async () => {
+  const unknownCard = `<div class="SearchList-Card" data-search-list-card-index="0" data-offer-id="unknown-0">
+    <article class="SearchCar">
+      <h3 class="CarTitle-Name">Opel Corsa</h3>
+      <img alt="Opel Corsa" class="SearchCar-CarImage">
+      <div class="SupplierInfo-Wrapper"><svg viewBox="0 0 10 10"></svg></div>
+      <p>Total for 1 day PLN 60.00</p>
+      <p>Automatic transmission</p>
+    </article>
+  </div>`;
+  const { offers, domEvidence } = await extractFixture(browser, resultsPage({
+    cards: [unknownCard, offerCard({ provider: "MM Cars Rental", price: "125.00", index: 1 })],
+    count: 2
+  }));
+
+  assert.deepEqual(offers, []);
+  assert.equal(domEvidence.ranking_complete, false);
+});

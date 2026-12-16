@@ -36,10 +36,6 @@ const COOKIE_BUTTON_PATTERNS = [
 
 const SEARCH_BUTTON_PATTERNS = [/search now/i, /^search$/i, /show cars/i, /find cars/i];
 const PICKUP_VALIDATION_ERROR_PATTERN = /pick-?up location/i;
-const IGNORED_API_PROVIDER_PATTERNS = [
-  /^discover\s*cars\s*choice$/i,
-  /^discovercars\s*choice$/i
-];
 const DEFAULT_API_DOM_SANITY_RATE = 0.05;
 const DEFAULT_API_DOM_DRIFT_MIN_COMPARISONS = 20;
 const DEFAULT_API_DOM_MEDIUM_DRIFT_RATE = 0.1;
@@ -404,7 +400,7 @@ class DiscoverCarsScraper {
 
     try {
       context = await browser.newContext({
-        viewport: { width: 1440, height: 1200 },
+        viewport: { width: 1440, height: clampPositiveInteger(this.config.viewportHeight, 1200, 600, 6000) },
         locale: "en-US"
       });
       await this.configureContext(context);
@@ -857,6 +853,9 @@ class DiscoverCarsScraper {
   }
 
   async configureContext(context) {
+    // Low traffic buckets stay outside the grouped-card A/B layout (ab791), which hides single offers behind "from" prices.
+    await context.addCookies([{ name: "dch-traffic-bucket", value: String(this.config.trafficBucket ?? 10), url: this.config.baseUrl }])
+      .catch(() => {});
     if (this.config.currency) {
       await context
         .addCookies([
@@ -1675,6 +1674,11 @@ class DiscoverCarsScraper {
   }
 
   async ensureConfiguredSearchPeriod(page, location) {
+    // The form submit returns while the homepage still shows its search overlay; wait for the results URL with its payload.
+    if (typeof page.waitForURL === "function") {
+      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, { timeout: Math.min(20_000, this.config.timeoutMs || 20_000) })
+        .catch(() => {});
+    }
     const discoveredSearchUrl = await this.findSearchUrl(page);
     const parsed = discoveredSearchUrl ? new URL(discoveredSearchUrl) : null;
     const sqParam = parsed?.searchParams.get("sq");
@@ -2094,7 +2098,10 @@ class DiscoverCarsScraper {
         )
           .map((image) => normalize(image.getAttribute("alt") || ""))
           .find((alt) => alt.length >= 2 && alt.length <= 80) || "";
-        const searchCarProvider = supplierLogoProvider || Array.from(
+        // DiscoverCars choice cards show an anonymous Choice logo instead of a supplier image; they compete in the ranking.
+        const choiceProvider = !supplierLogoProvider && Array.from(node.querySelectorAll("[class*='SupplierInfo'] svg"))
+          .some((svg) => svg.getAttribute("viewBox") === "-273 381 64 32") ? "DiscoverCars choice" : "";
+        const searchCarProvider = supplierLogoProvider || choiceProvider || Array.from(
           node.querySelectorAll("img[alt]")
         )
           .map((image) => normalize(image.getAttribute("alt") || ""))
@@ -2332,6 +2339,8 @@ class DiscoverCarsScraper {
           stableEndPasses = 0;
           stableRankingPasses = 0;
           previousRankingSignature = null;
+          // A click that never changed the page is retried from the current page instead of waiting for the deadline.
+          if (!state.pending && observedPage === pageNumber && ++pendingPage.unchangedPasses >= 4) pendingPage = null;
           await bounded(page.waitForTimeout(Math.min(400, Math.max(0, deadline - Date.now()))));
           continue;
         } else {
@@ -2455,13 +2464,14 @@ class DiscoverCarsScraper {
         } else if (controlsConfirmed && trustworthyRead && orderValid && !state.pending && pageFullyRead && priorPagesIdentified
           && (!priceTop1Goal || firstPageTopConfirmed)
           && state.atListEnd && state.pagination?.nextAvailable) {
+          // A changed page label alone must not count cached cards as independent offers on the next page.
+          // The page can change even when Playwright reports a click timeout, so the transition is expected before clicking.
+          pendingPage = { page: pageNumber + 1, offset: pageOffset + localEnd + 1,
+            previousQuoteKeys: new Set(quoteKeysByIndex.values()), unchangedPasses: 0 };
           try {
             await bounded(page.locator(".Pagination-NavigationButton_next:visible").first().click({
               timeout: Math.max(1, Math.min(1500, deadline - Date.now()))
             }));
-            // A changed page label alone must not count cached cards as independent offers on the next page.
-            pendingPage = { page: pageNumber + 1, offset: pageOffset + localEnd + 1,
-              previousQuoteKeys: new Set(quoteKeysByIndex.values()) };
           } catch (error) {
             if (error.code === "DOM_READ_TIMEOUT") throw error;
           }
@@ -2847,11 +2857,6 @@ function deterministicSample(...parts) {
   return bucket < rate;
 }
 
-function isIgnoredApiProvider(provider) {
-  const normalized = normalizeWhitespace(provider);
-  return IGNORED_API_PROVIDER_PATTERNS.some((pattern) => pattern.test(normalized));
-}
-
 function isMmCarsRentalProvider(provider) {
   const normalized = normalizeWhitespace(provider)
     .toLowerCase()
@@ -2959,7 +2964,7 @@ function extractOffersFromSearchApiPayload(payload, fallbackLocation, sourceUrl 
     }
 
     const provider = normalizeWhitespace(offer.supplier?.name || offer.provider?.name || offer.company?.name || "");
-    if (!provider || isIgnoredApiProvider(provider)) {
+    if (!provider) {
       continue;
     }
 
