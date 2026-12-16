@@ -339,3 +339,19 @@ test("a supplier card without a logo or the choice mark stays unread", async () 
   assert.deepEqual(offers, []);
   assert.equal(domEvidence.ranking_complete, false);
 });
+
+test("grouped A/B cards with a from price stop the read instead of entering the ranking", async () => {
+  const groupedCard = `<div class="SearchList-Card" data-search-list-card-index="0">
+    <div class="OfferGroupCardAb791"><article class="SearchCar">
+      <h3 class="CarTitle-Name">Mid-size</h3>
+      <div class="SupplierInfo-Wrapper"><svg viewBox="-273 381 64 32" width="64" height="32"></svg></div>
+      <p>Total for 1 day from PLN 60.00</p>
+      <p>Automatic transmission</p>
+      <button>View 5 offers</button>
+    </article></div>
+  </div>`;
+  await assert.rejects(extractFixture(browser, resultsPage({
+    cards: [groupedCard, offerCard({ provider: "MM Cars Rental", price: "125.00", index: 1 })],
+    count: 2
+  })), /Grouped offer layout/);
+});

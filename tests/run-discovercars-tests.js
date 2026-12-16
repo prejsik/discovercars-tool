@@ -133,7 +133,7 @@ runTest("DiscoverCars search API parser uses data.offers, ignores filter pseudo-
           },
           {
             price: { raw: 99, formatted: "PLN 99.00" },
-            supplier: { name: "DiscoverCars choice", rating: { score: "9.0" } },
+            supplier: { name: "Discover Cars Choice", rating: { score: "9.0" } },
             vehicle: {
               carName: "Promo",
               sipp: "EDAR",

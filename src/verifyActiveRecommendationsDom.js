@@ -264,6 +264,7 @@ function rebuildDomRecommendation(item, record, pricingOptions, diagnostics = {}
 function scrapeFailureKind(message) {
   const text = String(message || "");
   if (/did not confirm the resolved location ID/i.test(text)) return "location_unconfirmed";
+  if (/Grouped offer layout/i.test(text)) return "grouped_layout";
   if (/autocomplete|pick-?up location/i.test(text)) return "location_select_failed";
   if (/deadline|timeout|timed out/i.test(text)) return "timeout";
   if (/No automatic offers/i.test(text)) return "no_automatic_offers";

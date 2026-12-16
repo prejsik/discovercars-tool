@@ -433,6 +433,10 @@ class DiscoverCarsScraper {
           homepagePrepared = true;
         }
 
+        const deadline = readOptions.domReadBudget.deadline;
+        if (domOnly && deadline && Date.now() > deadline - 5000) {
+          throw new Error("Rendered DOM read deadline exhausted before the form fallback.");
+        }
         await this.fillSearchForm(page, location);
         await this.submitSearch(page);
         await this.ensureConfiguredSearchPeriod(page, location);
@@ -1676,7 +1680,7 @@ class DiscoverCarsScraper {
   async ensureConfiguredSearchPeriod(page, location) {
     // The form submit returns while the homepage still shows its search overlay; wait for the results URL with its payload.
     if (typeof page.waitForURL === "function") {
-      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, { timeout: Math.min(20_000, this.config.timeoutMs || 20_000) })
+      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, { timeout: Math.min(15_000, this.config.timeoutMs || 15_000) })
         .catch(() => {});
     }
     const discoveredSearchUrl = await this.findSearchUrl(page);
@@ -2077,6 +2081,8 @@ class DiscoverCarsScraper {
         }
         if (!visible) continue;
         if (node.querySelectorAll(".SearchCar").length > 1) continue;
+        // Grouped A/B cards show a "from" price for several offers and never count as one offer.
+        if (node.closest("[class*='OfferGroupCard']") || node.querySelector("[class*='OfferGroupCard']")) continue;
         const offerId = node.getAttribute("data-offer-id") || null;
         const text = normalize(node.innerText);
         if (!text || !/\d/.test(text)) {
@@ -2099,8 +2105,9 @@ class DiscoverCarsScraper {
           .map((image) => normalize(image.getAttribute("alt") || ""))
           .find((alt) => alt.length >= 2 && alt.length <= 80) || "";
         // DiscoverCars choice cards show an anonymous Choice logo instead of a supplier image; they compete in the ranking.
-        const choiceProvider = !supplierLogoProvider && Array.from(node.querySelectorAll("[class*='SupplierInfo'] svg"))
-          .some((svg) => svg.getAttribute("viewBox") === "-273 381 64 32") ? "DiscoverCars choice" : "";
+        const choiceProvider = !supplierLogoProvider && !node.querySelector("[class*='SupplierInfo'] img")
+          && Array.from(node.querySelectorAll("[class*='SupplierInfo'] svg"))
+            .some((svg) => svg.getAttribute("viewBox") === "-273 381 64 32" && isRendered(svg)) ? "DiscoverCars choice" : "";
         const searchCarProvider = supplierLogoProvider || choiceProvider || Array.from(
           node.querySelectorAll("img[alt]")
         )
@@ -2197,6 +2204,7 @@ class DiscoverCarsScraper {
         candidates: results,
         state: {
           automaticConfirmed, priceConfirmed, recommendedConfirmed, expectedCount, pending,
+          groupedLayout: Array.from(document.querySelectorAll("[class*='OfferGroupCard']")).some(isRendered),
           atListEnd: Boolean(last && last.getBoundingClientRect().bottom <= window.innerHeight + 2
             && (pagination ? paginationVisible : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)),
           atTop: window.scrollY <= 2,
@@ -2311,6 +2319,11 @@ class DiscoverCarsScraper {
         await bounded(page.waitForTimeout(Math.min(300 * readErrors, Math.max(0, deadline - Date.now()))));
         continue;
       }
+      if (state.groupedLayout) {
+        evidence.ranking_complete = false;
+        evidence.listing_complete = false;
+        throw new Error("Grouped offer layout (A/B test) cannot be verified.");
+      }
       if (!needsAutomaticEvidence) {
         evidence.observed_offer_count = state.cards.filter(({ offer }) => offer?.source === "dom"
           && normalizeTransmission(offer.transmission) === "automatic").length;
@@ -2339,10 +2352,15 @@ class DiscoverCarsScraper {
           stableEndPasses = 0;
           stableRankingPasses = 0;
           previousRankingSignature = null;
-          // A click that never changed the page is retried from the current page instead of waiting for the deadline.
-          if (!state.pending && observedPage === pageNumber && ++pendingPage.unchangedPasses >= 4) pendingPage = null;
-          await bounded(page.waitForTimeout(Math.min(400, Math.max(0, deadline - Date.now()))));
-          continue;
+          // A click that never changed the page (same label and only already-read quotes) is retried from the current page.
+          const unchanged = !state.pending && observedPage === pageNumber && state.cards.length > 0
+            && state.cards.every(({ quoteKey }) => quoteKey && pendingPage.previousQuoteKeys.has(quoteKey));
+          if (unchanged && ++pendingPage.unchangedPasses >= 4) {
+            pendingPage = null;
+          } else {
+            await bounded(page.waitForTimeout(Math.min(400, Math.max(0, deadline - Date.now()))));
+            continue;
+          }
         } else {
           break;
         }
@@ -2865,7 +2883,8 @@ function isMmCarsRentalProvider(provider) {
 }
 
 function normalizeProviderForComparison(provider) {
-  return normalizeWhitespace(provider).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normalized = normalizeWhitespace(provider).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return normalized === "discover cars choice" ? "discovercars choice" : normalized;
 }
 
 function daysBetweenIso(startDate, endDate) {
@@ -2963,7 +2982,9 @@ function extractOffersFromSearchApiPayload(payload, fallbackLocation, sourceUrl 
       continue;
     }
 
-    const provider = normalizeWhitespace(offer.supplier?.name || offer.provider?.name || offer.company?.name || "");
+    const supplierName = normalizeWhitespace(offer.supplier?.name || offer.provider?.name || offer.company?.name || "");
+    // DiscoverCars choice is an anonymous competitor; one spelling keeps API and DOM rankings comparable.
+    const provider = /^discover\s*cars\s*choice$/i.test(supplierName) ? "DiscoverCars choice" : supplierName;
     if (!provider) {
       continue;
     }
