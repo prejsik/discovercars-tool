@@ -2114,8 +2114,9 @@ class DiscoverCarsScraper {
         const choiceProvider = !supplierLogoProvider && !node.querySelector("[class*='SupplierInfo'] img")
           && Array.from(node.querySelectorAll("[class*='SupplierInfo'] svg"))
             .some((svg) => svg.getAttribute("viewBox") === "-273 381 64 32" && isRendered(svg)) ? "DiscoverCars choice" : "";
+        // The price-setting ranking never guesses a supplier from other images, such as the vehicle photo.
         const searchCarProvider = supplierLogoProvider || choiceProvider || Array.from(
-          node.querySelectorAll("img[alt]")
+          options.supplierMarkRequired ? [] : node.querySelectorAll("img[alt]")
         )
           .map((image) => normalize(image.getAttribute("alt") || ""))
           .find((alt) => {
@@ -2223,6 +2224,7 @@ class DiscoverCarsScraper {
       defaultLocation: fallbackLocation,
       transmissionFilter: normalizeTransmissionFilter(this.config.transmissionFilter),
       domOnly: this.config.domOnly === true || options.domOnly === true,
+      supplierMarkRequired: this.isPriceTop1RankingGoal(),
       rentalDays: Math.ceil((Date.parse(`${this.config.dropoffDate}T${this.config.dropoffTime || "00:00"}:00Z`)
         - Date.parse(`${this.config.pickupDate}T${this.config.pickupTime || "00:00"}:00Z`)) / 86_400_000),
       readState: Boolean(options.readState)
