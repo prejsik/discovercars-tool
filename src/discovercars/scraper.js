@@ -427,19 +427,19 @@ class DiscoverCarsScraper {
       let offers = this.filterOffersByConfiguredTransmission(allOffers);
 
       if (!offers.length) {
+        const deadline = readOptions.domReadBudget.deadline;
+        if (domOnly && deadline && Date.now() > deadline - 10_000) {
+          throw new Error("Rendered DOM read deadline exhausted before the form fallback.");
+        }
         if (!homepagePrepared) {
           await page.goto(this.config.baseUrl, { waitUntil: "domcontentloaded" });
           await this.acceptCookies(page);
           homepagePrepared = true;
         }
 
-        const deadline = readOptions.domReadBudget.deadline;
-        if (domOnly && deadline && Date.now() > deadline - 5000) {
-          throw new Error("Rendered DOM read deadline exhausted before the form fallback.");
-        }
         await this.fillSearchForm(page, location);
         await this.submitSearch(page);
-        await this.ensureConfiguredSearchPeriod(page, location);
+        await this.ensureConfiguredSearchPeriod(page, location, { domOnly, deadline });
         await this.waitForResults(page, { collector: domOnly ? null : responseCollector });
         const fallbackCollectorWaitMs = normalizeTransmissionFilter(this.config.transmissionFilter) ? 1000 : 20000;
         if (!domOnly) await this.waitForCollectorOffers(responseCollector, fallbackCollectorWaitMs);
@@ -1677,10 +1677,11 @@ class DiscoverCarsScraper {
     }
   }
 
-  async ensureConfiguredSearchPeriod(page, location) {
+  async ensureConfiguredSearchPeriod(page, location, { domOnly = false, deadline = null } = {}) {
     // The form submit returns while the homepage still shows its search overlay; wait for the results URL with its payload.
     if (typeof page.waitForURL === "function") {
-      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, { timeout: Math.min(15_000, this.config.timeoutMs || 15_000) })
+      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, {
+        waitUntil: "commit", timeout: Math.max(1, Math.min(15_000, this.config.timeoutMs || 15_000, deadline ? deadline - Date.now() : Infinity)) })
         .catch(() => {});
     }
     const discoveredSearchUrl = await this.findSearchUrl(page);
@@ -1698,6 +1699,7 @@ class DiscoverCarsScraper {
       throw new Error(`DiscoverCars form search did not confirm the resolved location ID for "${location}".`);
     }
     if (!payload || typeof payload !== "object") {
+      if (domOnly) throw new Error(`DiscoverCars form search did not confirm the configured dates for "${location}".`);
       return;
     }
 
@@ -1719,7 +1721,9 @@ class DiscoverCarsScraper {
       return;
     }
 
-    await page.goto(updatedUrl, { waitUntil: "domcontentloaded" }).catch(() => {});
+    const opened = await page.goto(updatedUrl, { waitUntil: "domcontentloaded" }).then(() => true, () => false);
+    // Without this navigation the page still shows offers for the form's default dates.
+    if (domOnly && !opened) throw new Error(`DiscoverCars form search did not confirm the configured dates for "${location}".`);
   }
 
   async findSearchUrl(page) {
@@ -2090,9 +2094,11 @@ class DiscoverCarsScraper {
         }
 
         const lines = text.split(/\n+/).map(normalize).filter(Boolean);
-        const searchCarTotalMatch = text.match(/total for\s+\d+\s+days?\s+((?:EUR|USD|GBP|PLN|z[l\u0142])\s*[\d\s.,]+)/i);
+        const searchCarTotalMatch = text.match(/total for\s+(\d+)\s+days?\s+((?:EUR|USD|GBP|PLN|z[l\u0142])\s*[\d\s.,]+)/i);
+        // DOM verification prices only an exact total for the requested rental length, never a "from" price or other dates.
+        if (options.domOnly && Number(searchCarTotalMatch?.[1]) !== options.rentalDays) continue;
         const searchCarPriceLine =
-          normalize(searchCarTotalMatch?.[1] || "") ||
+          normalize(searchCarTotalMatch?.[2] || "") ||
           lines.find((line) => /total for/i.test(line) && /(EUR|USD|GBP|PLN|z[l\u0142])/i.test(line)) ||
           "";
         const searchCarNameElement = node.querySelector(
@@ -2217,6 +2223,8 @@ class DiscoverCarsScraper {
       defaultLocation: fallbackLocation,
       transmissionFilter: normalizeTransmissionFilter(this.config.transmissionFilter),
       domOnly: this.config.domOnly === true || options.domOnly === true,
+      rentalDays: Math.ceil((Date.parse(`${this.config.dropoffDate}T${this.config.dropoffTime || "00:00"}:00Z`)
+        - Date.parse(`${this.config.pickupDate}T${this.config.pickupTime || "00:00"}:00Z`)) / 86_400_000),
       readState: Boolean(options.readState)
     });
 
@@ -2608,10 +2616,13 @@ class DiscoverCarsScraper {
           if (!pageTwoFirstQuoteIdentity) {
             return failed("recommended_page_refresh_unconfirmed");
           }
-          await bounded(pageOneButton.click({ timeout: actionTimeout() }));
+          // The page can change even when Playwright reports a click timeout; the reads below confirm the transition.
+          await bounded(pageOneButton.click({ timeout: actionTimeout() })).catch((error) => {
+            if (error.code === "DOM_READ_TIMEOUT") throw error;
+          });
           await bounded(page.evaluate(() => window.scrollTo(0, 0)));
 
-          const pageOneDeadline = Math.min(deadline - 3000, Date.now() + 2500);
+          const pageOneDeadline = Math.min(deadline - 3000, Date.now() + 4000);
           let previousPageOneIdentity = null;
           let previousPageOneText = null;
           let stablePageOneReads = 0;

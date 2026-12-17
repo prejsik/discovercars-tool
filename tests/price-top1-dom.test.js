@@ -355,3 +355,14 @@ test("grouped A/B cards with a from price stop the read instead of entering the 
     count: 2
   })), /Grouped offer layout/);
 });
+
+test("a total for another rental length is never read as a price for the requested dates", async () => {
+  const otherLength = offerCard({ provider: "Budget", price: "60.00", index: 0 }).replace("Total for 1 day", "Total for 2 days");
+  const { offers, domEvidence } = await extractFixture(browser, resultsPage({
+    cards: [otherLength, offerCard({ provider: "MM Cars Rental", price: "125.00", index: 1 })],
+    count: 2
+  }));
+
+  assert.deepEqual(offers, []);
+  assert.equal(domEvidence.ranking_complete, false);
+});

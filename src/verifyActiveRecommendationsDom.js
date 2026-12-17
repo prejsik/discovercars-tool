@@ -264,6 +264,7 @@ function rebuildDomRecommendation(item, record, pricingOptions, diagnostics = {}
 function scrapeFailureKind(message) {
   const text = String(message || "");
   if (/did not confirm the resolved location ID/i.test(text)) return "location_unconfirmed";
+  if (/did not confirm the configured dates/i.test(text)) return "dates_unconfirmed";
   if (/Grouped offer layout/i.test(text)) return "grouped_layout";
   if (/autocomplete|pick-?up location/i.test(text)) return "location_select_failed";
   if (/deadline|timeout|timed out/i.test(text)) return "timeout";
@@ -451,7 +452,8 @@ async function verifyGroup(group, options) {
     if (rebuilt) return rebuilt;
     if (options.pricingOptions !== undefined) {
       return blockRecommendation(item, "dom_recommendation_failed",
-        ["incomplete_independent_dom_ranking", ...(diagnostics.reason ? [`rebuild_${diagnostics.reason}`] : [])]);
+        ["incomplete_independent_dom_ranking", ...(diagnostics.reason ? [`rebuild_${diagnostics.reason}`] : []),
+          ...(diagnostics.reason === "popularity_unavailable" ? [`popularity_${record.recommended_ranking?.reason || "unknown"}`] : [])]);
     }
     if (evidence && (evidence.automatic_filter_confirmed !== true || evidence.price_sort_confirmed !== true
       || evidence.ranking_complete !== true)) {
