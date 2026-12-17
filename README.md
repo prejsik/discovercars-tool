@@ -266,7 +266,7 @@ API-first scraper (domyslnie wlaczony):
 node src/index.js --api-first
 ```
 
-Ten tryb pobiera oferty bezposrednio z backendu DiscoverCars (`/api/v2/search/...`) i parsuje tylko `data.offers[]`, dzieki czemu ignoruje techniczne ceny z filtrow oraz pseudo-dostawcow typu `DiscoverCars choice`. Filtr skrzyni automatycznej korzysta z pola `vehicle.specifications.isAutomaticTransmission` oraz SIPP. DOM/Playwright zostaje jako fallback dla pustych/slabych wynikow i jako kontrolna probka sanity.
+Ten tryb pobiera oferty bezposrednio z backendu DiscoverCars (`/api/v2/search/...`) i parsuje tylko `data.offers[]`, dzieki czemu ignoruje techniczne ceny z filtrow. Oferty `DiscoverCars choice` (anonimowe oferty wybrane przez DiscoverCars) liczy jak konkurenta, tak samo jak kontrola DOM, ktora rozpoznaje je po logo Choice zamiast logo dostawcy. Filtr skrzyni automatycznej korzysta z pola `vehicle.specifications.isAutomaticTransmission` oraz SIPP. DOM/Playwright zostaje jako fallback dla pustych/slabych wynikow i jako kontrolna probka sanity.
 
 Sterowanie kontrola DOM:
 

@@ -36,10 +36,6 @@ const COOKIE_BUTTON_PATTERNS = [
 
 const SEARCH_BUTTON_PATTERNS = [/search now/i, /^search$/i, /show cars/i, /find cars/i];
 const PICKUP_VALIDATION_ERROR_PATTERN = /pick-?up location/i;
-const IGNORED_API_PROVIDER_PATTERNS = [
-  /^discover\s*cars\s*choice$/i,
-  /^discovercars\s*choice$/i
-];
 const DEFAULT_API_DOM_SANITY_RATE = 0.05;
 const DEFAULT_API_DOM_DRIFT_MIN_COMPARISONS = 20;
 const DEFAULT_API_DOM_MEDIUM_DRIFT_RATE = 0.1;
@@ -404,7 +400,7 @@ class DiscoverCarsScraper {
 
     try {
       context = await browser.newContext({
-        viewport: { width: 1440, height: 1200 },
+        viewport: { width: 1440, height: clampPositiveInteger(this.config.viewportHeight, 1200, 600, 6000) },
         locale: "en-US"
       });
       await this.configureContext(context);
@@ -431,6 +427,10 @@ class DiscoverCarsScraper {
       let offers = this.filterOffersByConfiguredTransmission(allOffers);
 
       if (!offers.length) {
+        const deadline = readOptions.domReadBudget.deadline;
+        if (domOnly && deadline && Date.now() > deadline - 10_000) {
+          throw new Error("Rendered DOM read deadline exhausted before the form fallback.");
+        }
         if (!homepagePrepared) {
           await page.goto(this.config.baseUrl, { waitUntil: "domcontentloaded" });
           await this.acceptCookies(page);
@@ -439,7 +439,7 @@ class DiscoverCarsScraper {
 
         await this.fillSearchForm(page, location);
         await this.submitSearch(page);
-        await this.ensureConfiguredSearchPeriod(page, location);
+        await this.ensureConfiguredSearchPeriod(page, location, { domOnly, deadline });
         await this.waitForResults(page, { collector: domOnly ? null : responseCollector });
         const fallbackCollectorWaitMs = normalizeTransmissionFilter(this.config.transmissionFilter) ? 1000 : 20000;
         if (!domOnly) await this.waitForCollectorOffers(responseCollector, fallbackCollectorWaitMs);
@@ -857,6 +857,9 @@ class DiscoverCarsScraper {
   }
 
   async configureContext(context) {
+    // Low traffic buckets stay outside the grouped-card A/B layout (ab791), which hides single offers behind "from" prices.
+    await context.addCookies([{ name: "dch-traffic-bucket", value: String(this.config.trafficBucket ?? 10), url: this.config.baseUrl }])
+      .catch(() => {});
     if (this.config.currency) {
       await context
         .addCookies([
@@ -1674,7 +1677,13 @@ class DiscoverCarsScraper {
     }
   }
 
-  async ensureConfiguredSearchPeriod(page, location) {
+  async ensureConfiguredSearchPeriod(page, location, { domOnly = false, deadline = null } = {}) {
+    // The form submit returns while the homepage still shows its search overlay; wait for the results URL with its payload.
+    if (typeof page.waitForURL === "function") {
+      await page.waitForURL(/\/search\/[0-9a-f-]{36}.*[?&]sq=/i, {
+        waitUntil: "commit", timeout: Math.max(1, Math.min(15_000, this.config.timeoutMs || 15_000, deadline ? deadline - Date.now() : Infinity)) })
+        .catch(() => {});
+    }
     const discoveredSearchUrl = await this.findSearchUrl(page);
     const parsed = discoveredSearchUrl ? new URL(discoveredSearchUrl) : null;
     const sqParam = parsed?.searchParams.get("sq");
@@ -1690,6 +1699,7 @@ class DiscoverCarsScraper {
       throw new Error(`DiscoverCars form search did not confirm the resolved location ID for "${location}".`);
     }
     if (!payload || typeof payload !== "object") {
+      if (domOnly) throw new Error(`DiscoverCars form search did not confirm the configured dates for "${location}".`);
       return;
     }
 
@@ -1711,7 +1721,9 @@ class DiscoverCarsScraper {
       return;
     }
 
-    await page.goto(updatedUrl, { waitUntil: "domcontentloaded" }).catch(() => {});
+    const opened = await page.goto(updatedUrl, { waitUntil: "domcontentloaded" }).then(() => true, () => false);
+    // Without this navigation the page still shows offers for the form's default dates.
+    if (domOnly && !opened) throw new Error(`DiscoverCars form search did not confirm the configured dates for "${location}".`);
   }
 
   async findSearchUrl(page) {
@@ -2073,6 +2085,8 @@ class DiscoverCarsScraper {
         }
         if (!visible) continue;
         if (node.querySelectorAll(".SearchCar").length > 1) continue;
+        // Grouped A/B cards show a "from" price for several offers and never count as one offer.
+        if (node.closest("[class*='OfferGroupCard']") || node.querySelector("[class*='OfferGroupCard']")) continue;
         const offerId = node.getAttribute("data-offer-id") || null;
         const text = normalize(node.innerText);
         if (!text || !/\d/.test(text)) {
@@ -2080,9 +2094,11 @@ class DiscoverCarsScraper {
         }
 
         const lines = text.split(/\n+/).map(normalize).filter(Boolean);
-        const searchCarTotalMatch = text.match(/total for\s+\d+\s+days?\s+((?:EUR|USD|GBP|PLN|z[l\u0142])\s*[\d\s.,]+)/i);
+        const searchCarTotalMatch = text.match(/total for\s+(\d+)\s+days?\s+((?:EUR|USD|GBP|PLN|z[l\u0142])\s*[\d\s.,]+)/i);
+        // DOM verification prices only an exact total for the requested rental length, never a "from" price or other dates.
+        if (options.domOnly && Number(searchCarTotalMatch?.[1]) !== options.rentalDays) continue;
         const searchCarPriceLine =
-          normalize(searchCarTotalMatch?.[1] || "") ||
+          normalize(searchCarTotalMatch?.[2] || "") ||
           lines.find((line) => /total for/i.test(line) && /(EUR|USD|GBP|PLN|z[l\u0142])/i.test(line)) ||
           "";
         const searchCarNameElement = node.querySelector(
@@ -2094,8 +2110,13 @@ class DiscoverCarsScraper {
         )
           .map((image) => normalize(image.getAttribute("alt") || ""))
           .find((alt) => alt.length >= 2 && alt.length <= 80) || "";
-        const searchCarProvider = supplierLogoProvider || Array.from(
-          node.querySelectorAll("img[alt]")
+        // DiscoverCars choice cards show an anonymous Choice logo instead of a supplier image; they compete in the ranking.
+        const choiceProvider = !supplierLogoProvider && !node.querySelector("[class*='SupplierInfo'] img")
+          && Array.from(node.querySelectorAll("[class*='SupplierInfo'] svg"))
+            .some((svg) => svg.getAttribute("viewBox") === "-273 381 64 32" && isRendered(svg)) ? "DiscoverCars choice" : "";
+        // The price-setting ranking never guesses a supplier from other images, such as the vehicle photo.
+        const searchCarProvider = supplierLogoProvider || choiceProvider || Array.from(
+          options.supplierMarkRequired ? [] : node.querySelectorAll("img[alt]")
         )
           .map((image) => normalize(image.getAttribute("alt") || ""))
           .find((alt) => {
@@ -2190,6 +2211,7 @@ class DiscoverCarsScraper {
         candidates: results,
         state: {
           automaticConfirmed, priceConfirmed, recommendedConfirmed, expectedCount, pending,
+          groupedLayout: Array.from(document.querySelectorAll("[class*='OfferGroupCard']")).some(isRendered),
           atListEnd: Boolean(last && last.getBoundingClientRect().bottom <= window.innerHeight + 2
             && (pagination ? paginationVisible : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)),
           atTop: window.scrollY <= 2,
@@ -2202,6 +2224,9 @@ class DiscoverCarsScraper {
       defaultLocation: fallbackLocation,
       transmissionFilter: normalizeTransmissionFilter(this.config.transmissionFilter),
       domOnly: this.config.domOnly === true || options.domOnly === true,
+      supplierMarkRequired: this.isPriceTop1RankingGoal(),
+      rentalDays: Math.ceil((Date.parse(`${this.config.dropoffDate}T${this.config.dropoffTime || "00:00"}:00Z`)
+        - Date.parse(`${this.config.pickupDate}T${this.config.pickupTime || "00:00"}:00Z`)) / 86_400_000),
       readState: Boolean(options.readState)
     });
 
@@ -2304,6 +2329,11 @@ class DiscoverCarsScraper {
         await bounded(page.waitForTimeout(Math.min(300 * readErrors, Math.max(0, deadline - Date.now()))));
         continue;
       }
+      if (state.groupedLayout) {
+        evidence.ranking_complete = false;
+        evidence.listing_complete = false;
+        throw new Error("Grouped offer layout (A/B test) cannot be verified.");
+      }
       if (!needsAutomaticEvidence) {
         evidence.observed_offer_count = state.cards.filter(({ offer }) => offer?.source === "dom"
           && normalizeTransmission(offer.transmission) === "automatic").length;
@@ -2332,8 +2362,15 @@ class DiscoverCarsScraper {
           stableEndPasses = 0;
           stableRankingPasses = 0;
           previousRankingSignature = null;
-          await bounded(page.waitForTimeout(Math.min(400, Math.max(0, deadline - Date.now()))));
-          continue;
+          // A click that never changed the page (same label and only already-read quotes) is retried from the current page.
+          const unchanged = !state.pending && observedPage === pageNumber && state.cards.length > 0
+            && state.cards.every(({ quoteKey }) => quoteKey && pendingPage.previousQuoteKeys.has(quoteKey));
+          if (unchanged && ++pendingPage.unchangedPasses >= 4) {
+            pendingPage = null;
+          } else {
+            await bounded(page.waitForTimeout(Math.min(400, Math.max(0, deadline - Date.now()))));
+            continue;
+          }
         } else {
           break;
         }
@@ -2455,13 +2492,14 @@ class DiscoverCarsScraper {
         } else if (controlsConfirmed && trustworthyRead && orderValid && !state.pending && pageFullyRead && priorPagesIdentified
           && (!priceTop1Goal || firstPageTopConfirmed)
           && state.atListEnd && state.pagination?.nextAvailable) {
+          // A changed page label alone must not count cached cards as independent offers on the next page.
+          // The page can change even when Playwright reports a click timeout, so the transition is expected before clicking.
+          pendingPage = { page: pageNumber + 1, offset: pageOffset + localEnd + 1,
+            previousQuoteKeys: new Set(quoteKeysByIndex.values()), unchangedPasses: 0 };
           try {
             await bounded(page.locator(".Pagination-NavigationButton_next:visible").first().click({
               timeout: Math.max(1, Math.min(1500, deadline - Date.now()))
             }));
-            // A changed page label alone must not count cached cards as independent offers on the next page.
-            pendingPage = { page: pageNumber + 1, offset: pageOffset + localEnd + 1,
-              previousQuoteKeys: new Set(quoteKeysByIndex.values()) };
           } catch (error) {
             if (error.code === "DOM_READ_TIMEOUT") throw error;
           }
@@ -2580,10 +2618,13 @@ class DiscoverCarsScraper {
           if (!pageTwoFirstQuoteIdentity) {
             return failed("recommended_page_refresh_unconfirmed");
           }
-          await bounded(pageOneButton.click({ timeout: actionTimeout() }));
+          // The page can change even when Playwright reports a click timeout; the reads below confirm the transition.
+          await bounded(pageOneButton.click({ timeout: actionTimeout() })).catch((error) => {
+            if (error.code === "DOM_READ_TIMEOUT") throw error;
+          });
           await bounded(page.evaluate(() => window.scrollTo(0, 0)));
 
-          const pageOneDeadline = Math.min(deadline - 3000, Date.now() + 2500);
+          const pageOneDeadline = Math.min(deadline - 3000, Date.now() + 4000);
           let previousPageOneIdentity = null;
           let previousPageOneText = null;
           let stablePageOneReads = 0;
@@ -2847,11 +2888,6 @@ function deterministicSample(...parts) {
   return bucket < rate;
 }
 
-function isIgnoredApiProvider(provider) {
-  const normalized = normalizeWhitespace(provider);
-  return IGNORED_API_PROVIDER_PATTERNS.some((pattern) => pattern.test(normalized));
-}
-
 function isMmCarsRentalProvider(provider) {
   const normalized = normalizeWhitespace(provider)
     .toLowerCase()
@@ -2860,7 +2896,8 @@ function isMmCarsRentalProvider(provider) {
 }
 
 function normalizeProviderForComparison(provider) {
-  return normalizeWhitespace(provider).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normalized = normalizeWhitespace(provider).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return normalized === "discover cars choice" ? "discovercars choice" : normalized;
 }
 
 function daysBetweenIso(startDate, endDate) {
@@ -2958,8 +2995,10 @@ function extractOffersFromSearchApiPayload(payload, fallbackLocation, sourceUrl 
       continue;
     }
 
-    const provider = normalizeWhitespace(offer.supplier?.name || offer.provider?.name || offer.company?.name || "");
-    if (!provider || isIgnoredApiProvider(provider)) {
+    const supplierName = normalizeWhitespace(offer.supplier?.name || offer.provider?.name || offer.company?.name || "");
+    // DiscoverCars choice is an anonymous competitor; one spelling keeps API and DOM rankings comparable.
+    const provider = /^discover\s*cars\s*choice$/i.test(supplierName) ? "DiscoverCars choice" : supplierName;
+    if (!provider) {
       continue;
     }
 
