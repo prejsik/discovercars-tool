@@ -813,7 +813,10 @@ class DiscoverCarsScraper {
   // An MM offer counts for a location only at its configured pickup point; other MM points are neither MM nor competitors here.
   isOwnMmOffer(offer, location) {
     if (!isMmCarsRentalProvider(offer?.provider)) return false;
-    const expected = this.config.mmStationByLocation?.[location];
+    // Location labels resolve case-insensitively, like pinned place IDs.
+    const key = normalizeWhitespace(location).toLowerCase();
+    const expected = Object.entries(this.config.mmStationByLocation || {})
+      .find(([label]) => normalizeWhitespace(label).toLowerCase() === key)?.[1];
     return !expected || normalizeStationName(offer.pickupStation) === expected;
   }
 

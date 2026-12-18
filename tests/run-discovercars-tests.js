@@ -3149,6 +3149,8 @@ async function runLocationResolutionTests() {
       assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental" }, "Galeria Krakowska Shopping Mall"), false);
       assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental", pickupStation: "Krakow  Centrum" },
         "Galeria Krakowska Shopping Mall"), true);
+      assert.deepEqual(scraper.dropForeignMmOffers([{ provider: "MM Cars Rental", pickupStation: "Kraków Train Station" }],
+        "galeria  krakowska shopping MALL"), []);
     });
 
     await check("explicit geo points stay geo-only in API and direct collector searches", async () => {
