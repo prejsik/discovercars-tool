@@ -2513,8 +2513,12 @@ def main():
             assert_equal(unmapped_output_rows, expected_unmapped_rows,
                          "import-only zones preserve every live row and rate without market or minimum changes")
             assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
-            assert_equal(baseline_real_ws.max_row - 4, baseline_real_summary["import_compaction"]["source_row_count"],
-                         "all generated rows reach the import before merging")
+            review_row_count = baseline_real_ws.max_row - 4
+            if production_config.get("compact_import_ranges"):
+                assert_equal(review_row_count, baseline_real_summary["import_compaction"]["source_row_count"],
+                             "all generated rows reach the import before merging")
+            else:
+                assert_equal(baseline_real_summary["import_compaction"], None, "import keeps every day without merging")
             assert_equal(min(pickup_dates), cutoff, "real workbook starts at the export cutoff")
             assert_equal(max(pickup_ends), expected_pickup_end, "real workbook retains the entire future pickup range")
             for key, expected_rates in frozen_source_rates.items():
@@ -2525,10 +2529,13 @@ def main():
         assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
         import_rows = header_workbook["Sheet1"].max_row
         header_workbook.close()
-        assert_equal(import_rows, baseline_real_summary["import_row_count"], "all merged rows exported")
-        # A baseline taken from an earlier merged import may have nothing left to merge.
+        assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
         compaction = baseline_real_summary["import_compaction"]
-        assert compaction["output_row_count"] <= compaction["source_row_count"], "merging never adds rows"
+        if compaction is None:
+            assert_equal(import_rows - 4, review_row_count, "unmerged import keeps one row per review row")
+        else:
+            # A baseline taken from an earlier merged import may have nothing left to merge.
+            assert compaction["output_row_count"] <= compaction["source_row_count"], "merging never adds rows"
         assert_equal(daily_tariff(baseline_real_import_path), daily_tariff(baseline_real_output_path),
                      "merged import keeps every day's rates from the review workbook")
         assert baseline_real_import_path.stat().st_size <= production_config["max_import_bytes"]
