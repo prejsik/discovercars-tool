@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { buildGeoLocationOverrides, buildPinnedLocationIds, loadLocationRegistry } = require("../locationRegistry");
+const { buildGeoLocationOverrides, buildMmStationsByLocation, buildPinnedLocationIds, loadLocationRegistry } = require("../locationRegistry");
 const {
   makeTimestampForFile,
   normalizeWhitespace,
@@ -294,6 +294,7 @@ function loadConfig(argv) {
   return {
     baseUrl: normalizeWhitespace(merged.baseUrl || "https://www.discovercars.com"),
     pinnedLocationIds: registry ? buildPinnedLocationIds(registry) : {},
+    ...(registry ? { mmStationByLocation: buildMmStationsByLocation(registry) } : {}),
     locations,
     pickupDate: parsedPickupDate.raw,
     pickupDateOptions,

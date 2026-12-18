@@ -6,11 +6,13 @@ const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
 
 const location = "Gdansk Airport (GDN)";
 
-function offerCard({ provider, price, index, id = index, currency = "PLN", transmission = "Automatic transmission" }) {
+function offerCard({ provider, price, index, id = index, currency = "PLN", transmission = "Automatic transmission", station = null }) {
   return `<div class="SearchList-Card" data-search-list-card-index="${index}" data-offer-id="${id}">
     <div class="SearchCar">
       <h3 class="CarTitle-Name">Compact car</h3>
       <div class="SupplierInfo"><img alt="${provider}"></div>
+      ${station ? `<div class="SearchCar-BenefitLabelRow"><div class="SearchCar-BenefitLabel">Meet &amp; Greet \u2014 ${station}</div></div>
+      <div class="SearchCar-BenefitLabelRow"><div class="SearchCar-BenefitLabel">Unlimited mileage</div></div>` : ""}
       <p>Total for 1 day ${currency} ${price}</p>
       <p>${transmission}</p>
     </div>
@@ -165,6 +167,31 @@ test("price_top1 uses a stable independent DOM prefix with only competitor and M
     ["Budget", 70, "PLN"],
     ["MM Cars Rental", 125, "PLN"]
   ]);
+});
+
+test("price_top1 for Galeria keeps reading past another MM point and prices only Krakow Centrum", async () => {
+  const galeria = "Galeria Krakowska Shopping Mall";
+  const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domRankingGoal: "price_top1", locations: [galeria] }));
+  scraper.shouldValidateApiOutcome = () => false;
+  scraper.runSingleLocationViaApi = async () => { throw new Error("price_top1 must not use API evidence"); };
+  scraper.tryDirectSearchFlow = async (page, requestedLocation, _collector, options) => {
+    await page.setContent(resultsPage({ count: 3, cards: [
+      offerCard({ provider: "Budget", price: "70.00", index: 0, station: "Downtown" }),
+      offerCard({ provider: "MM Cars Rental", price: "100.00", index: 1, station: "Krak\u00f3w Train Station" }),
+      offerCard({ provider: "MM Cars Rental", price: "125.00", index: 2, station: "Krakow Centrum" })
+    ] }));
+    return await scraper.extractOffersFromDomWithScroll(page, requestedLocation, options);
+  };
+
+  const outcome = await scraper.runSingleLocation(galeria, async () => browser);
+
+  assert.equal(outcome.ok, true, outcome.error?.message);
+  assert.equal(outcome.domEvidence.ranking_complete, true);
+  assert.deepEqual(outcome.results.map(({ provider, totalPrice, pickupStation }) => [provider, totalPrice, pickupStation]), [
+    ["Budget", 70, "Downtown"],
+    ["MM Cars Rental", 125, "Krakow Centrum"]
+  ]);
+  assert.deepEqual(outcome.offerViews.all.filter(({ provider }) => provider === "MM Cars Rental").map(({ totalPrice }) => totalPrice), [125]);
 });
 
 test("price_top1 accepts MM from page two after a fresh quote-identified transition", async () => {

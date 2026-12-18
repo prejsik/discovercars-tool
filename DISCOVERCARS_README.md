@@ -8,7 +8,8 @@ This tool automates DiscoverCars with Playwright and finds the cheapest rental o
 - accepts multiple locations in one run
 - handles dynamic loading and common cookie popups
 - tries to extract offers first from network JSON responses, then from embedded page data, and finally from the rendered DOM
-- uses DiscoverCars geo-search API directly for the Galeria Krakowska address
+- searches Galeria Krakowska (KRGA) as the DiscoverCars point "Krakow Centrum" (place ID 360234)
+- counts an MM offer for a city location only at its configured pickup point (`discovercars.mm_station` in `locations.config.json`)
 - rejects search API payloads whose pickup or drop-off period differs from the requested period
 - continues processing even if one location fails
 - prints a sorted summary table

@@ -72,7 +72,8 @@
       ],
       "discovercars": {
         "place_id": 355148,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Bydgoszcz Train Station"
       }
     },
     {
@@ -84,7 +85,8 @@
         "GD1"
       ],
       "discovercars": {
-        "place_id": 3451
+        "place_id": 3451,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -109,7 +111,8 @@
       ],
       "discovercars": {
         "place_id": 8502,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Gdansk Railway Station"
       }
     },
     {
@@ -121,7 +124,8 @@
         "KA1"
       ],
       "discovercars": {
-        "place_id": 4145
+        "place_id": 4145,
+        "mm_station": "Katowice Centrum"
       }
     },
     {
@@ -145,7 +149,8 @@
         "KRDW"
       ],
       "discovercars": {
-        "place_id": 8504
+        "place_id": 8504,
+        "mm_station": "Kraków Train Station"
       }
     },
     {
@@ -157,12 +162,8 @@
         "KRGA"
       ],
       "discovercars": {
-        "geo": {
-          "latitude": 50.0662682,
-          "longitude": 19.9461205,
-          "radius_meters": 20000,
-          "name": "Pawia 5, 31-154 Krakow, Poland"
-        }
+        "place_id": 360234,
+        "mm_station": "Krakow Centrum"
       }
     },
     {
@@ -187,7 +188,8 @@
         "LO1"
       ],
       "discovercars": {
-        "place_id": 3446
+        "place_id": 3446,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -211,7 +213,8 @@
         "LU1"
       ],
       "discovercars": {
-        "place_id": 7306
+        "place_id": 7306,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -223,7 +226,8 @@
         "OL1"
       ],
       "discovercars": {
-        "place_id": 5856
+        "place_id": 5856,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -235,7 +239,8 @@
         "OP1"
       ],
       "discovercars": {
-        "place_id": 6089
+        "place_id": 6089,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -247,7 +252,8 @@
         "PO1"
       ],
       "discovercars": {
-        "place_id": 3449
+        "place_id": 3449,
+        "mm_station": "Poznan Centrum"
       }
     },
     {
@@ -285,7 +291,8 @@
       ],
       "discovercars": {
         "place_id": 3445,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Szczecin Gumience"
       }
     },
     {
@@ -298,7 +305,8 @@
       ],
       "discovercars": {
         "place_id": 355153,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Szczecin Train Station"
       }
     },
     {
@@ -310,7 +318,8 @@
         "TO1"
       ],
       "discovercars": {
-        "place_id": 5829
+        "place_id": 5829,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -322,7 +331,8 @@
         "WA1"
       ],
       "discovercars": {
-        "place_id": 356108
+        "place_id": 356108,
+        "mm_station": "Warsaw West Train Station"
       }
     },
     {
@@ -334,7 +344,8 @@
         "WA2"
       ],
       "discovercars": {
-        "place_id": 8305
+        "place_id": 8305,
+        "mm_station": "Warsaw Train Station"
       }
     },
     {
@@ -358,7 +369,8 @@
         "WR1"
       ],
       "discovercars": {
-        "place_id": 3459
+        "place_id": 3459,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -371,7 +383,8 @@
       ],
       "discovercars": {
         "place_id": 8507,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -396,7 +409,8 @@
       ],
       "discovercars": {
         "place_id": 355197,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Lodz Kaliska Train Station"
       }
     },
     {
@@ -409,7 +423,8 @@
       ],
       "discovercars": {
         "place_id": 355152,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Olsztyn Train Station"
       }
     },
     {
@@ -422,7 +437,8 @@
       ],
       "discovercars": {
         "place_id": 355133,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Opole Train Station"
       }
     },
     {
@@ -435,7 +451,8 @@
       ],
       "discovercars": {
         "place_id": 8506,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Poznan Train Station"
       }
     },
     {
@@ -448,7 +465,8 @@
       ],
       "discovercars": {
         "place_id": 8503,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Katowice Train Station"
       }
     },
     {
@@ -461,7 +479,8 @@
       ],
       "discovercars": {
         "place_id": 356108,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Warsaw West Train Station"
       }
     },
     {
@@ -474,7 +493,8 @@
       ],
       "discovercars": {
         "place_id": 360523,
-        "require_place_id": true
+        "require_place_id": true,
+        "mm_station": "Warsaw East Railway Station"
       }
     }
   ],
