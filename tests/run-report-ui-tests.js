@@ -76,7 +76,7 @@ async function run() {
 
     assert.equal(await page.locator(".scenario:visible").count(), 20);
     assert.equal(await page.locator("#report-results table").count(), 1);
-    assert.equal(await page.locator("td.gap").first().innerText(), "+20,00");
+    assert.equal(await page.locator("td.gap").first().textContent(), "+20,00");
     await page.locator("#load-more").click();
     assert.equal(await page.locator(".scenario:visible").count(), 30);
     assert.equal(await page.locator(".scenario").nth(20).locator("h2").evaluate((element) => element === document.activeElement), true);
@@ -98,7 +98,8 @@ async function run() {
 
     await page.selectOption("#filter-transmission", "automatic");
     assert.doesNotMatch(await page.locator("tbody tr[data-location]").first().innerText(), /Manual Competitor/);
-    assert.equal(await page.locator("td.gap").first().innerText(), "+10,00");
+    // textContent: a scenario scrolled off-screen is skipped by content-visibility and its innerText is empty.
+    assert.equal(await page.locator("td.gap").first().textContent(), "+10,00");
     await page.fill("#filter-date-from", "2026-08-20");
     await page.locator("#filter-duration > summary").click();
     await page.locator("#filter-duration input[value='5']").check();
