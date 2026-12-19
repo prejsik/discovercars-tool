@@ -39,7 +39,7 @@ const {
   isScenarioCheckpointComplete,
   resolveGlobalConcurrency
 } = require("../src/executionPolicy");
-const { buildGeoLocationOverrides, buildLocationZones, buildPinnedLocationIds, getDailyLocations, selectLocationCandidates } = require("../src/locationRegistry");
+const { buildGeoLocationOverrides, buildLocationZones, buildMmStationsByLocation, buildPinnedLocationIds, getDailyLocations, selectLocationCandidates } = require("../src/locationRegistry");
 const {
   filterOffersByTransmission,
   findTransmissionInCandidate,
@@ -217,8 +217,10 @@ runTest("location breakdown counts offers cheaper than MM before limiting provid
   assert.equal(breakdown.top_3_offers.length, 3);
 });
 
-runTest("Galeria Krakowska uses the direct geo-search payload", () => {
-  const geoLocation = resolveGeoLocationOverride("Galeria Krakowska Shopping Mall");
+runTest("explicit geo points use the direct geo-search payload", () => {
+  assert.equal(resolveGeoLocationOverride("Galeria Krakowska Shopping Mall"), null);
+  const geoLocation = resolveGeoLocationOverride("Fixture Geo Point", { "Fixture Geo Point": {
+    latitude: 50.0662682, longitude: 19.9461205, radiusMeters: 20000, geoLocationName: "Pawia 5, 31-154 Krakow, Poland" } });
   assert.equal(geoLocation.latitude, 50.0662682);
   assert.equal(geoLocation.longitude, 19.9461205);
 
@@ -496,11 +498,20 @@ runTest("location registry is the source for daily locations, zones, and geo ove
   assert(dailyLocations.includes("Warsaw West Train Station"));
   assert.ok(["KRLO", "KRTI"].every(zone => zones["Krakow Airport (KRK)"].includes(zone)));
   assert.deepEqual(zones["Warsaw"], ["WA1", "WA2", "WALO"]);
-  assert.equal(geoOverrides["Galeria Krakowska Shopping Mall"].radiusMeters, 20000);
+  assert.deepEqual(geoOverrides, {});
+  const mmStations = buildMmStationsByLocation();
+  // Live 2027 rate shapes tie KRGA to DiscoverCars "Krakow Centrum" and KRDW to "Krakow Train Station".
+  assert.equal(mmStations["Galeria Krakowska Shopping Mall"], "krakow centrum");
+  assert.equal(mmStations["Krakow Train Station"], "krakow train station");
+  for (const point of registry.locations) {
+    assert.equal(Boolean(mmStations[point.scraper_label]), point.kind === "city", `MM point for ${point.scraper_label}`);
+  }
 
   const config = loadConfig(["--config", "discovercars.config.example.json"]);
   assert.equal(config.pinnedLocationIds["Wroclaw Train Station"], 8507);
-  assert.equal(config.geoLocationOverrides["Galeria Krakowska Shopping Mall"].latitude, 50.0662682);
+  assert.equal(config.pinnedLocationIds["Galeria Krakowska Shopping Mall"], 360234);
+  assert.equal(config.geoLocationOverrides["Galeria Krakowska Shopping Mall"], undefined);
+  assert.equal(config.mmStationByLocation["Katowice Downtown"], "katowice centrum");
 });
 
 runTest("Szczecin searches select the exact airport, downtown and station with distinct Excel zones", () => {
@@ -2951,11 +2962,12 @@ async function runLocationResolutionTests() {
       }
     });
 
-    await check("empty Galeria geo results cannot fall back to a different specific point", async () => {
+    await check("empty geo results cannot fall back to a different specific point", async () => {
       global.fetch = async () => ({ ok: true, json: async () => ({ success: true,
         data: { guid: "geo-fixture", sq: "geo-query", url: "/search/geo-fixture?sq=geo-query" } }) });
-      const scraper = new DiscoverCarsScraper({ ...config, domOnly: true, locationCandidateCache: new Map() });
-      await assert.rejects(scraper.tryDirectSearchFlow(createEmptyDomPage([]), "Galeria Krakowska Shopping Mall",
+      const scraper = new DiscoverCarsScraper({ ...config, domOnly: true, locationCandidateCache: new Map(),
+        geoLocationOverrides: { "Fixture Geo Point": { latitude: 50.0662682, longitude: 19.9461205, radiusMeters: 20000 } } });
+      await assert.rejects(scraper.tryDirectSearchFlow(createEmptyDomPage([]), "Fixture Geo Point",
         scraper.createResponseCollector()), /geo.*point|point.*geo/i);
     });
 
@@ -3107,9 +3119,44 @@ async function runLocationResolutionTests() {
       assert.deepEqual(searchedIds, [[8305, 8305]]);
     });
 
-    await check("Galeria remains geo-only in API and direct collector searches", async () => {
-      assert.equal(buildPinnedLocationIds()["Galeria Krakowska Shopping Mall"], undefined);
+    await check("Galeria searches Krakow Centrum and prices MM only from its own point", async () => {
+      assert.equal(buildPinnedLocationIds()["Galeria Krakowska Shopping Mall"], 360234);
       assert.equal(buildPinnedLocationIds().Warsaw, undefined);
+      const searchedIds = [];
+      const offer = (name, station, raw) => ({ supplier: { name }, location: { name: station },
+        price: { raw, formatted: `PLN ${raw}` }, vehicle: { sipp: "CDAR", specifications: { isAutomaticTransmission: 1 } } });
+      global.fetch = async (url) => {
+        assert.equal(new URL(url).pathname.endsWith("create-search"), false);
+        searchedIds.push(readSearchLocationIds(url));
+        return { ok: true, json: async () => ({ data: { offers: [
+          offer("MM Cars Rental", "Kraków Train Station", 619.24),
+          offer("MM Cars Rental", "Krakow Centrum", 800.12),
+          offer("MM Cars Rental", "Krakow Airport (KRK)", 246.02),
+          offer("Fixture Supplier", "Downtown", 700)
+        ] } }) };
+      };
+      const scraper = new DiscoverCarsScraper({ ...config, locationCandidateCache: new Map() });
+      const galeria = await scraper.runSingleLocationViaApi("Galeria Krakowska Shopping Mall");
+      const station = await scraper.runSingleLocationViaApi("Krakow Train Station");
+      const airport = await scraper.runSingleLocationViaApi("Krakow Airport (KRK)");
+      assert.deepEqual(searchedIds, [[360234, 360234], [8504, 8504], [4146, 4146]]);
+      const mmPrices = (offers) => offers.filter((item) => /MM Cars/.test(item.provider)).map((item) => item.totalPrice);
+      assert.deepEqual(mmPrices(galeria.results), [800.12]);
+      assert.deepEqual(mmPrices(galeria.offerViews.all), [800.12]);
+      assert.deepEqual(mmPrices(station.results), [619.24]);
+      // Airports list only their own point, so they keep the unfiltered behaviour.
+      assert.deepEqual(mmPrices(airport.results), [246.02]);
+      assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental" }, "Galeria Krakowska Shopping Mall"), false);
+      assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental", pickupStation: "Krakow  Centrum" },
+        "Galeria Krakowska Shopping Mall"), true);
+      assert.deepEqual(scraper.dropForeignMmOffers([{ provider: "MM Cars Rental", pickupStation: "Kraków Train Station" }],
+        "galeria  krakowska shopping MALL"), []);
+    });
+
+    await check("explicit geo points stay geo-only in API and direct collector searches", async () => {
+      const geoPoint = { latitude: 50.0662682, longitude: 19.9461205, radiusMeters: 20000,
+        geoLocationName: "Pawia 5, 31-154 Krakow, Poland" };
+      const geoOverrides = { "Fixture Geo Point": geoPoint };
       const geoRequests = [];
       global.fetch = async (url, options) => {
         if (new URL(url).pathname.endsWith("create-search")) {
@@ -3123,12 +3170,12 @@ async function runLocationResolutionTests() {
           vehicle: { sipp: "CDAR", specifications: { isAutomaticTransmission: 1 } }
         }] } }) };
       };
-      const scraper = new DiscoverCarsScraper({ ...config, locationCandidateCache: new Map() });
-      assert.equal((await scraper.runSingleLocationViaApi("Galeria Krakowska Shopping Mall")).ok, true);
+      const scraper = new DiscoverCarsScraper({ ...config, geoLocationOverrides: geoOverrides, locationCandidateCache: new Map() });
+      assert.equal((await scraper.runSingleLocationViaApi("Fixture Geo Point")).ok, true);
       const fixture = createDirectCollectorFixture([{ placeID: 8504, place: "Krakow Train Station", city: "Krakow" }]);
       const result = await searchCheapestOffers({ ...directOptions, driverAge: 47, residenceCountry: "Germany",
         weekend: { ...directOptions.weekend, pickupIso: "2026-07-20T09:30:00", dropoffIso: "2026-07-22T17:45:00" },
-        locations: ["Galeria Krakowska Shopping Mall"],
+        locations: ["Fixture Geo Point"], geoLocationOverrides: geoOverrides,
         browserProvider: { getBrowser: async () => fixture.browser } });
       assert.deepEqual(result.errors, []);
       assert.deepEqual(fixture.autocompleteUrls, []);

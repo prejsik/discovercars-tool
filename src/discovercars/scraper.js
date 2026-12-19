@@ -2,9 +2,16 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { chromium } = require("playwright");
-const { buildPinnedLocationIds, loadLocationRegistry, selectLocationCandidates } = require("../locationRegistry");
+const {
+  buildMmStationsByLocation,
+  buildPinnedLocationIds,
+  loadLocationRegistry,
+  normalizeStationName,
+  selectLocationCandidates
+} = require("../locationRegistry");
 const DEFAULT_LOCATION_REGISTRY = loadLocationRegistry();
 const DEFAULT_PINNED_LOCATION_IDS = buildPinnedLocationIds(DEFAULT_LOCATION_REGISTRY);
+const DEFAULT_MM_STATIONS = buildMmStationsByLocation(DEFAULT_LOCATION_REGISTRY);
 const {
   ensureDir,
   formatMoney,
@@ -44,14 +51,6 @@ const DEFAULT_API_DOM_MEDIUM_SAMPLE_RATE = 0.1;
 const DEFAULT_API_DOM_HIGH_SAMPLE_RATE = 0.2;
 const DEFAULT_API_DOM_MAX_VALIDATIONS_PER_LOCATION = 50;
 const DEFAULT_API_TIMEOUT_MS = 20_000;
-const DEFAULT_GEO_LOCATION_OVERRIDES = Object.freeze({
-  "galeria krakowska shopping mall": Object.freeze({
-    latitude: 50.0662682,
-    longitude: 19.9461205,
-    radiusMeters: 20_000,
-    geoLocationName: "Pawia 5, 31-154 Krakow, Poland"
-  })
-});
 const SHARED_LOCATION_CANDIDATE_CACHE = new Map();
 const SHARED_API_DOM_DRIFT_STATE = {
   by_location: {}
@@ -144,7 +143,11 @@ async function withinDomDeadline(operation, deadline) {
 
 class DiscoverCarsScraper {
   constructor(config) {
-    this.config = { ...config, pinnedLocationIds: config.pinnedLocationIds || DEFAULT_PINNED_LOCATION_IDS };
+    this.config = {
+      ...config,
+      pinnedLocationIds: config.pinnedLocationIds || DEFAULT_PINNED_LOCATION_IDS,
+      mmStationByLocation: config.mmStationByLocation || DEFAULT_MM_STATIONS
+    };
     this.locationCandidateCache = config.locationCandidateCache || SHARED_LOCATION_CANDIDATE_CACHE;
     this.pickupLocationSelections = new WeakMap();
     this.apiDomDriftState = config.apiDomDriftState || SHARED_API_DOM_DRIFT_STATE;
@@ -470,8 +473,9 @@ class DiscoverCarsScraper {
       }
       if (domOnly) {
         allOffers = allOffers.filter((offer) => offer.source === "dom");
-        offers = this.filterOffersByConfiguredTransmission(allOffers);
       }
+      allOffers = this.dropForeignMmOffers(allOffers, location);
+      offers = this.filterOffersByConfiguredTransmission(allOffers);
       if (!offers.length) {
         throw new Error("No automatic offers could be extracted from the results page.");
       }
@@ -787,7 +791,7 @@ class DiscoverCarsScraper {
       throw new Error("DiscoverCars search API returned offers for an unexpected rental period.");
     }
 
-    const allApiOffers = extractOffersFromSearchApiPayload(payload, location, sourceUrl);
+    const allApiOffers = this.dropForeignMmOffers(extractOffersFromSearchApiPayload(payload, location, sourceUrl), location);
     const apiOffers = this.filterOffersByConfiguredTransmission(allApiOffers);
     const locationOffers = selectBestOffersByProvider(
       apiOffers,
@@ -804,6 +808,20 @@ class DiscoverCarsScraper {
       results: locationOffers,
       offerViews: this.buildOfferViews(allApiOffers, location)
     };
+  }
+
+  // An MM offer counts for a location only at its configured pickup point; other MM points are neither MM nor competitors here.
+  isOwnMmOffer(offer, location) {
+    if (!isMmCarsRentalProvider(offer?.provider)) return false;
+    // Location labels resolve case-insensitively, like pinned place IDs.
+    const key = normalizeWhitespace(location).toLowerCase();
+    const expected = Object.entries(this.config.mmStationByLocation || {})
+      .find(([label]) => normalizeWhitespace(label).toLowerCase() === key)?.[1];
+    return !expected || normalizeStationName(offer.pickupStation) === expected;
+  }
+
+  dropForeignMmOffers(offers, location) {
+    return (offers || []).filter((offer) => !isMmCarsRentalProvider(offer?.provider) || this.isOwnMmOffer(offer, location));
   }
 
   buildOfferViews(offers, location) {
@@ -1955,6 +1973,12 @@ class DiscoverCarsScraper {
         candidate.vehicle?.acriss
       ]) || null,
       transmission: transmission || null,
+      pickupStation: normalizeWhitespace(firstDefinedString([
+        candidate.location?.name,
+        candidate.pickUpLocation?.name,
+        candidate.pickupLocation?.name,
+        candidate.pickupLocName
+      ])) || null,
       source: source === "script" ? "script" : "api",
       sourceUrl: source === "script" ? null : source,
       offerId: candidate.offerId ?? candidate.id ?? null
@@ -2033,7 +2057,7 @@ class DiscoverCarsScraper {
         return "";
       };
 
-      const addCandidate = (providerText, priceText, ratingText = "", carName = "", transmissionText = "", offerId = null, source = "dom", domIndex = -1) => {
+      const addCandidate = (providerText, priceText, ratingText = "", carName = "", transmissionText = "", offerId = null, source = "dom", domIndex = -1, pickupStation = "") => {
         const provider = normalize(providerText);
         const price = normalize(priceText);
         const providerRating = parseRating(ratingText);
@@ -2046,6 +2070,7 @@ class DiscoverCarsScraper {
           providerRating,
           priceText: price,
           location: defaultLocation,
+          pickupStation: normalize(pickupStation) || null,
           carName: normalize(carName || "") || null,
           transmission: detectTransmission(transmissionText || carName) || null,
           offerId,
@@ -2131,8 +2156,12 @@ class DiscoverCarsScraper {
             }
             return true;
           }) || "";
+        // The benefit row "<pick-up type> — <point>" names the supplier point that serves this card.
+        const pickupStation = Array.from(node.querySelectorAll(".SearchCar-BenefitLabel"))
+          .map((label) => normalize(label.textContent).split(" \u2014 "))
+          .find((parts) => parts.length === 2)?.[1] || "";
         if (searchCarPriceLine && searchCarProvider) {
-          addCandidate(searchCarProvider, searchCarPriceLine, findRatingText(node), searchCarName, text, offerId, "dom", slotIndex(node));
+          addCandidate(searchCarProvider, searchCarPriceLine, findRatingText(node), searchCarName, text, offerId, "dom", slotIndex(node), pickupStation);
           continue;
         }
         if (options.domOnly) continue;
@@ -2244,6 +2273,7 @@ class DiscoverCarsScraper {
         totalPrice: money.value,
         currency: normalizeCurrency(money.currency),
         location: normalizeWhitespace(candidate.location) || fallbackLocation,
+        pickupStation: normalizeWhitespace(candidate.pickupStation) || null,
         carName: candidate.carName ? normalizeWhitespace(candidate.carName) : null,
         transmission: normalizeTransmission(candidate.transmission) || null,
         source: candidate.source,
@@ -2441,7 +2471,7 @@ class DiscoverCarsScraper {
       const priceTop1Covered = firstPageTopConfirmed && firstPageQuoteKey
         && quoteKeysByIndex.get(0) === firstPageQuoteKey && currentPageOffersConfirmed && prefix.length > 1
         && prefix.every((offer) => validAutomatic(offer) && normalizeCurrency(offer.currency) === "PLN")
-        && prefix.some((offer) => isMmCarsRentalProvider(offer.provider))
+        && prefix.some((offer) => this.isOwnMmOffer(offer, fallbackLocation))
         && prefix.some((offer) => !isMmCarsRentalProvider(offer.provider));
       const fullCount = state.expectedCount != null && state.expectedCount > 0
         && prefix.length === state.expectedCount && evidence.observed_offer_count === state.expectedCount
@@ -2809,7 +2839,9 @@ class DiscoverCarsScraper {
           provider_name: normalizeWhitespace(firstOffer.provider),
           total_price: firstOffer.totalPrice,
           currency: "PLN",
-          transmission: "automatic"
+          transmission: "automatic",
+          ...(isMmCarsRentalProvider(firstOffer.provider) && !this.isOwnMmOffer(firstOffer, location)
+            ? { foreign_mm_station: firstOffer.pickupStation || "unknown" } : {})
         },
         observed_at: new Date().toISOString()
       };
@@ -2912,7 +2944,7 @@ function resolveGeoLocationOverride(location, configuredOverrides = {}) {
   const configuredEntry = Object.entries(configuredOverrides || {}).find(
     ([key]) => normalizeWhitespace(key).toLowerCase() === normalizedLocation
   );
-  const raw = configuredEntry?.[1] || DEFAULT_GEO_LOCATION_OVERRIDES[normalizedLocation];
+  const raw = configuredEntry?.[1];
   const latitude = Number(raw?.latitude);
   const longitude = Number(raw?.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
@@ -3032,6 +3064,7 @@ function extractOffersFromSearchApiPayload(payload, fallbackLocation, sourceUrl 
           fallbackLocation
         ])
       ) || fallbackLocation,
+      pickupStation: normalizeWhitespace(offer.location?.name) || null,
       carName: normalizeWhitespace(offer.vehicle?.carName || offer.vehicle?.name || offer.carName || "") || null,
       transmission: transmission || null,
       source: sourceUrl === "script" ? "script" : "api",
