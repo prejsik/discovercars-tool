@@ -13,7 +13,7 @@ const { mergePricingRecommendations } = require('../src/mergePricingRecommendati
 
 const pricing = require('../pricing-rules.config.example.json').pricing;
 const productionOptions = { ...pricing, brokerMarkupCalibration: mergeBrokerMarkupCalibration(
-  pricing.brokerMarkupCalibration, require('../input/broker-markup-frozen.json')) };
+  pricing.brokerMarkupCalibration, require('./fixtures/broker-markup-2026-09-30.json')) };
 const location = 'Gdansk Airport (GDN)';
 
 function sourcePayload(durations = Array.from({ length: 13 }, (_, index) => index + 2)) {

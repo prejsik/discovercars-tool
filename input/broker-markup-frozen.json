@@ -1,39 +1,22 @@
 {
   "schema_version": 2,
   "status": "fixed_user_approved",
-  "frozen_at": "2026-09-30",
-  "note": "Conservative user-approved PLN/day estimates, not guaranteed broker fees. Change only on explicit user request; no automatic measurement or learning.",
+  "frozen_at": "2026-12-20",
+  "note": "Measured 2026-12-20 on live offers: site price minus Excel rate, package 104025 (INCLUSIVE FP, pay now), 34 points, 8 pickup dates, 1-21 days. One amount per pickup point; negative means the site shows less than the Excel rate. Change only on explicit user request; no automatic measurement or learning.",
   "assumptions": {
     "proxy_zones": [
-      "BYT",
-      "GD1",
-      "GDT",
-      "WA1",
-      "WA2",
-      "WR2",
-      "SZLO",
-      "SZO1",
-      "SZ1",
-      "LDT",
-      "OLT",
-      "OPT",
-      "POT",
-      "KTT",
-      "WSTW",
-      "WWTE"
+      "GD1"
     ],
+    "gdansk_downtown_proxy": "MM has no own pickup point in Gdansk Downtown; GD1 uses the Gdansk Railway Station amount.",
+    "rounding": "95th percentile of measured differences, rounded up to 0.1 PLN, so the site price does not exceed the target.",
     "extrapolated_bands": [
-      "1",
       "21-35"
     ],
     "partial_observation_band": {
-      "8-20": "Measured durations 8-14; extended by agreement."
+      "8-20": "Measured 8 and 14 days.",
+      "21-35": "Measured 21 days."
     },
-    "group_supplement": "FVMD/PDAH/PDAV/SWAV: user-requested safety buffer, not measured commission difference.",
-    "station_proxy": "WR2 uses the frozen WR1 markup by explicit user agreement; no station-specific measurement.",
-    "bydgoszcz_gdansk_station_proxy": "BYT and GDT use their own station market prices; their existing Bydgoszcz Airport markup amounts are unchanged pending explicit recalibration.",
-    "szczecin_proxy": "SZLO/SZO1/SZ1 use Katowice Downtown, the largest existing fixed markup in every duration band, by explicit user agreement on 2026-10-03. These are provisional estimates, not Szczecin measurements; no automatic recalibration.",
-    "additional_station_proxy": "LDT/OLT/OPT/POT/KTT/WSTW/WWTE use their confirmed railway station markets; existing fixed Bydgoszcz Airport markup amounts remain unchanged. WSTW and WA1 share a DiscoverCars point but retain separate markup tables."
+    "group_supplement": "FVMD/PDAH/PDAV/SWAV: user-requested safety buffer, not measured commission difference."
   },
   "brokerMarkupCalibration": {
     "enabled": true,
@@ -56,8 +39,10 @@
     },
     "zoneLocations": {
       "BYLO": "Bydgoszcz Airport (BZG)",
+      "BYT": "Bydgoszcz Train Station",
       "GD1": "Gdansk Downtown",
       "GDLO": "Gdansk Airport (GDN)",
+      "GDT": "Gdansk Railway Station",
       "KA1": "Katowice Downtown",
       "KALO": "Katowice Airport (KTW)",
       "KRDW": "Krakow Train Station",
@@ -71,207 +56,296 @@
       "OP1": "Opole Downtown",
       "PO1": "Poznan Downtown",
       "POLO": "Poznan Airport (POZ)",
-      "SZLO": "Katowice Downtown",
-      "SZO1": "Katowice Downtown",
-      "SZ1": "Katowice Downtown",
-      "Szczecin Goleniow Airport (SZZ)": "Katowice Downtown",
-      "Szczecin Downtown": "Katowice Downtown",
-      "Szczecin Train Station": "Katowice Downtown",
+      "SZLO": "Szczecin Goleniow Airport (SZZ)",
+      "SZO1": "Szczecin Downtown",
+      "SZ1": "Szczecin Train Station",
       "TO1": "Torun Downtown",
       "WA1": "Warsaw West Train Station",
       "WA2": "Warsaw Train Station",
       "WALO": "Warsaw Chopin Airport (WAW)",
       "WR1": "Wroclaw Downtown",
-      "WR2": "Wroclaw Downtown",
-      "Wroclaw Train Station": "Wroclaw Downtown",
+      "WR2": "Wroclaw Train Station",
       "WRLO": "Wroclaw Airport (WRO)",
-      "BYT": "Bydgoszcz Airport (BZG)",
-      "GDT": "Bydgoszcz Airport (BZG)",
-      "Bydgoszcz Train Station": "Bydgoszcz Airport (BZG)",
-      "Gdansk Railway Station": "Bydgoszcz Airport (BZG)",
-      "LDT": "Bydgoszcz Airport (BZG)",
-      "OLT": "Bydgoszcz Airport (BZG)",
-      "OPT": "Bydgoszcz Airport (BZG)",
-      "POT": "Bydgoszcz Airport (BZG)",
-      "KTT": "Bydgoszcz Airport (BZG)",
-      "WSTW": "Bydgoszcz Airport (BZG)",
-      "WWTE": "Bydgoszcz Airport (BZG)",
-      "Lodz Kaliska Train Station": "Bydgoszcz Airport (BZG)",
-      "Olsztyn Train Station": "Bydgoszcz Airport (BZG)",
-      "Opole Train Station": "Bydgoszcz Airport (BZG)",
-      "Poznan Train Station": "Bydgoszcz Airport (BZG)",
-      "Katowice Train Station": "Bydgoszcz Airport (BZG)",
-      "Warsaw West Railway Station": "Bydgoszcz Airport (BZG)",
-      "Warsaw East Railway Station": "Bydgoszcz Airport (BZG)"
+      "LDT": "Lodz Kaliska Train Station",
+      "OLT": "Olsztyn Train Station",
+      "OPT": "Opole Train Station",
+      "POT": "Poznan Train Station",
+      "KTT": "Katowice Train Station",
+      "WSTW": "Warsaw West Railway Station",
+      "WWTE": "Warsaw East Railway Station"
     },
     "locationDurationAmounts": {
       "Bydgoszcz Airport (BZG)": {
-        "1": 38,
-        "2": 28,
-        "3-4": 15,
-        "5-7": 13,
-        "8-20": 11,
-        "21-35": 11
+        "1": -0.6,
+        "2": -0.6,
+        "3-4": -0.6,
+        "5-7": -0.6,
+        "8-20": -0.6,
+        "21-35": -0.6
+      },
+      "Bydgoszcz Train Station": {
+        "1": -1,
+        "2": -1,
+        "3-4": -1,
+        "5-7": -1,
+        "8-20": -1,
+        "21-35": -1
       },
       "Gdansk Downtown": {
-        "1": 41,
-        "2": 31,
-        "3-4": 15,
-        "5-7": 11,
-        "8-20": 13,
-        "21-35": 13
+        "1": -0.6,
+        "2": -0.6,
+        "3-4": -0.6,
+        "5-7": -0.6,
+        "8-20": -0.6,
+        "21-35": -0.6
       },
       "Gdansk Airport (GDN)": {
-        "1": 41,
-        "2": 31,
-        "3-4": 15,
-        "5-7": 10,
-        "8-20": 13,
-        "21-35": 13
+        "1": 3.9,
+        "2": 3.9,
+        "3-4": 3.9,
+        "5-7": 3.9,
+        "8-20": 3.9,
+        "21-35": 3.9
+      },
+      "Gdansk Railway Station": {
+        "1": -0.6,
+        "2": -0.6,
+        "3-4": -0.6,
+        "5-7": -0.6,
+        "8-20": -0.6,
+        "21-35": -0.6
       },
       "Katowice Downtown": {
-        "1": 70,
-        "2": 60,
-        "3-4": 44,
-        "5-7": 41,
-        "8-20": 44,
-        "21-35": 44
+        "1": -0.8,
+        "2": -0.8,
+        "3-4": -0.8,
+        "5-7": -0.8,
+        "8-20": -0.8,
+        "21-35": -0.8
       },
       "Katowice Airport (KTW)": {
-        "1": 39,
-        "2": 29,
-        "3-4": 14,
-        "5-7": 8,
-        "8-20": 12,
-        "21-35": 12
+        "1": 1.4,
+        "2": 1.4,
+        "3-4": 1.4,
+        "5-7": 1.4,
+        "8-20": 1.4,
+        "21-35": 1.4
       },
       "Krakow Train Station": {
-        "1": 36,
-        "2": 26,
-        "3-4": 10,
-        "5-7": 6,
-        "8-20": 9,
-        "21-35": 9
+        "1": -2.6,
+        "2": -2.6,
+        "3-4": -2.6,
+        "5-7": -2.6,
+        "8-20": -2.6,
+        "21-35": -2.6
       },
       "Galeria Krakowska Shopping Mall": {
-        "1": 40,
-        "2": 30,
-        "3-4": 14,
-        "5-7": 11,
-        "8-20": 14,
-        "21-35": 14
+        "1": 1.2,
+        "2": 1.2,
+        "3-4": 1.2,
+        "5-7": 1.2,
+        "8-20": 1.2,
+        "21-35": 1.2
       },
       "Krakow Airport (KRK)": {
-        "1": 46,
-        "2": 36,
-        "3-4": 20,
-        "5-7": 15,
-        "8-20": 18,
-        "21-35": 18
+        "1": 3.2,
+        "2": 3.2,
+        "3-4": 3.2,
+        "5-7": 3.2,
+        "8-20": 3.2,
+        "21-35": 3.2
       },
       "Lodz Downtown": {
-        "1": 41,
-        "2": 31,
-        "3-4": 16,
-        "5-7": 19,
-        "8-20": 15,
-        "21-35": 15
+        "1": 4.6,
+        "2": 4.6,
+        "3-4": 4.6,
+        "5-7": 4.6,
+        "8-20": 4.6,
+        "21-35": 4.6
       },
       "Lodz Lublinek Airport (LCJ)": {
-        "1": 37,
-        "2": 27,
-        "3-4": 10,
-        "5-7": 8,
-        "8-20": 11,
-        "21-35": 11
+        "1": -4.9,
+        "2": -4.9,
+        "3-4": -4.9,
+        "5-7": -4.9,
+        "8-20": -4.9,
+        "21-35": -4.9
       },
       "Lubin Downtown": {
-        "1": 43,
-        "2": 33,
-        "3-4": 18,
-        "5-7": 17,
-        "8-20": 16,
-        "21-35": 16
+        "1": 2.5,
+        "2": 2.5,
+        "3-4": 2.5,
+        "5-7": 2.5,
+        "8-20": 2.5,
+        "21-35": 2.5
       },
       "Olsztyn Downtown": {
-        "1": 36,
-        "2": 26,
-        "3-4": 11,
-        "5-7": 9,
-        "8-20": 9,
-        "21-35": 9
+        "1": -3.4,
+        "2": -3.4,
+        "3-4": -3.4,
+        "5-7": -3.4,
+        "8-20": -3.4,
+        "21-35": -3.4
       },
       "Opole Downtown": {
-        "1": 36,
-        "2": 26,
-        "3-4": 11,
-        "5-7": 9,
-        "8-20": 9,
-        "21-35": 9
+        "1": -3.6,
+        "2": -3.6,
+        "3-4": -3.6,
+        "5-7": -3.6,
+        "8-20": -3.6,
+        "21-35": -3.6
       },
       "Poznan Downtown": {
-        "1": 37,
-        "2": 27,
-        "3-4": 11,
-        "5-7": 8,
-        "8-20": 10,
-        "21-35": 10
+        "1": -4.3,
+        "2": -4.3,
+        "3-4": -4.3,
+        "5-7": -4.3,
+        "8-20": -4.3,
+        "21-35": -4.3
       },
       "Poznan Airport (POZ)": {
-        "1": 36,
-        "2": 26,
-        "3-4": 10,
-        "5-7": 5,
-        "8-20": 8,
-        "21-35": 8
+        "1": -0.2,
+        "2": -0.2,
+        "3-4": -0.2,
+        "5-7": -0.2,
+        "8-20": -0.2,
+        "21-35": -0.2
+      },
+      "Szczecin Goleniow Airport (SZZ)": {
+        "1": 2.4,
+        "2": 2.4,
+        "3-4": 2.4,
+        "5-7": 2.4,
+        "8-20": 2.4,
+        "21-35": 2.4
+      },
+      "Szczecin Downtown": {
+        "1": -0.8,
+        "2": -0.8,
+        "3-4": -0.8,
+        "5-7": -0.8,
+        "8-20": -0.8,
+        "21-35": -0.8
+      },
+      "Szczecin Train Station": {
+        "1": 0.5,
+        "2": 0.5,
+        "3-4": 0.5,
+        "5-7": 0.5,
+        "8-20": 0.5,
+        "21-35": 0.5
       },
       "Torun Downtown": {
-        "1": 36,
-        "2": 26,
-        "3-4": 12,
-        "5-7": 10,
-        "8-20": 10,
-        "21-35": 10
+        "1": 0,
+        "2": 0,
+        "3-4": 0,
+        "5-7": 0,
+        "8-20": 0,
+        "21-35": 0
       },
       "Warsaw West Train Station": {
-        "1": 39,
-        "2": 29,
-        "3-4": 14,
-        "5-7": 10,
-        "8-20": 12,
-        "21-35": 12
+        "1": -0.6,
+        "2": -0.6,
+        "3-4": -0.6,
+        "5-7": -0.6,
+        "8-20": -0.6,
+        "21-35": -0.6
       },
       "Warsaw Train Station": {
-        "1": 39,
-        "2": 29,
-        "3-4": 14,
-        "5-7": 10,
-        "8-20": 12,
-        "21-35": 12
+        "1": 1.2,
+        "2": 1.2,
+        "3-4": 1.2,
+        "5-7": 1.2,
+        "8-20": 1.2,
+        "21-35": 1.2
       },
       "Warsaw Chopin Airport (WAW)": {
-        "1": 39,
-        "2": 29,
-        "3-4": 14,
-        "5-7": 8,
-        "8-20": 12,
-        "21-35": 12
+        "1": -1,
+        "2": -1,
+        "3-4": -1,
+        "5-7": -1,
+        "8-20": -1,
+        "21-35": -1
       },
       "Wroclaw Downtown": {
-        "1": 36,
-        "2": 26,
-        "3-4": 10,
-        "5-7": 6,
-        "8-20": 9,
-        "21-35": 9
+        "1": -3.4,
+        "2": -3.4,
+        "3-4": -3.4,
+        "5-7": -3.4,
+        "8-20": -3.4,
+        "21-35": -3.4
+      },
+      "Wroclaw Train Station": {
+        "1": -3.4,
+        "2": -3.4,
+        "3-4": -3.4,
+        "5-7": -3.4,
+        "8-20": -3.4,
+        "21-35": -3.4
       },
       "Wroclaw Airport (WRO)": {
-        "1": 41,
-        "2": 31,
-        "3-4": 15,
-        "5-7": 10,
-        "8-20": 13,
-        "21-35": 13
+        "1": -0.5,
+        "2": -0.5,
+        "3-4": -0.5,
+        "5-7": -0.5,
+        "8-20": -0.5,
+        "21-35": -0.5
+      },
+      "Lodz Kaliska Train Station": {
+        "1": -3.1,
+        "2": -3.1,
+        "3-4": -3.1,
+        "5-7": -3.1,
+        "8-20": -3.1,
+        "21-35": -3.1
+      },
+      "Olsztyn Train Station": {
+        "1": -3.1,
+        "2": -3.1,
+        "3-4": -3.1,
+        "5-7": -3.1,
+        "8-20": -3.1,
+        "21-35": -3.1
+      },
+      "Opole Train Station": {
+        "1": -0.2,
+        "2": -0.2,
+        "3-4": -0.2,
+        "5-7": -0.2,
+        "8-20": -0.2,
+        "21-35": -0.2
+      },
+      "Poznan Train Station": {
+        "1": -0.2,
+        "2": -0.2,
+        "3-4": -0.2,
+        "5-7": -0.2,
+        "8-20": -0.2,
+        "21-35": -0.2
+      },
+      "Katowice Train Station": {
+        "1": -3.1,
+        "2": -3.1,
+        "3-4": -3.1,
+        "5-7": -3.1,
+        "8-20": -3.1,
+        "21-35": -3.1
+      },
+      "Warsaw West Railway Station": {
+        "1": -0.6,
+        "2": -0.6,
+        "3-4": -0.6,
+        "5-7": -0.6,
+        "8-20": -0.6,
+        "21-35": -0.6
+      },
+      "Warsaw East Railway Station": {
+        "1": -0.2,
+        "2": -0.2,
+        "3-4": -0.2,
+        "5-7": -0.2,
+        "8-20": -0.2,
+        "21-35": -0.2
       }
     }
   }

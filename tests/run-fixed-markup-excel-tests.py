@@ -20,7 +20,7 @@ from excel_test_fixtures import load_fixture_config, FIXTURE_PRICING_RULES_PATH
 
 
 def main():
-    fixed = json.loads((ROOT / 'input/broker-markup-frozen.json').read_text())['brokerMarkupCalibration']
+    fixed = json.loads((ROOT / 'tests/fixtures/broker-markup-2026-09-30.json').read_text())['brokerMarkupCalibration']
     groups = fixed['baseGroups'] + list(fixed['groupSupplementsPlnDay']) + ['ZZAV']
     node = shutil.which('node')
     assert node, 'Node is required for the end-to-end recommendation test'
@@ -67,8 +67,14 @@ def main():
         recommendations = folder / 'recommendations.json'
         wrong = folder / 'wrong-calibration.json'
         wrong.write_text(json.dumps({'brokerMarkupCalibration':{'enabled':True,'defaultMultiplier':10}}))
+        # The CLI always reads input/broker-markup-frozen.json, so run a copy with the pinned 30.09 table.
+        program = folder / 'program'
+        shutil.copytree(ROOT / 'src', program / 'src')
+        shutil.copy(ROOT / 'locations.config.json', program)
+        (program / 'input').mkdir()
+        shutil.copy(ROOT / 'tests/fixtures/broker-markup-2026-09-30.json', program / 'input/broker-markup-frozen.json')
         subprocess.run([node,'src/pricingRecommendations.js',str(payload),str(recommendations),
-            f'--config={FIXTURE_PRICING_RULES_PATH}',f'--calibration={wrong}'],cwd=ROOT,check=True,capture_output=True)
+            f'--config={FIXTURE_PRICING_RULES_PATH}',f'--calibration={wrong}'],cwd=program,check=True,capture_output=True)
         decisions=json.loads(recommendations.read_text())
         assert decisions['decisions'][0]['suggested_rate_pln_day'] == 70
         assert decisions['decisions'][0]['predicted_site_rate_pln_day'] == 99
