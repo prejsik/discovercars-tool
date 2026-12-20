@@ -23,8 +23,8 @@
       "szczecin_downtown",
       "szczecin_train_station",
       "torun_downtown",
-      "warsaw_west_station",
       "warsaw_train_station",
+      "warsaw_downtown",
       "warsaw_airport",
       "wroclaw_downtown",
       "wroclaw_train_station",
@@ -323,29 +323,31 @@
       }
     },
     {
-      "id": "warsaw_west_station",
-      "scraper_label": "Warsaw West Train Station",
+      "id": "warsaw_train_station",
+      "scraper_label": "Warsaw Train Station",
       "city": "Warsaw",
       "kind": "city",
       "zones": [
         "WA1"
       ],
       "discovercars": {
-        "place_id": 356108,
-        "mm_station": "Warsaw West Train Station"
+        "place_id": 8305,
+        "require_place_id": true,
+        "mm_station": "Warsaw Train Station"
       }
     },
     {
-      "id": "warsaw_train_station",
-      "scraper_label": "Warsaw Train Station",
+      "id": "warsaw_downtown",
+      "scraper_label": "Warsaw Downtown",
       "city": "Warsaw",
       "kind": "city",
       "zones": [
         "WA2"
       ],
       "discovercars": {
-        "place_id": 8305,
-        "mm_station": "Warsaw Train Station"
+        "place_id": 3447,
+        "require_place_id": true,
+        "mm_station": "Downtown"
       }
     },
     {
@@ -550,11 +552,14 @@
       "WA2",
       "WALO"
     ],
-    "Warszawa Zachodnia Dworzec kolejowy": [
+    "Warszawa Dworzec kolejowy": [
       "WA1"
     ],
-    "Warszawa Dworzec kolejowy": [
+    "Warszawa Centrum": [
       "WA2"
+    ],
+    "Warszawa Zachodnia Dworzec kolejowy": [
+      "WSTW"
     ],
     "Lotnisko Warszawa (WAW)": [
       "WALO"

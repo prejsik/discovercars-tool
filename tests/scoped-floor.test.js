@@ -45,7 +45,7 @@ test('JS scoped resolver respects explicit policy omissions before a protected-d
   }, 'FVMD', '2026-10-31', excelPolicy.protected_rate_periods), 0);
 });
 
-const decision = (options, { group = 'CDMV', date = '2026-10-15', pickup, location = 'Warsaw West Train Station' } = {}) => {
+const decision = (options, { group = 'CDMV', date = '2026-10-15', pickup, location = 'Warsaw Train Station' } = {}) => {
   const offer = (provider_name, daily) => ({ provider_name, total_price: daily * 2, rental_days: 2, currency: 'PLN' });
   return buildPricingRecommendations({ locations: [location], scenarios: [{
     group, start_date: date, pickup_date: pickup, rental_days: 2,
