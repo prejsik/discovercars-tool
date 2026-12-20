@@ -855,6 +855,18 @@ def target_matches_recommendation_types(target: dict[str, Any], recommendation_t
     return bool(source_types & recommendation_types)
 
 
+def mm_already_holds_top1(target: dict[str, Any]) -> bool:
+    """Return True when every active scenario of the duration band keeps an existing MM Top1."""
+    source_types = {str(item).strip() for item in target.get("source_recommendation_types", []) if str(item).strip()}
+    source_types = source_types or {str(target.get("recommendation_type") or "").strip()}
+    return parse_number(target.get("mm_rank")) == 1 and source_types <= {"top1_gap", "force_top1_maintain"}
+
+
+def get_applied_city_cap(cap_info: dict[str, Any]) -> float:
+    """Return the base rate the city may not exceed: the airport cap or the kept baseline, if higher."""
+    return float(cap_info.get("kept_baseline_base_rate_pln_day") or cap_info["base_rate_cap_pln_day"])
+
+
 def get_force_top1_base_offset(target: dict[str, Any], config: dict[str, Any]) -> float:
     if target.get("recommendation_type") not in {
         "force_top1_maintain", "force_top1_undercut", "minimum_fallback", "priority_top3",
@@ -905,7 +917,8 @@ def calculate_effective_target_rate(
     airport_reference_rate = None
     if cap_info is not None:
         base_rate_cap = float(cap_info["base_rate_cap_pln_day"])
-        city_airport_max_rate = round(base_rate_cap + group_adjustment, 2)
+        applied_cap = get_applied_city_cap(cap_info)
+        city_airport_max_rate = round(applied_cap + group_adjustment, 2)
         airport_reference_rate = (cap_info.get("airport_rates_by_group") or {}).get(normalize_code(group))
         if not cap_ignored and minimum_rate > base_rate_cap + 0.001:
             raise ValueError(
@@ -914,8 +927,8 @@ def calculate_effective_target_rate(
                 f"{target['duration_band']}: floor {format_rate_for_comment(minimum_rate)} > "
                 f"cap {format_rate_for_comment(base_rate_cap)}."
             )
-        if not cap_ignored and base_rate > base_rate_cap:
-            base_rate = base_rate_cap
+        if not cap_ignored and base_rate > applied_cap:
+            base_rate = applied_cap
             city_airport_cap_applied = True
     return {
         "base_rate": base_rate,
@@ -929,6 +942,7 @@ def calculate_effective_target_rate(
         "city_airport_cap_applied": city_airport_cap_applied,
         "city_airport_max_rate": city_airport_max_rate,
         "airport_reference_rate": airport_reference_rate,
+        "city_airport_cap_baseline_kept": bool(cap_info and cap_info.get("kept_baseline_base_rate_pln_day")) and not cap_ignored,
     }
 
 
@@ -1088,6 +1102,12 @@ def append_city_top1_airport_cap_reason(change: dict[str, Any], reason: str) -> 
         return f"{reason} {change['city_top1_airport_cap_ignored_reason']}".strip()
     if not change.get("city_top1_airport_cap_active"):
         return reason
+    if change.get("city_top1_airport_cap_baseline_kept"):
+        return (
+            f"{reason} MM jest juz Top1, wiec limit miasta wzgledem lotniska nie obniza stawki bazowej "
+            f"{format_rate_for_comment(parse_number(change.get('city_top1_airport_max_rate')))} PLN, "
+            "a tylko zatrzymuje podwyzke ponad nia."
+        ).strip()
     multiplier = parse_number(change.get("city_top1_airport_max_multiplier")) or 1.3
     airport_location = change.get("airport_reference_location") or change.get("airport_reference_zone") or "lotnisko"
     airport_rate = format_rate_for_comment(parse_number(change.get("airport_reference_rate")))
@@ -1351,7 +1371,7 @@ def get_recommendation_outcome_pl(change: dict[str, Any]) -> str:
         outcome = "top1 przy cenie 1 PLN ponizej najblizszego benchmarku."
     else:
         outcome = ""
-    if change.get("city_top1_airport_cap_active"):
+    if change.get("city_top1_airport_cap_active") and not change.get("city_top1_airport_cap_baseline_kept"):
         multiplier = parse_number(change.get("city_top1_airport_max_multiplier")) or 1.3
         suffix = (
             " Cena oddzialu miejskiego pozostaje nie wyzsza niz "
@@ -1809,7 +1829,7 @@ def build_rate_comment(change: dict[str, Any]) -> Comment:
         lines.append(f"Prognoza na stronie: {format_rate_for_comment(predicted_site_rate)} PLN")
     if format_broker_markup(change):
         lines.append(f"Przyjety narzut brokera: {format_broker_markup(change)}")
-    if change.get("city_top1_airport_cap_active"):
+    if change.get("city_top1_airport_cap_active") and not change.get("city_top1_airport_cap_baseline_kept"):
         multiplier = parse_number(change.get("city_top1_airport_max_multiplier")) or 1.3
         lines.append(
             "Limit oddzialu miejskiego: "
@@ -1867,6 +1887,17 @@ def get_display_changes_for_changed_positions(changes: list[dict[str, Any]]) -> 
     return base_changes or changes
 
 
+def get_direction_note(change: dict[str, Any]) -> str:
+    """Explain why the Excel rate moves the other way than the price on the site; empty when they agree."""
+    delta = parse_number(change.get("delta")) or 0
+    wanted = change.get("recommendation_action")
+    if wanted == "increase" and delta < 0:
+        return "cel na stronie jest wyzszy od odczytanej ceny MM, ale stawka w Excelu maleje; o zmianie decyduje Delta"
+    if wanted == "decrease" and delta > 0:
+        return "cel na stronie jest nizszy od odczytanej ceny MM, ale stawka w Excelu rosnie; o zmianie decyduje Delta"
+    return ""
+
+
 def build_change_explanation(changes: list[dict[str, Any]]) -> str:
     change = changes[0]
     lines = [
@@ -1878,6 +1909,9 @@ def build_change_explanation(changes: list[dict[str, Any]]) -> str:
     outcome = get_recommendation_outcome_pl(change)
     if outcome:
         lines.append(f"Co pozwoli osiagnac: {outcome}")
+    direction_note = get_direction_note(change)
+    if direction_note:
+        lines.append(f"Uwaga: {direction_note.replace('Delta', 'linia Zmiana')}.")
     benchmark_provider = change.get("benchmark_provider")
     benchmark_rate = parse_number(change.get("benchmark_rate"))
     if benchmark_provider or benchmark_rate is not None:
@@ -2154,6 +2188,7 @@ def get_city_top1_airport_cap_legend_text(config: dict[str, Any]) -> str:
         "Przy rekomendacji utrzymania top1 stawka oddzialu miejskiego dla tej samej daty, "
         "grupy i przedzialu duration moze wynosic maksymalnie "
         f"{format_percent_for_comment(multiplier * 100)} stawki odpowiadajacego lotniska. "
+        "Gdy MM juz jest Top1, limit zatrzymuje podwyzke, ale nie obniza stawki bazowej. "
         "Aktywny priorytet Top1 jest nadrzedny i zastepuje ten limit. "
         "Lotniska nie sa ograniczane ta regula. Jesli limit jest nizszy od floor, pomijamy limit "
         "dla dotknietych klas i ich powiazanych klas parytetu w tej lokalizacji, dacie i przedziale duration. "
@@ -2262,8 +2297,7 @@ def build_review_notes(changes: list[dict[str, Any]]) -> str:
         notes.append("korekta grup premium")
     if any(parse_number(change.get("broker_markup_amount_pln_day")) is not None or parse_number(change.get("broker_markup_multiplier")) not in (None, 1) for change in changes):
         notes.append("uwzgledniono szacowany narzut brokera")
-    if any(change.get("action") != change.get("recommendation_action") for change in changes):
-        notes.append("kierunek po floor rozny od rekomendacji")
+    notes.extend(sorted({get_direction_note(change) for change in changes} - {""}))
     if any(parse_number(change.get("benchmark_rate")) is None for change in changes):
         notes.append("brak ceny benchmarku")
     if any(parse_number(change.get("mm_rate")) is None for change in changes):
@@ -3449,8 +3483,16 @@ def build_city_top1_airport_rate_caps(
     allowed_groups: set[str] | None = None,
     *, blocked_airport_targets: set[tuple[str, date, int]] | None = None,
     project_airport_updates: bool = True,
+    baseline_base_rates: dict[tuple[str, date, int], float] | None = None,
 ) -> tuple[dict[tuple[str, date, int], dict[str, Any]], list[dict[str, Any]]]:
+    """Build city caps from airport rates.
+
+    Where MM already holds Top1 the cap only limits increases, so it never drops below
+    the baseline city rate. Pass the same `baseline_base_rates` dict to the call before and
+    after the rates are written: the first call fills it, the second one reads it.
+    """
     cap_rule = get_city_top1_airport_cap(config)
+    baseline_base_rates = {} if baseline_base_rates is None else baseline_base_rates
     city_zone_airport_zones = {
         normalize_code(city_zone): [normalize_code(zone) for zone in airport_zones if normalize_code(zone)]
         for city_zone, airport_zones in (config.get("city_zone_airport_zones") or {}).items()
@@ -3567,10 +3609,21 @@ def build_city_top1_airport_rate_caps(
                     })
 
                 if airport_options:
-                    caps[(normalized_city_zone, target_date, rate_col)] = min(
-                        airport_options,
-                        key=lambda item: float(item["base_rate_cap_pln_day"]),
-                    )
+                    cap_key = (normalized_city_zone, target_date, rate_col)
+                    cap = min(airport_options, key=lambda item: float(item["base_rate_cap_pln_day"]))
+                    if project_airport_updates:
+                        city_rows = rows_by_zone_date.get((normalized_city_zone, target_date), {})
+                        reference_group = next((group for group in (parity[0] if parity else sorted(allowed_groups))
+                                                if group in city_rows and group_is_allowed(group, allowed_groups)), None)
+                        baseline = (parse_number(ws.cell(city_rows[reference_group], rate_col).value)
+                                    if reference_group is not None else None)
+                        if baseline is not None:
+                            baseline_base_rates[cap_key] = baseline - get_group_rate_adjustment(reference_group, config)
+                    baseline = baseline_base_rates.get(cap_key)
+                    if (baseline is not None and baseline > cap["base_rate_cap_pln_day"]
+                            and mm_already_holds_top1(city_target)):
+                        cap = {**cap, "kept_baseline_base_rate_pln_day": baseline}
+                    caps[cap_key] = cap
                 else:
                     missing_references.append({
                         "city_zone": normalized_city_zone,
@@ -3615,7 +3668,7 @@ def find_city_top1_airport_cap_violations(
             if ignored_cap_cells and (zone, pickup_date, rate_col, group) in ignored_cap_cells:
                 continue
             rate = parse_number(ws.cell(row, rate_col).value)
-            maximum_rate = float(cap_info["base_rate_cap_pln_day"]) + get_group_rate_adjustment(group, config)
+            maximum_rate = get_applied_city_cap(cap_info) + get_group_rate_adjustment(group, config)
             if rate is not None and rate > maximum_rate + 0.001:
                 coordinate = ws.cell(row, rate_col).coordinate
                 if preserved_rates and preserved_rates.get(coordinate) == rate:
@@ -4363,8 +4416,10 @@ def apply_updates(
     blocked_airport_targets = find_evidence_blocked_targets(
         ws, airport_targets, config, allowed_groups, {}, set(), parity_minimum_rates,
     )
+    city_baseline_rates: dict[tuple[str, date, int], float] = {}
     city_top1_airport_caps, missing_airport_references = build_city_top1_airport_rate_caps(
         ws, config, targets, allowed_groups, blocked_airport_targets=set(blocked_airport_targets),
+        baseline_base_rates=city_baseline_rates,
     )
     if missing_airport_references:
         details = "; ".join(
@@ -4562,6 +4617,7 @@ def apply_updates(
                 "group_adjustment_pln_day": group_adjustment,
                 "city_top1_airport_cap_active": city_airport_cap_active,
                 "city_top1_airport_cap_applied": city_airport_cap_applied,
+                "city_top1_airport_cap_baseline_kept": rate_details["city_airport_cap_baseline_kept"],
                 "city_top1_airport_cap_conflict": False,
                 "city_top1_airport_cap_ignored": cap_ignored,
                 "city_top1_airport_cap_ignored_reason": ignored_city_caps[cap_key]["reason"] if cap_ignored else "",
@@ -4657,6 +4713,7 @@ def apply_updates(
     if not dry_run:
         city_top1_airport_caps, _ = build_city_top1_airport_rate_caps(
             ws, config, targets, allowed_groups, project_airport_updates=False,
+            baseline_base_rates=city_baseline_rates,
         )
     city_top1_airport_cap_violations = (
         [] if dry_run else find_city_top1_airport_cap_violations(

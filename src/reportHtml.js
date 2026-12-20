@@ -337,7 +337,7 @@ function mmRankLabel(view) {
 }
 
 function cheaperOffersLabel(view) {
-  const count = Number(view?.cheaper_offer_count);
+  const count = Number(view?.cheaper_offer_count ?? NaN);
   return Number.isFinite(count) && count >= 0 ? String(count) : "Brak danych";
 }
 

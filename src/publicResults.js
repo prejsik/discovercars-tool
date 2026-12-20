@@ -31,7 +31,7 @@ function compactView(view, rentalDays) {
       : [];
   const mmOffer = view?.mm_cars_rental || view?.mm_cars_rental_offer || null;
   const rank = Number(view?.mm_provider_rank);
-  const cheaperOfferCount = Number(view?.cheaper_offer_count);
+  const cheaperOfferCount = Number(view?.cheaper_offer_count ?? NaN);
 
   return {
     top_3: [0, 1, 2].map((index) => compactOffer(top3[index], rentalDays)),
