@@ -495,7 +495,12 @@ runTest("location registry is the source for daily locations, zones, and geo ove
   assert(dailyLocations.includes("Olsztyn Downtown"));
   assert(dailyLocations.includes("Opole Downtown"));
   assert(dailyLocations.includes("Torun Downtown"));
-  assert(dailyLocations.includes("Warsaw West Train Station"));
+  assert(dailyLocations.includes("Warsaw Downtown"));
+  assert(!dailyLocations.includes("Warsaw West Train Station"));
+  // Live 20.12.2026 prices: Centralna sells WA1, Downtown sells WA2, Zachodnia sells WSTW.
+  assert.deepEqual(zones["Warsaw Train Station"], ["WA1"]);
+  assert.deepEqual(zones["Warsaw Downtown"], ["WA2"]);
+  assert.deepEqual(zones["Warsaw West Railway Station"], ["WSTW"]);
   assert.ok(["KRLO", "KRTI"].every(zone => zones["Krakow Airport (KRK)"].includes(zone)));
   assert.deepEqual(zones["Warsaw"], ["WA1", "WA2", "WALO"]);
   assert.deepEqual(geoOverrides, {});
@@ -503,6 +508,9 @@ runTest("location registry is the source for daily locations, zones, and geo ove
   // Live 2027 rate shapes tie KRGA to DiscoverCars "Krakow Centrum" and KRDW to "Krakow Train Station".
   assert.equal(mmStations["Galeria Krakowska Shopping Mall"], "krakow centrum");
   assert.equal(mmStations["Krakow Train Station"], "krakow train station");
+  assert.equal(mmStations["Warsaw Train Station"], "warsaw train station");
+  assert.equal(mmStations["Warsaw Downtown"], "downtown");
+  assert.equal(mmStations["Warsaw West Railway Station"], "warsaw west train station");
   for (const point of registry.locations) {
     assert.equal(Boolean(mmStations[point.scraper_label]), point.kind === "city", `MM point for ${point.scraper_label}`);
   }
@@ -2758,8 +2766,8 @@ const registeredPointCases = [
   ["Poznan Downtown", 3449],
   ["Poznan Airport (POZ)", 1663],
   ["Torun Downtown", 5829],
-  ["Warsaw West Train Station", 356108],
   ["Warsaw Train Station", 8305],
+  ["Warsaw Downtown", 3447],
   ["Warsaw Chopin Airport (WAW)", 1664],
   ["Wroclaw Downtown", 3459],
   ["Wroclaw Train Station", 8507],

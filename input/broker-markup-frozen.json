@@ -33,7 +33,7 @@
     "station_proxy": "WR2 uses the frozen WR1 markup by explicit user agreement; no station-specific measurement.",
     "bydgoszcz_gdansk_station_proxy": "BYT and GDT use their own station market prices; their existing Bydgoszcz Airport markup amounts are unchanged pending explicit recalibration.",
     "szczecin_proxy": "SZLO/SZO1/SZ1 use Katowice Downtown, the largest existing fixed markup in every duration band, by explicit user agreement on 2026-10-03. These are provisional estimates, not Szczecin measurements; no automatic recalibration.",
-    "additional_station_proxy": "LDT/OLT/OPT/POT/KTT/WSTW/WWTE use their confirmed railway station markets; existing fixed Bydgoszcz Airport markup amounts remain unchanged. WSTW and WA1 share a DiscoverCars point but retain separate markup tables."
+    "additional_station_proxy": "LDT/OLT/OPT/POT/KTT/WSTW/WWTE use their confirmed railway station markets; existing fixed Bydgoszcz Airport markup amounts remain unchanged. On 2026-12-20 WA1 was moved to Warsaw Train Station and WA2 to Warsaw Downtown (the points that sell these zones); both keep their previous amounts. The old WA1 label Warsaw West Train Station stays as a markup alias so saved results from older runs still resolve."
   },
   "brokerMarkupCalibration": {
     "enabled": true,
@@ -78,8 +78,9 @@
       "Szczecin Downtown": "Katowice Downtown",
       "Szczecin Train Station": "Katowice Downtown",
       "TO1": "Torun Downtown",
-      "WA1": "Warsaw West Train Station",
-      "WA2": "Warsaw Train Station",
+      "WA1": "Warsaw Train Station",
+      "WA2": "Warsaw Downtown",
+      "Warsaw West Train Station": "Warsaw Downtown",
       "WALO": "Warsaw Chopin Airport (WAW)",
       "WR1": "Wroclaw Downtown",
       "WR2": "Wroclaw Downtown",
@@ -233,7 +234,7 @@
         "8-20": 10,
         "21-35": 10
       },
-      "Warsaw West Train Station": {
+      "Warsaw Downtown": {
         "1": 39,
         "2": 29,
         "3-4": 14,

@@ -447,7 +447,7 @@ Wymaga biblioteki Python `openpyxl` (`pip install openpyxl`), jesli nie jest jes
 
 Jedynym zrodlem mapowania lokalizacji scrapera jest `locations.config.json`. Strefy importowe o stalych stawkach sa wymienione w `fixed_import_zones` w konfiguracji Excela. Zawiera profile uruchomien, kanoniczna nazwe scrapera, typ punktu, kody importowe, placeID/geo tam, gdzie sa znane, aliasy starszych runow oraz relacje lustrzane typu `KRTI = KRLO`. Node, workflow i updater Excela czytaja ten sam rejestr.
 
-Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np. dworzec Bydgoszcz pokazuje MM z lotniska, Krakow Centrum pokazuje MM z dworca). `discovercars.mm_station` wskazuje nazwe punktu DiscoverCars, ktory sprzedaje strefe danej lokalizacji: tylko oferta MM z tego punktu jest cena MM, a oferty MM z innych punktow nie licza sie ani jako MM, ani jako konkurencja. Nazwe punktu podaje API (`location.name`) i karta wyniku („Meet & Greet — Krakow Centrum”). Karta MM bez rozpoznanego punktu nie jest uznawana za oferte MM tej lokalizacji. Lotniska pokazuja tylko jeden punkt, wiec nie maja `mm_station`. Przypisanie punktow do stref sprawdzono 18.12.2026 na ksztalcie stawek bazy (dla Galerii np. 4.01.2027, 3 dni: KRDW 43,77 zl/dzien, na stronie dworzec 42,3; KRGA 130, na stronie Krakow Centrum 114,3). Wlasna oferta bywa przez to dopiero na 7.-8. stronie listy, dlatego weryfikacja DOM ma limit 55 s i 32 przejsc na lokalizacje.
+Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np. dworzec Bydgoszcz pokazuje MM z lotniska, Krakow Centrum pokazuje MM z dworca). `discovercars.mm_station` wskazuje nazwe punktu DiscoverCars, ktory sprzedaje strefe danej lokalizacji: tylko oferta MM z tego punktu jest cena MM, a oferty MM z innych punktow nie licza sie ani jako MM, ani jako konkurencja. Nazwe punktu podaje API (`location.name`) i karta wyniku („Meet & Greet — Krakow Centrum”). Karta MM bez rozpoznanego punktu nie jest uznawana za oferte MM tej lokalizacji. Lotniska pokazuja tylko jeden punkt, wiec nie maja `mm_station`. Przypisanie punktow do stref sprawdzono 18.12.2026 na ksztalcie stawek bazy (dla Galerii np. 4.01.2027, 3 dni: KRDW 43,77 zl/dzien, na stronie dworzec 42,3; KRGA 130, na stronie Krakow Centrum 114,3). Warszawe sprawdzono 20.12.2026 tak samo: Centralna sprzedaje stawki WA1, centrum („Downtown”) WA2, a Zachodnia WSTW (po 18 z 18 odczytow zgodnych do 2,5 zl). Wczesniej narzedzie liczylo WA1 z rynku Zachodniej, a WA2 z rynku Centralnej. Wlasna oferta bywa przez to dopiero na 7.-8. stronie listy, dlatego weryfikacja DOM ma limit 55 s i 32 przejsc na lokalizacje.
 
 | Kod importu | Lokalizacja w scraperze | Uwagi |
 |---|---|---|
@@ -468,8 +468,8 @@ Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np.
 | PO1 | Poznan Downtown | placeID 3449; punkt MM „Poznan Centrum” |
 | POLO | Poznan Airport (POZ) | placeID 1663 |
 | TO1 | Torun Downtown | placeID 5829 |
-| WA1 | Warsaw West Train Station | placeID 356108 |
-| WA2 | Warsaw Train Station | placeID 8305 |
+| WA1 | Warsaw Train Station | placeID 8305; punkt MM „Warsaw Train Station” (Warszawa Centralna) |
+| WA2 | Warsaw Downtown | placeID 3447; punkt MM „Downtown” (centrum) |
 | WALO | Warsaw Chopin Airport (WAW) | placeID 1664 |
 | WR1 | Wroclaw Downtown | placeID 3459 |
 | WR2 | Wroclaw Train Station | placeID 8507; MM ma we Wroclawiu jeden punkt miejski („Downtown”, Pilsudskiego 105), ten sam co WR1 |
