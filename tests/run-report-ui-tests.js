@@ -61,6 +61,11 @@ async function run() {
   assert.match(html, /<main id="report-results"><\/main>/);
   assert.match(html, /<script type="application\/json" id="report-data">/);
   assert.doesNotMatch(html, /technical-source|source_url/);
+  const withoutMm = buildFixture();
+  for (const views of Object.values(withoutMm.scenarios[0].offer_views_by_location)) {
+    Object.assign(views.automatic, { mm_cars_rental: null, mm_provider_rank: null, cheaper_offer_count: null });
+  }
+  assert.match(buildHtmlReport(withoutMm), /"Brak danych","missing"/);
   fs.writeFileSync(reportPath, html, "utf8");
 
   const browser = await chromium.launch({ headless: true });

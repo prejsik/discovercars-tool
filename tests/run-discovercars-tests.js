@@ -689,6 +689,9 @@ runTest("public results keep report views while removing duplicated technical pa
   assert.equal(views.all.cheaper_offer_count, 3);
   assert.equal(views.all.top_3[0].total_price, 200);
   assert.equal(views.automatic.mm_cars_rental.provider_rating, 8.8);
+  const withoutMm = buildPublicResultsPayload({ locations: ["A"], scenarios: [{ offer_views_by_location: {
+    A: { automatic: { top_3: [], mm_cars_rental: null, cheaper_offer_count: null } } } }] });
+  assert.equal(withoutMm.scenarios[0].offer_views_by_location.A.automatic.cheaper_offer_count, null);
   assert.equal("results" in scenario, false);
   assert.equal("top_3_by_location" in scenario, false);
   assert.equal("top_3_plus_mm_by_location" in scenario, false);
