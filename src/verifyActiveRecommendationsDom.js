@@ -381,6 +381,9 @@ async function verifyGroup(group, options) {
     headless: true,
     // A tall viewport renders more result cards per read pass, so deep price rankings finish within the DOM budget.
     viewportHeight: 3600,
+    // Own MM point can sit on result page 8, behind cheaper offers of other MM points; the defaults (30 s, 24 passes) stop before it.
+    domReadTimeoutMs: 55_000,
+    domReadMaxPasses: 32,
     locationConcurrency: Math.min(3, locations.length),
     directCandidateLimit: 2,
     directOffersWaitMs: 1000,
