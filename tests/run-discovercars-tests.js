@@ -3111,7 +3111,7 @@ async function runLocationResolutionTests() {
         goto: async () => {} }, "Berlin Train Station");
     });
 
-    await check("WA2 API search emits station 8305 rather than generic city 123", async () => {
+    await check("WA1 API search emits station 8305 rather than generic city 123", async () => {
       const searchedIds = [];
       global.fetch = async (url) => {
         if (new URL(url).pathname.includes("autocomplete")) return { ok: true, json: async () => ({ result: [
