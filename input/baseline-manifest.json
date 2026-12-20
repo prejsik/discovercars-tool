@@ -2,19 +2,19 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-19T06:21:23.309Z",
-  "workbook_sha256": "a87b95dc01ce95191c6a14fe68e469f221dd5f9b164be19d4d50271b49ac6273",
-  "source_filename": "rates-import-ready-2026-12-19--2027-01-07-run-50258467040.xlsx",
+  "approved_at": "2026-12-18T11:09:07.569Z",
+  "workbook_sha256": "d918b6b40bd5a2e2890569169ffdb77618fdbb38f383a2c33c2ae4c32a8b9f8e",
+  "source_filename": "INCLUSIVE-FP-KRLO-33-02-01-28-02-2027 (1).xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "d918b6b40bd5a2e2890569169ffdb77618fdbb38f383a2c33c2ae4c32a8b9f8e",
+  "previous_baseline_sha256": "a290e6917070fe9562bd21ec2e2e7607d96dd9db3a40a1f28bd02f328aa3ddb3",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "a87b95dc01ce95191c6a14fe68e469f221dd5f9b164be19d4d50271b49ac6273",
-    "source_filename": "rates-import-ready-2026-12-19--2027-01-07-run-50258467040.xlsx"
+    "workbook_sha256": "d918b6b40bd5a2e2890569169ffdb77618fdbb38f383a2c33c2ae4c32a8b9f8e",
+    "source_filename": "INCLUSIVE-FP-KRLO-33-02-01-28-02-2027 (1).xlsx"
   },
   "coverage": {
-    "sha256": "a87b95dc01ce95191c6a14fe68e469f221dd5f9b164be19d4d50271b49ac6273",
-    "rowCount": 54040,
+    "sha256": "d918b6b40bd5a2e2890569169ffdb77618fdbb38f383a2c33c2ae4c32a8b9f8e",
+    "rowCount": 60592,
     "groups": [
       "CDMV",
       "CFAV",
@@ -798,8 +798,8 @@
       "SWAV/ZAK1",
       "SWAV/ZLLO"
     ],
-    "firstDate": "2026-12-18",
+    "firstDate": "2026-11-27",
     "lastDate": "2027-12-31"
   },
-  "note": "Baseline selected and approved in the authenticated director panel. Original workbook bytes preserved. Shared by both scheduled runs. Broker markup is not recalibrated."
+  "note": "Baseline selected and approved by the user in an agent session (same validation as the director panel). Original workbook bytes preserved. Shared by both scheduled runs. Broker markup is not recalibrated."
 }
