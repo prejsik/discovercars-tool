@@ -85,7 +85,7 @@ Jak dziala:
 
 Domyslny zakres w chmurze:
 
-- `locations`: wszystkie 25 punktow z `locations.config.json`, w tym wszystkie skonfigurowane oddzialy miejskie i lotniska,
+- `locations`: wszystkie 34 punkty z `locations.config.json`, w tym wszystkie skonfigurowane oddzialy miejskie i lotniska,
 - `rolling_days`: `45` dla nocy, `20` dla runa dziennego
 - `durations`: `2,3,4,5,6,7,8,9,10,11,12,13,14`
 - `speed_mode`: `fast`
@@ -117,7 +117,7 @@ Pliki w artifact:
 - `rates-import-ready.xlsx` - gotowy plik importowy stawek, tylko `Sheet1`, ze wszystkimi rekomendowanymi zmianami zastosowanymi automatycznie,
 - `rates-updated.xlsx` - pelny workbook kontrolny z `Sheet1`, `Changed Positions`, `Recommendations Review` i `Validation`,
 - `excel-rate-update-summary.json` - podsumowanie zmian zastosowanych w workbooku,
-- `mm-rate-sanity-check.json` - obowiazkowy live sanity check pelnego i recznego runu; sprawdza do 13 probek, porownuje ponowny odczyt MM z pelnym scraperem i weryfikuje relacje ceny strony do stawki z potwierdzonego baseline,
+- `mm-rate-sanity-check.json` - tylko gdy ktos recznie uruchomi `src/mmRateSanityCheck.js`; daily workflow go nie uruchamia. Sprawdza do 13 probek, porownuje ponowny odczyt MM z pelnym scraperem i weryfikuje relacje ceny strony do stawki z potwierdzonego baseline,
 - `quality-alerts.json` - alerty jakosciowe uzywane w Telegramie,
 - `run-manifest.json` - status `success/degraded/failure`, zakres, lokalizacje, duration i SHA kodu dla konkretnego runa,
 - `run-log.txt` - surowy log z uruchomienia,
@@ -406,9 +406,9 @@ Duzy manualny zakres, np. caly miesiac, najlepiej uruchamiac chunkami tygodniowy
 npm run discovercars:chunked -- --month=2026-07 --durations=2,3,4,5,6,7,8,9,10,11,12,13,14 --output-dir=output\manual-july-2026-automatic --workbook="C:\path\to\rates.xlsx" --python="C:\path\to\python.exe"
 ```
 
-Domyslnie runner dzieli daty co `7` dni, uruchamia maksymalnie `2` chunki rownolegle, uzywa wszystkich 25 lokalizacji daily workflow, `legacy-batch`, `fast`, `retries=0`, `scenario-concurrency=2`, `location-concurrency=3` i globalnego limitu `max-active-pages=8`. Przy takim ukladzie efektywna rownoleglosc lokalizacji jest bezpiecznie obnizana do `2` (`2 x 2 x 2 = 8`). Po scaleniu runner zapisuje `report.html`, `pricing-recommendations.json`, `final-pricing-recommendations.json`, a jesli podano `--workbook`, takze `rates-updated.xlsx` oraz `rates-import-ready.xlsx`.
+Domyslnie runner dzieli daty co `7` dni, uruchamia maksymalnie `2` chunki rownolegle, uzywa wszystkich 34 lokalizacji daily workflow, `legacy-batch`, `fast`, `retries=0`, `scenario-concurrency=2`, `location-concurrency=3` i globalnego limitu `max-active-pages=8`. Przy takim ukladzie efektywna rownoleglosc lokalizacji jest bezpiecznie obnizana do `2` (`2 x 2 x 2 = 8`). Po scaleniu runner zapisuje `report.html`, `pricing-recommendations.json`, `final-pricing-recommendations.json`, a jesli podano `--workbook`, takze `rates-updated.xlsx` oraz `rates-import-ready.xlsx`.
 
-Daily workflow uzywa tego samego runnera z `--rolling-days`, `--chunk-days=7` i `--skip-postprocess`, zeby scraper tylko zebral i scalil `output/results-latest.json`; dalsze kroki workflow generuja standardowy raport, rekomendacje, Excel i sanity check.
+Daily workflow uzywa tego samego runnera z `--rolling-days`, `--chunk-days=7` i `--skip-postprocess`, zeby scraper tylko zebral i scalil `output/results-latest.json`; dalsze kroki workflow generuja standardowy raport, rekomendacje, weryfikacje DOM i Excel.
 
 ## Co zwraca skrypt
 
@@ -447,7 +447,7 @@ Wymaga biblioteki Python `openpyxl` (`pip install openpyxl`), jesli nie jest jes
 
 Jedynym zrodlem mapowania lokalizacji scrapera jest `locations.config.json`. Strefy importowe o stalych stawkach sa wymienione w `fixed_import_zones` w konfiguracji Excela. Zawiera profile uruchomien, kanoniczna nazwe scrapera, typ punktu, kody importowe, placeID/geo tam, gdzie sa znane, aliasy starszych runow oraz relacje lustrzane typu `KRTI = KRLO`. Node, workflow i updater Excela czytaja ten sam rejestr.
 
-Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np. dworzec Bydgoszcz pokazuje MM z lotniska, Krakow Centrum pokazuje MM z dworca). `discovercars.mm_station` wskazuje nazwe punktu DiscoverCars, ktory sprzedaje strefe danej lokalizacji: tylko oferta MM z tego punktu jest cena MM, a oferty MM z innych punktow nie licza sie ani jako MM, ani jako konkurencja. Nazwe punktu podaje API (`location.name`) i karta wyniku („Meet & Greet — Krakow Centrum”). Karta MM bez rozpoznanego punktu nie jest uznawana za oferte MM tej lokalizacji. Lotniska pokazuja tylko jeden punkt, wiec nie maja `mm_station`. Przypisanie punktow do stref sprawdzono 18.12.2026 na ksztalcie stawek bazy (dla Galerii np. 4.01.2027, 3 dni: KRDW 43,77 zl/dzien, na stronie dworzec 42,3; KRGA 130, na stronie Krakow Centrum 114,3). Wlasna oferta bywa przez to dopiero na 7.-8. stronie listy, dlatego weryfikacja DOM ma limit 55 s i 32 przejsc na lokalizacje.
+Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np. dworzec Bydgoszcz pokazuje MM z lotniska, Krakow Centrum pokazuje MM z dworca). `discovercars.mm_station` wskazuje nazwe punktu DiscoverCars, ktory sprzedaje strefe danej lokalizacji: tylko oferta MM z tego punktu jest cena MM, a oferty MM z innych punktow nie licza sie ani jako MM, ani jako konkurencja. Nazwe punktu podaje API (`location.name`) i karta wyniku („Meet & Greet — Krakow Centrum”). Karta MM bez rozpoznanego punktu nie jest uznawana za oferte MM tej lokalizacji. Lotniska pokazuja tylko jeden punkt, wiec nie maja `mm_station`. Przypisanie punktow do stref sprawdzono 18.12.2026 na ksztalcie stawek bazy (dla Galerii np. 4.01.2027, 3 dni: KRDW 43,77 zl/dzien, na stronie dworzec 42,3; KRGA 130, na stronie Krakow Centrum 114,3). Warszawe sprawdzono 20.12.2026 tak samo: Centralna sprzedaje stawki WA1, centrum („Downtown”) WA2, a Zachodnia WSTW (po 18 z 18 odczytow zgodnych do 2,5 zl). Wczesniej narzedzie liczylo WA1 z rynku Zachodniej, a WA2 z rynku Centralnej. Wlasna oferta bywa przez to dopiero na 7.-8. stronie listy, dlatego weryfikacja DOM ma limit 55 s i 32 przejsc na lokalizacje.
 
 | Kod importu | Lokalizacja w scraperze | Uwagi |
 |---|---|---|
@@ -468,12 +468,24 @@ Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np.
 | PO1 | Poznan Downtown | placeID 3449; punkt MM „Poznan Centrum” |
 | POLO | Poznan Airport (POZ) | placeID 1663 |
 | TO1 | Torun Downtown | placeID 5829 |
-| WA1 | Warsaw West Train Station | placeID 356108 |
-| WA2 | Warsaw Train Station | placeID 8305 |
+| WA1 | Warsaw Train Station | placeID 8305; punkt MM „Warsaw Train Station” (Warszawa Centralna) |
+| WA2 | Warsaw Downtown | placeID 3447; punkt MM „Downtown” (centrum) |
 | WALO | Warsaw Chopin Airport (WAW) | placeID 1664 |
 | WR1 | Wroclaw Downtown | placeID 3459 |
 | WR2 | Wroclaw Train Station | placeID 8507; MM ma we Wroclawiu jeden punkt miejski („Downtown”, Pilsudskiego 105), ten sam co WR1 |
 | WRLO | Wroclaw Airport (WRO) | placeID 2103 |
+| BYT | Bydgoszcz Train Station | placeID 355148; punkt MM „Bydgoszcz Train Station” |
+| GDT | Gdansk Railway Station | placeID 8502; punkt MM „Gdansk Railway Station” |
+| SZLO | Szczecin Goleniow Airport (SZZ) | placeID 1943 |
+| SZO1 | Szczecin Downtown | placeID 3445; punkt MM „Szczecin Gumience” |
+| SZ1 | Szczecin Train Station | placeID 355153; punkt MM „Szczecin Train Station” |
+| LDT | Lodz Kaliska Train Station | placeID 355197; punkt MM „Lodz Kaliska Train Station” |
+| OLT | Olsztyn Train Station | placeID 355152; punkt MM „Olsztyn Train Station” |
+| OPT | Opole Train Station | placeID 355133; punkt MM „Opole Train Station” |
+| POT | Poznan Train Station | placeID 8506; punkt MM „Poznan Train Station” |
+| KTT | Katowice Train Station | placeID 8503; punkt MM „Katowice Train Station” |
+| WSTW | Warsaw West Railway Station | placeID 356108; punkt MM „Warsaw West Train Station” |
+| WWTE | Warsaw East Railway Station | placeID 360523; punkt MM „Warsaw East Railway Station” |
 
 Jesli w bazie nie ma WR2, generator kopiuje wszystkie jego wiersze i stawki z WR1 (`zone_seeds`). Istniejace WR2 pozostaje bez zmian podczas tego kopiowania. Rekomendacje dworca zmieniaja tylko WR2 na podstawie jego wlasnego scrapera i standardowych zasad klas, dat i duration. WR2 ma wlasny wpis narzutu, rowny WR1 (ten sam punkt MM), bez automatycznej kalibracji. Limit miejskiej stawki wzgledem lotniska odnosi WR2 do WRLO. Potwierdzona baza nie jest automatycznie podmieniana po wygenerowaniu Excela.
 
@@ -493,13 +505,13 @@ Workbook zawiera tez arkusze kontrolne:
 Najpierw uruchom dry-run:
 
 ```powershell
-python tools/update_excel_rates.py --workbook "C:\path\to\rates.xlsx" --recommendations output/pricing-recommendations.json --config excel-rate-update.config.example.json --dry-run
+python tools/update_excel_rates.py --workbook "C:\path\to\rates.xlsx" --recommendations output/final-pricing-recommendations.json --config excel-rate-update.config.example.json --dry-run
 ```
 
 Realny zapis kopii pliku i czystego pliku importowego:
 
 ```powershell
-python tools/update_excel_rates.py --workbook "C:\path\to\rates.xlsx" --recommendations output/pricing-recommendations.json --config excel-rate-update.config.example.json --output output/rates-updated.xlsx --import-output output/rates-import-ready.xlsx
+python tools/update_excel_rates.py --workbook "C:\path\to\rates.xlsx" --recommendations output/final-pricing-recommendations.json --config excel-rate-update.config.example.json --output output/rates-updated.xlsx --import-output output/rates-import-ready.xlsx
 ```
 
 Standardowy plik importowy zawiera wszystkie rekomendowane zmiany, ktore przeszly reguly, floor cenowy i wykluczenia grup. Wszystkie duration nalezace do jednej kolumny Sheet1 sa najpierw scalane do jednej decyzji; wybierany jest najbardziej restrykcyjny limit z dostepnych scenariuszy. Gdy scraper nie objal wymaganego zakresu kolumny, automat nie podnosi tej stawki ponad wartosc z pliku bazowego. Wyjatek zatwierdzony przez uzytkownika: kolumna `8-20` jest zmieniana na podstawie kompletnych scenariuszy `8-14` (`duration_band_evidence_max_days`); `15-20` nie jest scrapowane ani weryfikowane, a zmiana dotyczy calego przedzialu `8-20`. Brak ktorejkolwiek duration `8-14` blokuje wszystkie zmiany tej kolumny, rowniez parytet. Brakujace duration pozostaja widoczne w Validation. Tryb `--accepted-only` pozostaje tylko reczna opcja awaryjna, ale daily workflow go nie uzywa i nie tworzy osobnego pliku accepted-only.
@@ -534,9 +546,9 @@ Updater zmienia na podstawie rynku tylko klasy jawnie dopuszczone w `apply_group
 
 Wycofane opcje `fixed_rate_groups`, `mirrored_rate_groups` i `competitor_evidence_sheet` nie sa juz obslugiwane. Stare konfiguracje z aktywna wartoscia tych opcji sa odrzucane przed otwarciem Excela; puste wartosci pozostaja zgodne. Ceny konkurentow sa widoczne w `Recommendations Review`.
 
-Na koncu generowania importu updater wyrownuje relacje pozostalych grup: `CDMV`, `CGAV`, `CWAV` i `CWMR` dostaja taka sama stawke bazowa, a `EDAV` i `EDMV` jednakowa stawke o `1 PLN/dzien` wyzsza. `EDAV` podlega tym samym rekomendacjom, floorom i ograniczeniom co `EDMV`, rowniez poza wyjatkiem priorytetowego top1. Wyrownanie obejmuje tylko daty i kolumny objete rekomendacjami, w tym `8-20`; kolumna `21-35` nie podlega parytetowi ani rekomendacjom rynkowym, tylko obowiazkowym minimom SZLO/PDAH. Istniejace stawki nie sa zmieniane dla pickup start date `2026-10-31`, `2026-11-01` oraz od `2026-12-15` do `2027-01-10` (daty wlacznie), we wszystkich klasach, strefach i przedzialach duration. Ochrona ma pierwszenstwo takze przed korekta minimum SZLO i PDAH; `2026-11-02` nie jest juz chroniony. Opcjonalnie `--groups=...` moze tylko zawezic rekomendacje rynkowe, rowniez przy parytecie; `--groups=all` oznacza wszystkie klasy dopuszczone w konfiguracji, nie wszystkie klasy z Excela. Obowiazkowe minima dzialaja niezaleznie od tego wyboru; okresy chronione nadal sa respektowane.
+Na koncu generowania importu updater wyrownuje relacje pozostalych grup: `CDMV`, `CGAV`, `CWAV` i `CWMR` dostaja taka sama stawke bazowa, a `EDAV` i `EDMV` jednakowa stawke o `1 PLN/dzien` wyzsza. `EDAV` podlega tym samym rekomendacjom, floorom i ograniczeniom co `EDMV`, rowniez poza wyjatkiem priorytetowego top1. Wyrownanie obejmuje tylko daty i kolumny objete rekomendacjami, w tym `8-20`; kolumna `21-35` nie podlega parytetowi ani rekomendacjom rynkowym, tylko obowiazkowym minimom SZLO/PDAH. Istniejace stawki nie sa zmieniane dla pickup start date `2026-10-31`, `2026-11-01` oraz od `2026-12-15` do `2027-01-01` (daty wlacznie), we wszystkich klasach, strefach i przedzialach duration. Ochrona ma pierwszenstwo takze przed korekta minimum SZLO i PDAH; `2026-11-02` nie jest juz chroniony. Opcjonalnie `--groups=...` moze tylko zawezic rekomendacje rynkowe, rowniez przy parytecie; `--groups=all` oznacza wszystkie klasy dopuszczone w konfiguracji, nie wszystkie klasy z Excela. Obowiazkowe minima dzialaja niezaleznie od tego wyboru; okresy chronione nadal sa respektowane.
 
-Przy aktywnej rekomendacji top1 (`top1_gap`, `force_top1_maintain` lub `force_top1_undercut`) stawka oddzialu miejskiego moze wynosic maksymalnie `130%` stawki odpowiadajacego lotniska dla tej samej daty, grupy i kolumny duration. Relacja miasto-lotnisko jest wyprowadzana z `locations.config.json`; brak wymaganej stawki lotniskowej nadal blokuje zapis. Gdy limit 130% jest nizszy od obowiazujacego minimum, pomijamy limit dla dotknietych klas (razem z powiazanymi klasami parytetu) i realizujemy rekomendacje z zachowaniem minimum, kontroli danych i ochrony dat. Pominiecie limitu jest opisane w rekomendacjach; nie jest zablokowana rekomendacja. Lotniska nie podlegaja limitowi miejskiemu.
+Przy aktywnej rekomendacji top1 (`top1_gap`, `force_top1_maintain` lub `force_top1_undercut`) stawka oddzialu miejskiego moze wynosic maksymalnie `130%` stawki odpowiadajacego lotniska dla tej samej daty, grupy i kolumny duration. Relacja miasto-lotnisko jest wyprowadzana z `locations.config.json`; brak wymaganej stawki lotniskowej nadal blokuje zapis. Gdy limit 130% jest nizszy od obowiazujacego minimum, pomijamy limit dla dotknietych klas (razem z powiazanymi klasami parytetu) i realizujemy rekomendacje z zachowaniem minimum, kontroli danych i ochrony dat. Pominiecie limitu jest opisane w rekomendacjach; nie jest zablokowana rekomendacja. Gdy MM juz jest Top1, limit moze tylko zatrzymac podwyzke: nie obniza stawki ponizej tej z pliku bazowego (obnizka wynika wtedy wylacznie z ceny konkurencji). Lotniska nie podlegaja limitowi miejskiemu.
 
 Po wdrożeniu aktualnej wersji panelu oba minima lotniskowe można edytować osobno w **Zasady cenowe → Minima podstawowe**. Po publikacji nowe kwoty obowiązują od kolejnego zleconego przebiegu.
 

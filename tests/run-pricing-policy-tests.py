@@ -1341,6 +1341,40 @@ class LocationTypeFloorTests(unittest.TestCase):
                 self.assertEqual(prices[group, "WALO", "2026-10-26"], 50 + (group in {"EDAV", "EDMV"}))
         self.assertEqual(source.read_bytes(), original)
 
+    def test_city_cap_limits_increases_but_never_lowers_a_rate_that_already_holds_top1(self):
+        # (baseline city rate, market target, MM rank, expected rate); airport 50 gives a 65 cap.
+        for city_rate, suggested, mm_rank, expected in (
+            (70, 79, 1, 70),  # target above the baseline: keep the baseline
+            (90, 79, 1, 79),  # target below the baseline still applies
+            (60, 79, 1, 65),  # an increase still stops at the cap
+            (70, 79, 2, 65),  # MM is not Top1: the cap works as before
+        ):
+            with self.subTest(city_rate=city_rate, mm_rank=mm_rank):
+                source = self.workbook(pickups=("2026-10-26",), city_rate=city_rate, airport_rate=50)
+                summary, output, imported = self.run_updates(
+                    [self.decision(pickup="2026-10-26", suggested=suggested, mm_rank=mm_rank)], source)
+                self.assertEqual(summary["city_top1_airport_cap_violation_count"], 0)
+                self.assertFalse(any(row["status"] == "FAIL" for row in summary["validation"]))
+                for path in (output, imported):
+                    prices = self.rates(path, 10)
+                    for group in ALLOWED:
+                        self.assertEqual(prices[group, "WA1", "2026-10-26"], expected + (group in {"EDAV", "EDMV"}))
+
+    def test_direction_note_appears_only_when_excel_and_site_move_apart(self):
+        for wanted, delta, expected in (("increase", -5, "maleje"), ("decrease", 5, "rosnie"),
+                                        ("increase", 5, ""), ("decrease", -5, ""), ("increase", 0, "")):
+            with self.subTest(wanted=wanted, delta=delta):
+                note = excel_updater.get_direction_note({"recommendation_action": wanted, "delta": delta})
+                self.assertTrue(expected in note if expected else note == "")
+
+    def test_ignored_city_cap_still_allows_an_increase_when_mm_already_holds_top1(self):
+        # Cap 1.3 * 30 = 39 is below the 40 floor, so it is skipped and the 79 target applies.
+        source = self.workbook(pickups=("2026-10-26",), city_rate=50, airport_rate=30)
+        summary, output, _ = self.run_updates(
+            [self.decision(pickup="2026-10-26", suggested=79, mm_rank=1)], source)
+        self.assertEqual(summary["city_top1_airport_cap_violation_count"], 0)
+        self.assertEqual(self.rates(output, 10)["CDMV", "WA1", "2026-10-26"], 79)
+
     def test_ignored_city_cap_still_enforces_floor_for_low_market_recommendation(self):
         source = self.workbook(pickups=("2026-10-26",), city_rate=70, airport_rate=30)
         original = source.read_bytes()
