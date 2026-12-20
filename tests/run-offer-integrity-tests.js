@@ -10,7 +10,7 @@ const { dedupeOffers } = require("../src/extractors");
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 const LOCATION = "Fixture Airport";
-const GEO_LOCATION = "Galeria Krakowska Shopping Mall";
+const GEO_LOCATION = "Fixture Geo Point";
 const config = {
   baseUrl: "https://www.discovercars.com/",
   pickupDate: "2026-10-02",
@@ -21,6 +21,7 @@ const config = {
   transmissionFilter: "automatic",
   maxProvidersPerLocation: 20,
   pinnedLocationIds: { [LOCATION]: 123 },
+  geoLocationOverrides: { [GEO_LOCATION]: { latitude: 50.0662682, longitude: 19.9461205, radiusMeters: 20000 } },
   apiDomDriftState: { by_location: {} },
   speedMode: "fast",
   timeoutMs: 1000

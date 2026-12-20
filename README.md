@@ -447,15 +447,17 @@ Wymaga biblioteki Python `openpyxl` (`pip install openpyxl`), jesli nie jest jes
 
 Jedynym zrodlem mapowania lokalizacji scrapera jest `locations.config.json`. Strefy importowe o stalych stawkach sa wymienione w `fixed_import_zones` w konfiguracji Excela. Zawiera profile uruchomien, kanoniczna nazwe scrapera, typ punktu, kody importowe, placeID/geo tam, gdzie sa znane, aliasy starszych runow oraz relacje lustrzane typu `KRTI = KRLO`. Node, workflow i updater Excela czytaja ten sam rejestr.
 
+Wyniki wyszukiwania punktu miejskiego obejmuja tez inne punkty MM w okolicy (np. dworzec Bydgoszcz pokazuje MM z lotniska, Krakow Centrum pokazuje MM z dworca). `discovercars.mm_station` wskazuje nazwe punktu DiscoverCars, ktory sprzedaje strefe danej lokalizacji: tylko oferta MM z tego punktu jest cena MM, a oferty MM z innych punktow nie licza sie ani jako MM, ani jako konkurencja. Nazwe punktu podaje API (`location.name`) i karta wyniku („Meet & Greet — Krakow Centrum”). Karta MM bez rozpoznanego punktu nie jest uznawana za oferte MM tej lokalizacji. Lotniska pokazuja tylko jeden punkt, wiec nie maja `mm_station`. Przypisanie punktow do stref sprawdzono 18.12.2026 na ksztalcie stawek bazy (dla Galerii np. 4.01.2027, 3 dni: KRDW 43,77 zl/dzien, na stronie dworzec 42,3; KRGA 130, na stronie Krakow Centrum 114,3).
+
 | Kod importu | Lokalizacja w scraperze | Uwagi |
 |---|---|---|
 | BYLO | Bydgoszcz Airport (BZG) | placeID 5827 |
-| GD1 | Gdansk Downtown | placeID 3451 |
+| GD1 | Gdansk Downtown | placeID 3451; MM nie ma tu punktu na DiscoverCars (jedyny punkt miejski MM to dworzec = GDT), wiec brak rekomendacji |
 | GDLO | Gdansk Airport (GDN) | placeID 2106 |
-| KA1 | Katowice Downtown | placeID 4145 |
+| KA1 | Katowice Downtown | placeID 4145; punkt MM „Katowice Centrum” |
 | KALO | Katowice Airport (KTW) | placeID 4144 |
-| KRDW | Krakow Train Station | placeID 8504 |
-| KRGA | Galeria Krakowska Shopping Mall | osobny punkt geo przy Pawiej 5; zachowuje odrebny rynek ofert od dworca |
+| KRDW | Krakow Train Station | placeID 8504; punkt MM „Kraków Train Station” |
+| KRGA | Galeria Krakowska Shopping Mall | placeID 360234 („Krakow Centrum”); punkt MM „Krakow Centrum”. Dawne wyszukiwanie geo przy Pawiej 5 pokazywalo glownie oferty z lotniska |
 | KRLO | Krakow Airport (KRK) | placeID 4146 |
 | KRTI | Krakow Airport (KRK) | uzywa tych samych stawek co KRLO |
 | LO1 | Lodz Downtown | placeID 3446 |
@@ -463,14 +465,14 @@ Jedynym zrodlem mapowania lokalizacji scrapera jest `locations.config.json`. Str
 | LU1 | Lubin Downtown | placeID 7306 |
 | OL1 | Olsztyn Downtown | placeID 5856 |
 | OP1 | Opole Downtown | placeID 6089 |
-| PO1 | Poznan Downtown | placeID 3449 |
+| PO1 | Poznan Downtown | placeID 3449; punkt MM „Poznan Centrum” |
 | POLO | Poznan Airport (POZ) | placeID 1663 |
 | TO1 | Torun Downtown | placeID 5829 |
 | WA1 | Warsaw West Train Station | placeID 356108 |
 | WA2 | Warsaw Train Station | placeID 8305 |
 | WALO | Warsaw Chopin Airport (WAW) | placeID 1664 |
 | WR1 | Wroclaw Downtown | placeID 3459 |
-| WR2 | Wroclaw Train Station | placeID 8507; osobny scraper dworca |
+| WR2 | Wroclaw Train Station | placeID 8507; MM ma we Wroclawiu jeden punkt miejski („Downtown”, Pilsudskiego 105), ten sam co WR1 |
 | WRLO | Wroclaw Airport (WRO) | placeID 2103 |
 
 Jesli w bazie nie ma WR2, generator kopiuje wszystkie jego wiersze i stawki z WR1 (`zone_seeds`). Istniejace WR2 pozostaje bez zmian podczas tego kopiowania. Rekomendacje dworca zmieniaja tylko WR2 na podstawie jego wlasnego scrapera i standardowych zasad klas, dat i duration. Narzut brokera dla WR2 jest zatwierdzonym zamiennikiem z WR1, bez automatycznej kalibracji. Limit miejskiej stawki wzgledem lotniska odnosi WR2 do WRLO. Potwierdzona baza nie jest automatycznie podmieniana po wygenerowaniu Excela.

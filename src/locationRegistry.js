@@ -99,6 +99,21 @@ function buildPinnedLocationIds(registry = loadLocationRegistry()) {
   return ids;
 }
 
+// A search lists every nearby MM point; only the point that sells this zone may set its price.
+function normalizeStationName(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u2010-\u2015]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function buildMmStationsByLocation(registry = loadLocationRegistry()) {
+  const stations = {};
+  for (const location of registry.locations) {
+    const station = normalizeStationName(location.discovercars?.mm_station);
+    if (station) stations[location.scraper_label] = station;
+  }
+  return stations;
+}
+
 function selectLocationCandidates(location, candidates, pinnedLocationIds = {}) {
   const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
   const requested = normalize(location);
@@ -125,10 +140,12 @@ module.exports = {
   DEFAULT_LOCATION_REGISTRY_PATH,
   buildGeoLocationOverrides,
   buildLocationZones,
+  buildMmStationsByLocation,
   buildPinnedLocationIds,
   getDailyLocations,
   getProfileLocations,
   loadLocationRegistry,
+  normalizeStationName,
   selectLocationCandidates,
   validateLocationRegistry
 };

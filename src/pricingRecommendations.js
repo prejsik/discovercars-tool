@@ -577,7 +577,8 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
           || !Number.isFinite(first.total_price) || first.total_price <= 0) {
           return buildNoopRecommendation(base, 'Nie potwierdzono widoku Najpopularniejsze; zachowaj baze.', options, null, 'popularity_unavailable');
         }
-        if (isMmCarsProvider(first.provider_name)) {
+        // Another MM point leading the list does not make this zone's offer the most popular one.
+        if (isMmCarsProvider(first.provider_name) && !first.foreign_mm_station) {
           return { ...buildNoopRecommendation(base, 'MM jest Top1 w Najpopularniejsze; zachowaj stawke bazowa.', options, null, 'popular_top1_preserved'),
             recommended_ranking: recommended };
         }
