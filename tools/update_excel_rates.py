@@ -2131,7 +2131,12 @@ def get_group_rules_legend_text(config: dict[str, Any]) -> str:
         if max_duration > 0
         else ""
     )
+    evidence_days = config.get("duration_band_evidence_days") or {}
+    for band, days in evidence_days.items():
+        duration_rule += f" Kolumna {band} dni jest zmieniana na podstawie scenariuszy " + ", ".join(str(day) for day in days) + " dni; zmiana obejmuje caly przedzial, a pozostale duration nie sa weryfikowane. Brak danych dla ktoregokolwiek z nich blokuje zmiany tej kolumny, rowniez parytet."
     for band, evidence_max in (config.get("duration_band_evidence_max_days") or {}).items():
+        if band in evidence_days:
+            continue
         duration_rule += f" Kolumna {band} dni jest zmieniana na podstawie scenariuszy do {evidence_max} dni; zmiana obejmuje caly przedzial, a pozostale duration nie sa weryfikowane. Brak danych w wymaganym zakresie blokuje zmiany tej kolumny, rowniez parytet."
     mandatory_rule = (
         " Wyjatek: obowiazkowe minimum strefowe podnosi kazda klase i kazdy przedzial duration, "
@@ -2239,6 +2244,23 @@ def get_pricing_hierarchy_legend_text(config: dict[str, Any]) -> str:
     return mandatory + "Hierarchia pozostalych zmian od nadrzednej: " + " > ".join(
         labels[rule] for rule in get_pricing_policy(config)["precedence"]
     ) + ". Konflikt floor/cap: pomin sprzeczny limit miasta, zachowaj minimum i realizuj rekomendacje."
+
+
+def get_band_evidence_days(config: dict[str, Any], band: dict[str, Any]) -> list[int] | None:
+    """Return the measured durations a band change requires, or None to use the evidence-limit rule.
+
+    `duration_band_evidence_days` lists, per Excel column, the rental lengths the scraper collects
+    (e.g. {"8-20": [8, 11, 14]}); every listed length must have data, other lengths are not required.
+    """
+    days = (config.get("duration_band_evidence_days") or {}).get(band["duration_band"])
+    if days is None:
+        return None
+    low, high = int(band["duration_min_days"]), int(band["duration_max_days"])
+    if (not isinstance(days, list) or not days
+            or any(not isinstance(day, int) or isinstance(day, bool) or not low <= day <= high for day in days)
+            or len(set(days)) != len(days)):
+        raise ValueError(f"Invalid evidence durations for band {band['duration_band']}.")
+    return sorted(days)
 
 
 def get_required_missing_duration_days(change: dict[str, Any]) -> list[int]:
@@ -3182,17 +3204,22 @@ def build_targets(
         covered_duration_days = sorted({int(parse_number(item.get("rental_days")) or 0) for item in candidates})
         expected_duration_days = list(range(int(representative["duration_min_days"]), int(representative["duration_max_days"]) + 1))
         missing_duration_days = [duration for duration in expected_duration_days if duration not in covered_duration_days]
-        evidence_max = parse_number((config.get("duration_band_evidence_max_days") or {}).get(representative["duration_band"], representative["duration_max_days"]))
-        if (
-            evidence_max is None
-            or not math.isfinite(evidence_max)
-            or not evidence_max.is_integer()
-            or not representative["duration_min_days"] <= evidence_max <= representative["duration_max_days"]
-        ):
-            raise ValueError(f"Invalid evidence duration limit for band {representative['duration_band']}.")
-        required_missing_days = [duration for duration in missing_duration_days if duration <= evidence_max]
+        evidence_days = get_band_evidence_days(config, representative)
+        if evidence_days is not None:
+            required_missing_days = [duration for duration in evidence_days if duration not in covered_duration_days]
+        else:
+            evidence_max = parse_number((config.get("duration_band_evidence_max_days") or {}).get(representative["duration_band"], representative["duration_max_days"]))
+            if (
+                evidence_max is None
+                or not math.isfinite(evidence_max)
+                or not evidence_max.is_integer()
+                or not representative["duration_min_days"] <= evidence_max <= representative["duration_max_days"]
+            ):
+                raise ValueError(f"Invalid evidence duration limit for band {representative['duration_band']}.")
+            required_missing_days = [duration for duration in missing_duration_days if duration <= evidence_max]
         if required_missing_days:
-            block_band = representative["duration_band"] in (config.get("duration_band_evidence_max_days") or {})
+            block_band = (evidence_days is not None
+                          or representative["duration_band"] in (config.get("duration_band_evidence_max_days") or {}))
             skipped.append({
                 **representative,
                 "skip_reason": (

@@ -833,6 +833,42 @@ class PricingPolicyTests(unittest.TestCase):
         self.assertIn("lacks scenarios for 14", skipped["details"])
         self.assertEqual(self.rates(output, 13)["EDAV", "WA1", "2026-10-01"], 61)
 
+    def eight_lengths_config(self):
+        # Schedule approved 21.12.2026: 2-5, 7, 8, 11, 14 days; 6, 9, 10, 12, 13 are not collected.
+        return merge_fixture_config({**self.config, "duration_band_evidence_days": {"5-7": [5, 7], "8-20": [8, 11, 14]}})
+
+    def test_eight_scheduled_lengths_change_5_7_and_8_20_without_unscheduled_days(self):
+        decisions = [self.decision(day, suggested=55, action="decrease") for day in (5, 7, 8, 11, 14)]
+        summary, output, imported = self.run_updates(decisions, self.workbook(airport_rate=60), self.eight_lengths_config())
+        incomplete = next(row for row in summary["validation"] if row["check"] == "Niepelne pokrycie przedzialu duration")
+        self.assertEqual(incomplete["issue_count"], 0)
+        self.assertEqual(summary["skipped_target_count"], 0)
+        for path in (output, imported):
+            self.assertEqual(self.rates(path, 12)["CDMV", "WA1", "2026-10-01"], 55)
+            self.assertEqual(self.rates(path, 13)["CDMV", "WA1", "2026-10-01"], 55)
+
+    def test_eight_scheduled_lengths_missing_11_blocks_only_8_20(self):
+        decisions = [self.decision(day, suggested=55, action="decrease") for day in (5, 7, 8, 14)]
+        summary, output, _ = self.run_updates(decisions, self.workbook(airport_rate=60), self.eight_lengths_config())
+        skipped = next(row for row in summary["validation"] if row["check"] == "Pominiete rekomendacje")
+        self.assertIn("lacks scenarios for 11", skipped["details"])
+        self.assertEqual(self.rates(output, 13)["CDMV", "WA1", "2026-10-01"], 60)
+        self.assertEqual(self.rates(output, 12)["CDMV", "WA1", "2026-10-01"], 55)
+
+    def test_eight_scheduled_lengths_missing_7_blocks_5_7_increase_too(self):
+        decisions = [self.decision(5, suggested=75)]
+        summary, output, _ = self.run_updates(decisions, config=self.eight_lengths_config())
+        skipped = next(row for row in summary["validation"] if row["check"] == "Pominiete rekomendacje")
+        self.assertIn("lacks scenarios for 7", skipped["details"])
+        self.assertEqual(self.rates(output, 12)["CDMV", "WA1", "2026-10-01"], 60)
+
+    def test_invalid_evidence_days_are_rejected(self):
+        for days in ([], [4, 7], [5, 5], ["5"], [True]):
+            with self.subTest(days=days):
+                config = merge_fixture_config({**self.config, "duration_band_evidence_days": {"5-7": days}})
+                with self.assertRaisesRegex(ValueError, "Invalid evidence durations"):
+                    self.run_updates([self.decision(5, suggested=55, action="decrease")], config=config)
+
     def test_invalid_evidence_is_not_an_expected_floor_rank_limit(self):
         decisions = [self.decision(day, suggested=45, action="decrease") for day in range(8, 15)]
         decisions[0]["data_quality_status"] = "missing_mm_rate"

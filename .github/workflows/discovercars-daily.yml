@@ -53,9 +53,11 @@ permissions:
   id-token: write
 
 env:
-  # Night: all configured points, next 45 pickup dates; day: 20. Rental durations 2..14.
+  # Night: all configured points, next 45 pickup dates; day: 20. Rental durations 2-5, 7, 8, 11, 14:
+  # each Excel column takes the cheapest market price of its band, so 6, 9, 10, 12, 13 add almost nothing
+  # (approved 21.12.2026). Required lengths per column: duration_band_evidence_days in the Excel config.
   SCHEDULE_ROLLING_DAYS: "45"
-  SCHEDULE_DURATIONS: "2,3,4,5,6,7,8,9,10,11,12,13,14"
+  SCHEDULE_DURATIONS: "2,3,4,5,7,8,11,14"
   SCHEDULE_SPEED_MODE: "fast"
 
 jobs:
