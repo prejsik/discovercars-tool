@@ -1261,9 +1261,26 @@ def is_confirmed_api_selected_item(item: dict[str, Any]) -> bool:
             and bool(item["source_run_id"].strip()))
 
 
+def get_api_bucket_required_days(config: dict[str, Any]) -> set[int]:
+    """Return the 8-20 lengths every API-only constraint bucket must contain exactly once.
+
+    Follows `duration_band_evidence_days["8-20"]` (the lengths the schedule collects, e.g. 8, 11, 14);
+    without that setting it keeps the historical full 8-14 coverage.
+    """
+    days = get_band_evidence_days(config, {"duration_band": "8-20", "duration_min_days": 8, "duration_max_days": 20})
+    return set(days) if days is not None else set(range(8, 15))
+
+
 def validate_api_only_constraint_bucket(
     candidates: list[dict[str, Any]], api_days: set[int], enabled: bool,
+    required_days: set[int] | frozenset[int] = frozenset(range(8, 15)),
 ) -> tuple[bool, str]:
+    """Check one Excel cell's 8-20 evidence when API-only constraint references are enabled.
+
+    Per location: each `required_days` length and every other collected 8-20 length appears exactly once,
+    every non-reference record is a fresh confirmed DOM recommendation, and all share one source_run_id.
+    Use `get_api_bucket_required_days(config)` for `required_days`.
+    """
     api_items = [item for item in candidates if item.get("_api_only_constraint_reference")]
     has_enabled_duration_band = enabled and any(item.get("duration_band") == "8-20" for item in candidates)
     if not api_items and not has_enabled_duration_band:
@@ -1280,17 +1297,17 @@ def validate_api_only_constraint_bucket(
             return False, "API-only evidence has no canonical location identity."
         by_location[(normalize_key(location), item["target_date"], int(item["rate_col"]))].append(item)
 
-    required_days = set(range(8, 15))
+    required_text = ",".join(str(day) for day in sorted(required_days))
     for items in by_location.values():
-        required_items = [item for item in items if type(item.get("rental_days")) is int
-                          and item["rental_days"] in required_days]
+        required_items = [item for item in items if type(item.get("rental_days")) is int]
         days = [item["rental_days"] for item in required_items]
-        if len(days) != 7 or set(days) != required_days or any(days.count(day) != 1 for day in required_days):
-            return False, "API-only evidence requires exactly one record for each duration 8-14 in the same location/date/cell."
+        if not required_days <= set(days) or len(days) != len(set(days)):
+            return False, (f"API-only evidence requires exactly one record for each duration {required_text} "
+                           "(and no duplicate 8-20 duration) in the same location/date/cell.")
         for item in required_items:
             if (not item.get("_api_only_constraint_reference")
                     and not is_confirmed_api_selected_item(item)):
-                return False, "Every non-reference 8-14 duration requires fresh, confirmed DOM recommendations."
+                return False, "Every non-reference 8-20 duration requires fresh, confirmed DOM recommendations."
         run_ids = [item.get("source_run_id") for item in required_items]
         if (any(not isinstance(run_id, str) or not run_id.strip() for run_id in run_ids)
                 or len(set(run_ids)) != 1):
@@ -2233,9 +2250,10 @@ def get_pricing_hierarchy_legend_text(config: dict[str, Any]) -> str:
                       "potwierdzony konkurent pierwszy: minimum bez gwarancji rankingu. Poza 20 dniami lub przy "
                       "braku potwierdzenia zachowaj baze, jesli Top1 cenowo jest niemozliwe. ")
     api_days = get_api_only_constraint_rental_days(config)
-    if api_days and api_only_constraints_enabled(config, api_days):
-        api_text = ",".join(str(day) for day in sorted(api_days))
-        full_days = ",".join(str(day) for day in sorted(set(range(8, 15)) - api_days))
+    if api_days and api_only_constraints_enabled(config, api_days) and api_days & get_api_bucket_required_days(config):
+        required_days = get_api_bucket_required_days(config)
+        api_text = ",".join(str(day) for day in sorted(api_days & required_days))
+        full_days = ",".join(str(day) for day in sorted(required_days - api_days))
         mandatory += (
             f"Dla {api_text} dni tylko ograniczenia z API; pelne potwierdzenia {full_days}. "
             "Odczyt API nie wyznacza sam stawke; przy nizszym limicie/braku potwierdzenia zachowaj baze "
@@ -3076,6 +3094,7 @@ def build_targets(
     if not isinstance(api_days, set):
         api_days = get_api_only_constraint_rental_days(config)
     api_constraints_enabled = api_only_constraints_enabled(config, api_days)
+    api_required_days = get_api_bucket_required_days(config)
 
     for item in recommendations:
         action = item.get("action")
@@ -3146,7 +3165,7 @@ def build_targets(
             continue
 
         api_bucket_valid, api_bucket_error = validate_api_only_constraint_bucket(
-            candidates, api_days, api_constraints_enabled,
+            candidates, api_days, api_constraints_enabled, api_required_days,
         )
         if not api_bucket_valid:
             skipped.append({
