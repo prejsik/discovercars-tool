@@ -194,6 +194,31 @@ test("price_top1 for Galeria keeps reading past another MM point and prices only
   assert.deepEqual(outcome.offerViews.all.filter(({ provider }) => provider === "MM Cars Rental").map(({ totalPrice }) => totalPrice), [125]);
 });
 
+for (const ownFirst of [true, false]) {
+  test(`price_top1 keeps own MM offer when another MM point has the same car and price (own ${ownFirst ? "first" : "second"})`, async () => {
+    const location = "Szczecin Train Station";
+    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domRankingGoal: "price_top1", locations: [location] }));
+    scraper.shouldValidateApiOutcome = () => false;
+    scraper.runSingleLocationViaApi = async () => { throw new Error("price_top1 must not use API evidence"); };
+    // Rendered cards carry no offer ID, as on the live results page.
+    const own = offerCard({ provider: "MM Cars Rental", price: "231.42", index: ownFirst ? 0 : 1, id: "", station: "Szczecin Train Station" });
+    const other = offerCard({ provider: "MM Cars Rental", price: "231.42", index: ownFirst ? 1 : 0, id: "", station: "Szczecin Gumience" });
+    scraper.tryDirectSearchFlow = async (page, requestedLocation, _collector, options) => {
+      await page.setContent(resultsPage({ count: 3, cards: [...(ownFirst ? [own, other] : [other, own]),
+        offerCard({ provider: "Car Net", price: "451.05", index: 2, id: "", station: "Downtown" })] }));
+      return await scraper.extractOffersFromDomWithScroll(page, requestedLocation, options);
+    };
+
+    const outcome = await scraper.runSingleLocation(location, async () => browser);
+
+    assert.equal(outcome.ok, true, outcome.error?.message);
+    assert.deepEqual(outcome.results.map(({ provider, totalPrice, pickupStation }) => [provider, totalPrice, pickupStation]), [
+      ["MM Cars Rental", 231.42, "Szczecin Train Station"],
+      ["Car Net", 451.05, "Downtown"]
+    ]);
+  });
+}
+
 test("price_top1 accepts MM from page two after a fresh quote-identified transition", async () => {
   const result = await extractFixture(browser, paginatedResultsPage({
     pageOneCards: [

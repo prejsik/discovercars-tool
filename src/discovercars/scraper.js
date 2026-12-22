@@ -2374,7 +2374,7 @@ class DiscoverCarsScraper {
       evidence.price_sort_confirmed = state.priceConfirmed;
       evidence.expected_offer_count = state.expectedCount;
       const observedPage = state.pagination ? state.pagination.page : 1;
-      const identity = (offer) => JSON.stringify([offer?.provider, offer?.totalPrice, offer?.currency, offer?.transmission, offer?.carName, offer?.offerId]);
+      const identity = (offer) => JSON.stringify([offer?.provider, offer?.totalPrice, offer?.currency, offer?.transmission, offer?.carName, offer?.offerId, offer?.pickupStation]);
       const validAutomatic = (offer) => offer?.source === "dom" && normalizeWhitespace(offer.provider)
         && normalizeTransmission(offer.transmission) === "automatic" && Number.isFinite(offer.totalPrice)
         && offer.totalPrice > 0 && offer.currency;
@@ -3258,13 +3258,17 @@ function dedupeOffers(offers) {
       const existing = unique[index];
       const compatibleSipp = !offer.sipp || !existing.sipp || normalizeWhitespace(offer.sipp).toUpperCase() === normalizeWhitespace(existing.sipp).toUpperCase();
       const sameId = offerId != null && existing.offerId != null && String(existing.offerId) === String(offerId);
-      return compatibleSipp && (sameId || (offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
+      // Two MM points can show the same car at the same price; only a matching or unknown pickup point is the same offer.
+      const compatibleStation = !offer.pickupStation || !existing.pickupStation
+        || normalizeStationName(offer.pickupStation) === normalizeStationName(existing.pickupStation);
+      return compatibleSipp && compatibleStation && (sameId || (offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
     });
     if (duplicate != null) {
       const existing = unique[duplicate];
       // A rendered observation takes precedence over auxiliary data for the same offer.
       if (offer.source === "dom" || existing.source !== "dom") {
-        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId };
+        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId,
+          pickupStation: offer.pickupStation || existing.pickupStation || null };
       } else if (existing.offerId == null && offerId != null) {
         existing.offerId = offerId;
       }
