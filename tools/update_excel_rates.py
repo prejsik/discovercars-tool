@@ -3097,6 +3097,7 @@ def build_targets(
         api_days = get_api_only_constraint_rental_days(config)
     api_constraints_enabled = api_only_constraints_enabled(config, api_days)
     api_required_days = get_api_bucket_required_days(config)
+    unpriced_cells: set[tuple[str, date, int]] = set()
 
     for item in recommendations:
         action = item.get("action")
@@ -3115,6 +3116,10 @@ def build_targets(
         if rental_days is None or target_date is None or not zones or (action in {"increase", "decrease"} and suggested_rate is None):
             if action in {"increase", "decrease"}:
                 skipped.append({**item, "skip_reason": "Missing suggested rate, rental days, start date, or location zone mapping."})
+                # An active scenario without a price (e.g. a pending DOM repair) must not let the rest of its cell change.
+                unpriced_column = duration_columns.get(int(rental_days)) if rental_days is not None else None
+                if unpriced_column and target_date is not None:
+                    unpriced_cells.update((zone, target_date, unpriced_column[0]) for zone in zones)
             continue
 
         if date_is_rate_protected(target_date, protected_periods):
@@ -3164,6 +3169,12 @@ def build_targets(
     for (zone, target_date, _col), candidates in candidates_by_cell.items():
         active = [item for item in candidates if item.get("action") in {"increase", "decrease"}]
         if not active:
+            continue
+        if (zone, target_date, _col) in unpriced_cells:
+            skipped.append({
+                **active[0],
+                "skip_reason": "Duration-band update blocked because another active scenario in this cell has no price.",
+            })
             continue
 
         api_bucket_valid, api_bucket_error = validate_api_only_constraint_bucket(

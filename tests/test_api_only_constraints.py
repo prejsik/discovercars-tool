@@ -463,15 +463,20 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         )
         decisions.append(pending)
 
-        summary, review_path, import_path = self.fixture.apply(decisions, name="pending-dom-repair")
-
-        for output_path in (review_path, import_path):
-            with open_readonly_workbook(output_path) as workbook:
-                ws = workbook["Sheet1"]
-                self.assertEqual(ws["I5"].value, 100)
-                self.assertEqual(ws["I6"].value, 101)
-        self.assertFalse(any(item["recommendation_type"] == "minimum_fallback"
-                             for item in summary["changes"]))
+        # Also with the production 8/11/14 list, where the pending 9-day scenario is not a required length.
+        for evidence in (None, {"8-20": [8, 11, 14]}):
+            with self.subTest(evidence=evidence):
+                self.fixture.config.pop("duration_band_evidence_days", None)
+                if evidence:
+                    self.fixture.config["duration_band_evidence_days"] = evidence
+                summary, review_path, import_path = self.fixture.apply(decisions, name="pending-dom-repair")
+                for output_path in (review_path, import_path):
+                    with open_readonly_workbook(output_path) as workbook:
+                        ws = workbook["Sheet1"]
+                        self.assertEqual(ws["I5"].value, 100)
+                        self.assertEqual(ws["I6"].value, 101)
+                self.assertFalse(any(item["recommendation_type"] == "minimum_fallback"
+                                     for item in summary["changes"]))
 
     def test_lower_api_cap_blocks_only_its_bucket_without_controlling_the_rate(self):
         self.fixture.write_workbook([
@@ -737,7 +742,6 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "discovercars-daily.yml").read_text(encoding="utf-8")
         scheduled = {int(day) for day in re.search(r'SCHEDULE_DURATIONS: "([0-9,]+)"', workflow).group(1).split(",")}
         config = engine.load_config(ROOT / "excel-rate-update.config.example.json")
-        config["pricing_rules_file"] = str(ROOT / "pricing-rules.config.example.json")
         for band, days in config["duration_band_evidence_days"].items():
             self.assertLessEqual(set(days), scheduled, band)
         self.assertLessEqual(engine.get_api_bucket_required_days(config), scheduled)
