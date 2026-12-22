@@ -2374,7 +2374,7 @@ class DiscoverCarsScraper {
       evidence.price_sort_confirmed = state.priceConfirmed;
       evidence.expected_offer_count = state.expectedCount;
       const observedPage = state.pagination ? state.pagination.page : 1;
-      const identity = (offer) => JSON.stringify([offer?.provider, offer?.totalPrice, offer?.currency, offer?.transmission, offer?.carName, offer?.offerId, offer?.pickupStation]);
+      const identity = (offer) => JSON.stringify([offer?.provider, offer?.totalPrice, offer?.currency, offer?.transmission, offer?.carName, offer?.offerId]);
       const validAutomatic = (offer) => offer?.source === "dom" && normalizeWhitespace(offer.provider)
         && normalizeTransmission(offer.transmission) === "automatic" && Number.isFinite(offer.totalPrice)
         && offer.totalPrice > 0 && offer.currency;
@@ -2454,7 +2454,8 @@ class DiscoverCarsScraper {
       }
       // Only independently parsed, gap-free card slots may enter the returned automatic ranking.
       collected = prefix;
-      const providers = new Set(prefix.map((offer) => normalizeProviderForComparison(offer.provider)));
+      // Another MM point must not satisfy the required MM provider and end the read before this zone's own offer.
+      const providers = new Set(this.dropForeignMmOffers(prefix, fallbackLocation).map((offer) => normalizeProviderForComparison(offer.provider)));
       const requiredPresent = requiredProviders.every((provider) => providers.has(normalizeProviderForComparison(provider)));
       const controlsConfirmed = state.automaticConfirmed && state.priceConfirmed;
       if (priceTop1Goal && pageOffset === 0 && observedPage === 1 && state.atTop && !state.pending
@@ -3261,14 +3262,15 @@ function dedupeOffers(offers) {
       // Two MM points can show the same car at the same price; only a matching or unknown pickup point is the same offer.
       const compatibleStation = !offer.pickupStation || !existing.pickupStation
         || normalizeStationName(offer.pickupStation) === normalizeStationName(existing.pickupStation);
-      return compatibleSipp && compatibleStation && (sameId || (offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
+      return compatibleSipp && (sameId || (compatibleStation && offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
     });
     if (duplicate != null) {
       const existing = unique[duplicate];
       // A rendered observation takes precedence over auxiliary data for the same offer.
       if (offer.source === "dom" || existing.source !== "dom") {
         unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId,
-          pickupStation: offer.pickupStation || existing.pickupStation || null };
+          // A rendered card without a recognised pickup point does not inherit one from auxiliary data.
+          pickupStation: offer.pickupStation || (offer.source === "dom" && existing.source !== "dom" ? null : existing.pickupStation) || null };
       } else if (existing.offerId == null && offerId != null) {
         existing.offerId = offerId;
       }

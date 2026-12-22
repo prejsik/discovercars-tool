@@ -219,6 +219,34 @@ for (const ownFirst of [true, false]) {
   });
 }
 
+test("required-provider read does not stop at another MM point before this zone's own offer", async () => {
+  const location = "Szczecin Train Station";
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1200 } });
+  try {
+    const page = await context.newPage();
+    await page.setContent(paginatedResultsPage({
+      pageOneCards: [
+        offerCard({ provider: "MM Cars Rental", price: "60.00", index: 0, id: "page1-mm-other", station: "Szczecin Gumience" }),
+        offerCard({ provider: "Budget", price: "70.00", index: 1, id: "page1-budget", station: "Downtown" }),
+        offerCard({ provider: "Avis", price: "90.00", index: 2, id: "page1-avis", station: "Downtown" })
+      ],
+      pageTwoCards: [
+        offerCard({ provider: "MM Cars Rental", price: "125.00", index: 0, id: "page2-mm-own", station: "Szczecin Train Station" }),
+        offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz", station: "Downtown" })
+      ]
+    }));
+    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domOnly: true, locations: [location], domReadMaxPasses: 6, domReadTimeoutMs: 8000 }));
+    const domEvidence = { ranking_complete: false, listing_complete: false, observed_offer_count: 0, read_pass_count: 0 };
+    const offers = await scraper.extractOffersFromDomWithScroll(page, location, {
+      domOnly: true, domEvidence, domReadBudget: {}, requiredProviders: ["MM Cars Rental", "Budget"]
+    });
+    const own = scraper.dropForeignMmOffers(offers, location).filter(({ provider }) => provider === "MM Cars Rental");
+    assert.deepEqual(own.map(({ totalPrice, pickupStation }) => [totalPrice, pickupStation]), [[125, "Szczecin Train Station"]]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("price_top1 accepts MM from page two after a fresh quote-identified transition", async () => {
   const result = await extractFixture(browser, paginatedResultsPage({
     pageOneCards: [
