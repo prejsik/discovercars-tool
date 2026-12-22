@@ -49,12 +49,12 @@ test('Recommended Top1 keeps baseline when price Top1 is below the floor', () =>
   assert.equal(item.action, 'hold');
   assert.equal(item.data_quality_status, 'popular_top1_preserved');
 });
-test('another MM point leading Recommended does not preserve this zone baseline', () => {
+test('another MM point leading Recommended also preserves this zone baseline', () => {
   const popular = popularity('MM Cars Rental');
   popular.top_offer.foreign_mm_station = 'Kraków Train Station';
   const item = decision({ popular });
-  assert.equal(item.recommendation_type, 'minimum_fallback');
-  assert.notEqual(item.data_quality_status, 'popular_top1_preserved');
+  assert.equal(item.action, 'hold');
+  assert.equal(item.data_quality_status, 'popular_top1_preserved');
 });
 test('neither view Top1 targets floor plus parity reserve, not Top2 or Top3', () => {
   const item = decision({ popular: popularity() });

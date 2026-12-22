@@ -194,6 +194,59 @@ test("price_top1 for Galeria keeps reading past another MM point and prices only
   assert.deepEqual(outcome.offerViews.all.filter(({ provider }) => provider === "MM Cars Rental").map(({ totalPrice }) => totalPrice), [125]);
 });
 
+for (const ownFirst of [true, false]) {
+  test(`price_top1 keeps own MM offer when another MM point has the same car and price (own ${ownFirst ? "first" : "second"})`, async () => {
+    const location = "Szczecin Train Station";
+    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domRankingGoal: "price_top1", locations: [location] }));
+    scraper.shouldValidateApiOutcome = () => false;
+    scraper.runSingleLocationViaApi = async () => { throw new Error("price_top1 must not use API evidence"); };
+    // Rendered cards carry no offer ID, as on the live results page.
+    const own = offerCard({ provider: "MM Cars Rental", price: "231.42", index: ownFirst ? 0 : 1, id: "", station: "Szczecin Train Station" });
+    const other = offerCard({ provider: "MM Cars Rental", price: "231.42", index: ownFirst ? 1 : 0, id: "", station: "Szczecin Gumience" });
+    scraper.tryDirectSearchFlow = async (page, requestedLocation, _collector, options) => {
+      await page.setContent(resultsPage({ count: 3, cards: [...(ownFirst ? [own, other] : [other, own]),
+        offerCard({ provider: "Car Net", price: "451.05", index: 2, id: "", station: "Downtown" })] }));
+      return await scraper.extractOffersFromDomWithScroll(page, requestedLocation, options);
+    };
+
+    const outcome = await scraper.runSingleLocation(location, async () => browser);
+
+    assert.equal(outcome.ok, true, outcome.error?.message);
+    assert.deepEqual(outcome.results.map(({ provider, totalPrice, pickupStation }) => [provider, totalPrice, pickupStation]), [
+      ["MM Cars Rental", 231.42, "Szczecin Train Station"],
+      ["Car Net", 451.05, "Downtown"]
+    ]);
+  });
+}
+
+test("required-provider read does not stop at another MM point before this zone's own offer", async () => {
+  const location = "Szczecin Train Station";
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1200 } });
+  try {
+    const page = await context.newPage();
+    await page.setContent(paginatedResultsPage({
+      pageOneCards: [
+        offerCard({ provider: "MM Cars Rental", price: "60.00", index: 0, id: "page1-mm-other", station: "Szczecin Gumience" }),
+        offerCard({ provider: "Budget", price: "70.00", index: 1, id: "page1-budget", station: "Downtown" }),
+        offerCard({ provider: "Avis", price: "90.00", index: 2, id: "page1-avis", station: "Downtown" })
+      ],
+      pageTwoCards: [
+        offerCard({ provider: "MM Cars Rental", price: "125.00", index: 0, id: "page2-mm-own", station: "Szczecin Train Station" }),
+        offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz", station: "Downtown" })
+      ]
+    }));
+    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domOnly: true, locations: [location], domReadMaxPasses: 6, domReadTimeoutMs: 8000 }));
+    const domEvidence = { ranking_complete: false, listing_complete: false, observed_offer_count: 0, read_pass_count: 0 };
+    const offers = await scraper.extractOffersFromDomWithScroll(page, location, {
+      domOnly: true, domEvidence, domReadBudget: {}, requiredProviders: ["MM Cars Rental", "Budget"]
+    });
+    const own = scraper.dropForeignMmOffers(offers, location).filter(({ provider }) => provider === "MM Cars Rental");
+    assert.deepEqual(own.map(({ totalPrice, pickupStation }) => [totalPrice, pickupStation]), [[125, "Szczecin Train Station"]]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("price_top1 accepts MM from page two after a fresh quote-identified transition", async () => {
   const result = await extractFixture(browser, paginatedResultsPage({
     pageOneCards: [

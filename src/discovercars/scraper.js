@@ -2454,7 +2454,8 @@ class DiscoverCarsScraper {
       }
       // Only independently parsed, gap-free card slots may enter the returned automatic ranking.
       collected = prefix;
-      const providers = new Set(prefix.map((offer) => normalizeProviderForComparison(offer.provider)));
+      // Another MM point must not satisfy the required MM provider and end the read before this zone's own offer.
+      const providers = new Set(this.dropForeignMmOffers(prefix, fallbackLocation).map((offer) => normalizeProviderForComparison(offer.provider)));
       const requiredPresent = requiredProviders.every((provider) => providers.has(normalizeProviderForComparison(provider)));
       const controlsConfirmed = state.automaticConfirmed && state.priceConfirmed;
       if (priceTop1Goal && pageOffset === 0 && observedPage === 1 && state.atTop && !state.pending
@@ -3258,13 +3259,18 @@ function dedupeOffers(offers) {
       const existing = unique[index];
       const compatibleSipp = !offer.sipp || !existing.sipp || normalizeWhitespace(offer.sipp).toUpperCase() === normalizeWhitespace(existing.sipp).toUpperCase();
       const sameId = offerId != null && existing.offerId != null && String(existing.offerId) === String(offerId);
-      return compatibleSipp && (sameId || (offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
+      // Two MM points can show the same car at the same price; only a matching or unknown pickup point is the same offer.
+      const compatibleStation = !offer.pickupStation || !existing.pickupStation
+        || normalizeStationName(offer.pickupStation) === normalizeStationName(existing.pickupStation);
+      return compatibleSipp && (sameId || (compatibleStation && offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
     });
     if (duplicate != null) {
       const existing = unique[duplicate];
       // A rendered observation takes precedence over auxiliary data for the same offer.
       if (offer.source === "dom" || existing.source !== "dom") {
-        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId };
+        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId,
+          // A rendered card without a recognised pickup point does not inherit one from auxiliary data.
+          pickupStation: offer.pickupStation || (offer.source === "dom" && existing.source !== "dom" ? null : existing.pickupStation) || null };
       } else if (existing.offerId == null && offerId != null) {
         existing.offerId = offerId;
       }
