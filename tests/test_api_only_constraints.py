@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -462,15 +463,20 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         )
         decisions.append(pending)
 
-        summary, review_path, import_path = self.fixture.apply(decisions, name="pending-dom-repair")
-
-        for output_path in (review_path, import_path):
-            with open_readonly_workbook(output_path) as workbook:
-                ws = workbook["Sheet1"]
-                self.assertEqual(ws["I5"].value, 100)
-                self.assertEqual(ws["I6"].value, 101)
-        self.assertFalse(any(item["recommendation_type"] == "minimum_fallback"
-                             for item in summary["changes"]))
+        # Also with the production 8/11/14 list, where the pending 9-day scenario is not a required length.
+        for evidence in (None, {"8-20": [8, 11, 14]}):
+            with self.subTest(evidence=evidence):
+                self.fixture.config.pop("duration_band_evidence_days", None)
+                if evidence:
+                    self.fixture.config["duration_band_evidence_days"] = evidence
+                summary, review_path, import_path = self.fixture.apply(decisions, name="pending-dom-repair")
+                for output_path in (review_path, import_path):
+                    with open_readonly_workbook(output_path) as workbook:
+                        ws = workbook["Sheet1"]
+                        self.assertEqual(ws["I5"].value, 100)
+                        self.assertEqual(ws["I6"].value, 101)
+                self.assertFalse(any(item["recommendation_type"] == "minimum_fallback"
+                                     for item in summary["changes"]))
 
     def test_lower_api_cap_blocks_only_its_bucket_without_controlling_the_rate(self):
         self.fixture.write_workbook([
@@ -706,12 +712,51 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         self.assertFalse(targets)
         self.assertTrue(skipped)
 
+    def test_eight_length_schedule_needs_only_collected_days_8_11_14(self):
+        # Production since 21.12.2026: the schedule collects 8, 11 and 14 days, 11 as an API-only reference.
+        self.fixture.config["duration_band_evidence_days"] = {"8-20": [8, 11, 14]}
+        self.fixture.write_workbook([("CDMV", "WA1", "2026-12-01", 100)])
+        valid = [make_selected_candidate(day) for day in (8, 14)] + [make_api_only_constraint(11, cap=121)]
+        summary, review_path, _ = self.fixture.apply(valid, name="eight-lengths")
+        with open_readonly_workbook(review_path) as workbook:
+            self.assertEqual(workbook["Sheet1"]["I5"].value, 120)
+        self.assertEqual(summary["skipped_target_count"], 0)
+
+        columns = {day: (9, "8-20", 8, 20) for day in range(8, 21)}
+        broken = {
+            "missing 8": valid[1:],
+            "missing 14": [valid[0], valid[2]],
+            "missing API 11": valid[:2],
+            "duplicate 8": valid + [copy.deepcopy(valid[0])],
+            "unconfirmed 14": [valid[0], make_selected_candidate(14, status="popularity_pending"), valid[2]],
+            "unconfirmed extra 10": valid + [make_selected_candidate(10, cap=70, status="popularity_pending")],
+            "text duration 10": valid + [make_selected_candidate("10", cap=70, source_run_id="other-run")],
+        }
+        for label, decisions in broken.items():
+            with self.subTest(case=label):
+                targets, skipped = engine.build_targets(decisions, columns, self.fixture.config)
+                self.assertFalse(targets)
+                self.assertTrue(skipped)
+
+    def test_production_schedule_collects_every_required_band_duration(self):
+        workflow = (ROOT / ".github" / "workflows" / "discovercars-daily.yml").read_text(encoding="utf-8")
+        scheduled = {int(day) for day in re.search(r'SCHEDULE_DURATIONS: "([0-9,]+)"', workflow).group(1).split(",")}
+        config = engine.load_config(ROOT / "excel-rate-update.config.example.json")
+        for band, days in config["duration_band_evidence_days"].items():
+            self.assertLessEqual(set(days), scheduled, band)
+        self.assertLessEqual(engine.get_api_bucket_required_days(config), scheduled)
+
     def test_enabled_policy_legend_names_configured_api_days_and_full_confirmation_days(self):
         self.fixture.write_rules(api_days=[9, 12])
         legend = engine.get_pricing_hierarchy_legend_text(self.fixture.config)
         self.assertIn("Dla 9,12 dni tylko ograniczenia z API", legend)
         self.assertIn("pelne potwierdzenia 8,10,11,13,14", legend)
         self.assertIn("Odczyt API nie wyznacza sam stawke", legend)
+
+        self.fixture.config["duration_band_evidence_days"] = {"8-20": [8, 11, 14]}
+        self.fixture.write_rules(api_days=[9, 11, 12])
+        legend = engine.get_pricing_hierarchy_legend_text(self.fixture.config)
+        self.assertIn("Dla 11 dni tylko ograniczenia z API; pelne potwierdzenia 8,14.", legend)
 
 
 if __name__ == "__main__":

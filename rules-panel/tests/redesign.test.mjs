@@ -33,6 +33,11 @@ test('map uses band median, majority missing and identical summary criteria',()=
  assert.equal(mapCell([row(5,-90),row(6,-7),row(7,20)],'5-7').value,7);
  assert.equal(mapCell([8,9,10,11,12,13,14].map(d=>row(d,d-12)),'8-20').value,1);
  assert.equal(mapCell([8,9,10,11].map(d=>row(d,null,{mm:null})),'8-20').tone,'missing');
+ // Since 21.12.2026 the report collects 8, 11, 14: MM missing on all three is a problem, counted out of 3.
+ const eight=[2,3,4,5,7,8,11,14],noMm=mapCell([8,11,14].map(d=>row(d,null,{mm:null})),'8-20',eight);
+ assert.deepEqual([noMm.tone,noMm.problem,noMm.missing,noMm.total],['missing',true,3,3]);
+ assert.equal(mapCell([5,7].map(d=>row(d,null,{mm:null})),'5-7',eight).total,2);
+ assert.equal(mapCell([8,11,14].map(d=>row(d,null,{mm:null})),'8-20',[]).total,7,'No report list keeps the full band');
  const map=buildAttentionMap([{...row(3,-15),location:'B',date:'2026-11-03'},{...row(3,0),location:'A',date:'2026-11-03'}],['2026-11-03','2026-11-04']);
  assert.equal(map[0].location,'B');assert.equal(map[0].problems,1);assert.equal(map[0].cells[1].tone,'nodata');
 });

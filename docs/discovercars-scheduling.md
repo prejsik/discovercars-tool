@@ -4,7 +4,7 @@
 
 - Primary trigger: the Cloudflare Worker in `rules-panel/worker/scheduler.mjs` dispatches `workflow_dispatch` with `schedule_slot` and `report_date` at 09:37 (day, 20 pickup dates) and 18:07 (night, 45 pickup dates) Europe/Warsaw.
 - Fallback: GitHub cron at 09:42/10:02 and 18:12/18:32 Warsaw (summer/winter UTC counterparts are filtered). GitHub cron is best effort and often fires hours late; in practice the night fallback usually arrives while the dispatched night run is still verifying.
-- Same production scraper, locations, durations 2-14, Excel quality checks, Pages and Telegram secrets.
+- Same production scraper, locations, durations 2, 3, 4, 5, 7, 8, 11, 14 (`SCHEDULE_DURATIONS`), Excel quality checks, Pages and Telegram secrets.
 - A short, serialized gate checks and records the slot/date claim. Scraping and verification do not hold the shared Pages lock. Only the final publication job uses `discovercars-pages-site`, also used by manual report publication.
 - Pushes run the separate `discovercars-ci.yml` regression workflow. They do not start a production scrape, replace reports, or send Telegram messages.
 - Collection uses two independent runners with disjoint pickup dates and all requested locations/durations in each. Each runner allows four active pages (one chunk, two scenarios, two locations), keeping the previous aggregate eight-page budget. One-day manual scopes use one runner. The original global scope is checked again after merging.
@@ -28,7 +28,7 @@ Required: Node 22, this repository checked out at `/opt/discovercars-tool`, and 
 
 GitHub's per-run `GITHUB_TOKEN` cannot be reused permanently on an external server. Existing Telegram and pricing secrets stay in GitHub; do not copy them. Approve the target host/access before installation. Enable the provided timer there and verify with `systemctl list-timers` and `journalctl -u discovercars-scheduler.service`. Nonzero service exit means the start was not confirmed; wire it into the server's existing monitoring. No external alert destination is configured by these templates.
 
-External requests use `workflow_dispatch` with `schedule_slot=day` and `report_date=YYYY-MM-DD` on `main`. The production gate overrides manual smoke-test input defaults with all daily locations, rolling 20, durations 2-14. Both cron fallback and external dispatch share the same deduplication key. A trigger request accepted by GitHub is not proof the scraper started; the watchdog checks the jobs API for that.
+External requests use `workflow_dispatch` with `schedule_slot=day` and `report_date=YYYY-MM-DD` on `main`. The production gate overrides manual smoke-test input defaults with all daily locations, rolling 20, durations from `SCHEDULE_DURATIONS`. Both cron fallback and external dispatch share the same deduplication key. A trigger request accepted by GitHub is not proof the scraper started; the watchdog checks the jobs API for that.
 
 ## Verification
 

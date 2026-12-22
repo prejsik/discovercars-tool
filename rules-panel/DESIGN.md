@@ -9,7 +9,7 @@ scraper and schedules stay unchanged.
 ## Structure
 Four main sections: Pulpit, Ceny i rynek, Zasady cenowe, Baza i lokalizacje.
 Price review defaults to a branch/date map; the branch table remains available.
-A branch uses exact Excel bands 2, 3-4, 5-7 and 8-20 (market observations 8-14).
+A branch uses exact Excel bands 2, 3-4, 5-7 and 8-20 (market observations: the collected lengths, since 21.12.2026 8, 11 and 14).
 A side panel explains all observed durations, the base/import rates, and current
 minimum separately from the historical Excel decision. No averaging of rates.
 The calendar shows MM, competitor and absolute daily gap for each selected

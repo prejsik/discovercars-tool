@@ -25,6 +25,26 @@ def check_rate_package(workbook_path: Path, worksheet: str = "Sheet1") -> str:
     return title
 
 
+def check_band_evidence_days(config: dict, workbook_path: Path) -> None:
+    """Fail before collection, not hours later in the Excel step, when `duration_band_evidence_days`
+    names a band that is not a workbook column or lists lengths outside it."""
+    evidence = config.get("duration_band_evidence_days") or {}
+    if not isinstance(evidence, dict):
+        raise ValueError("duration_band_evidence_days must be an object keyed by workbook band, e.g. \"8-20\".")
+    book = engine.openpyxl.load_workbook(workbook_path, read_only=True)
+    try:
+        columns = engine.get_duration_columns(book[config.get("worksheet") or "Sheet1"], config)
+    finally:
+        book.close()
+    bands = {label: (low, high) for _col, label, low, high in columns.values()}
+    for band in evidence:
+        if band not in bands:
+            raise ValueError(f"duration_band_evidence_days band {band} is not a workbook column ({', '.join(bands)}).")
+        engine.get_band_evidence_days(config, {"duration_band": band, "duration_min_days": bands[band][0],
+                                               "duration_max_days": bands[band][1]})
+    engine.get_api_bucket_required_days(config)
+
+
 def validate_inputs(config_path: Path, workbook_path: Path) -> dict:
     config_path = config_path.resolve()
     config = engine.load_config(config_path)
@@ -46,6 +66,7 @@ def validate_inputs(config_path: Path, workbook_path: Path) -> dict:
     engine.get_location_type_floors(config)
     engine.get_api_only_constraint_rental_days(config)
     package = check_rate_package(workbook_path, config.get("worksheet") or "Sheet1")
+    check_band_evidence_days(config, workbook_path)
     digest = engine.sha256_file(workbook_path)
     confirmation = engine.load_baseline_confirmation(config, digest)
     return {"status": "ok", "scoped_rule_count": len(scoped),
