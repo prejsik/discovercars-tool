@@ -45,6 +45,12 @@ def validate_inputs(config_path: Path, workbook_path: Path) -> dict:
     scoped = engine.get_mandatory_scoped_floors(config)
     engine.get_location_type_floors(config)
     engine.get_api_only_constraint_rental_days(config)
+    # Fail before collection, not hours later in the Excel step, when a band's required lengths are invalid.
+    for band in (config.get("duration_band_evidence_days") or {}):
+        low, _, high = str(band).partition("-")
+        engine.get_band_evidence_days(config, {"duration_band": band, "duration_min_days": int(low),
+                                               "duration_max_days": int(high or low)})
+    engine.get_api_bucket_required_days(config)
     package = check_rate_package(workbook_path, config.get("worksheet") or "Sheet1")
     digest = engine.sha256_file(workbook_path)
     confirmation = engine.load_baseline_confirmation(config, digest)

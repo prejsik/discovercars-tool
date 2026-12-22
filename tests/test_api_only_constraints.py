@@ -719,10 +719,13 @@ class ApiOnlyConstraintTests(unittest.TestCase):
 
         columns = {day: (9, "8-20", 8, 20) for day in range(8, 21)}
         broken = {
-            "missing 14": valid[1:],
+            "missing 8": valid[1:],
+            "missing 14": [valid[0], valid[2]],
             "missing API 11": valid[:2],
             "duplicate 8": valid + [copy.deepcopy(valid[0])],
             "unconfirmed 14": [valid[0], make_selected_candidate(14, status="popularity_pending"), valid[2]],
+            "unconfirmed extra 10": valid + [make_selected_candidate(10, cap=70, status="popularity_pending")],
+            "text duration 10": valid + [make_selected_candidate("10", cap=70, source_run_id="other-run")],
         }
         for label, decisions in broken.items():
             with self.subTest(case=label):
@@ -737,9 +740,7 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         config["pricing_rules_file"] = str(ROOT / "pricing-rules.config.example.json")
         for band, days in config["duration_band_evidence_days"].items():
             self.assertLessEqual(set(days), scheduled, band)
-        required = engine.get_api_bucket_required_days(config)
-        self.assertLessEqual(required, scheduled)
-        self.assertTrue(engine.get_api_only_constraint_rental_days(config) & required)
+        self.assertLessEqual(engine.get_api_bucket_required_days(config), scheduled)
 
     def test_enabled_policy_legend_names_configured_api_days_and_full_confirmation_days(self):
         self.fixture.write_rules(api_days=[9, 12])
@@ -747,6 +748,11 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         self.assertIn("Dla 9,12 dni tylko ograniczenia z API", legend)
         self.assertIn("pelne potwierdzenia 8,10,11,13,14", legend)
         self.assertIn("Odczyt API nie wyznacza sam stawke", legend)
+
+        self.fixture.config["duration_band_evidence_days"] = {"8-20": [8, 11, 14]}
+        self.fixture.write_rules(api_days=[9, 11, 12])
+        legend = engine.get_pricing_hierarchy_legend_text(self.fixture.config)
+        self.assertIn("Dla 11 dni tylko ograniczenia z API; pelne potwierdzenia 8,14.", legend)
 
 
 if __name__ == "__main__":

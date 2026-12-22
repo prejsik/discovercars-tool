@@ -1300,6 +1300,8 @@ def validate_api_only_constraint_bucket(
     required_text = ",".join(str(day) for day in sorted(required_days))
     for items in by_location.values():
         required_items = [item for item in items if type(item.get("rental_days")) is int]
+        if len(required_items) != len(items):
+            return False, "API-only evidence requires an integer rental duration for every record in the cell."
         days = [item["rental_days"] for item in required_items]
         if not required_days <= set(days) or len(days) != len(set(days)):
             return False, (f"API-only evidence requires exactly one record for each duration {required_text} "
@@ -2250,8 +2252,8 @@ def get_pricing_hierarchy_legend_text(config: dict[str, Any]) -> str:
                       "potwierdzony konkurent pierwszy: minimum bez gwarancji rankingu. Poza 20 dniami lub przy "
                       "braku potwierdzenia zachowaj baze, jesli Top1 cenowo jest niemozliwe. ")
     api_days = get_api_only_constraint_rental_days(config)
-    if api_days and api_only_constraints_enabled(config, api_days) and api_days & get_api_bucket_required_days(config):
-        required_days = get_api_bucket_required_days(config)
+    required_days = get_api_bucket_required_days(config)
+    if api_days and api_only_constraints_enabled(config, api_days) and api_days & required_days:
         api_text = ",".join(str(day) for day in sorted(api_days & required_days))
         full_days = ",".join(str(day) for day in sorted(required_days - api_days))
         mandatory += (

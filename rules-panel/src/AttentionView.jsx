@@ -17,7 +17,7 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
  useEffect(()=>{onSelect(null);},[from,to,transmission,location,reason,onSelect]);
 
  const dates=useMemo(()=>rangeValid?dateRange(from,to):[],[from,to,rangeValid]);
- const map=useMemo(()=>buildAttentionMap(rows,dates,band),[rows,dates,band]);
+ const map=useMemo(()=>buildAttentionMap(rows,dates,band,data?.report?.durations),[rows,dates,band,data?.report?.durations]);
  // The branch filter narrows the map and prev/next; a branch outside it, or picked alone, steps through all branches.
  const picked=useMemo(()=>mapLocations===null?map:map.filter(branch=>mapLocations.includes(branch.location)),[map,mapLocations]);
  const visibleMap=reason==='all'?picked:picked.filter(branch=>branch.cells.some(cell=>cell.problem));

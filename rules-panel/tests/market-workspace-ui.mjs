@@ -73,7 +73,7 @@ try {
   await page.getByRole('combobox',{name:'Pokaż',exact:true}).waitFor();
   assert.equal(await page.getByRole('combobox',{name:'Pokaż',exact:true}).inputValue(),'problems');
   assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'automatic');
-  assert.equal(await page.locator('.attention-map tbody tr').count(),0,'A single missing duration out of the 3-4 band is not a map problem');
+  assert.equal(await page.locator('.attention-map tbody tr').count(),1,'MM missing in every collected 3-4 length (report durations 3, 8) is a map problem, as in the branch matrix');
   await page.getByRole('button',{name:'Pulpit',exact:true}).click();
   for(const width of [1440,1024,390]){
     await page.setViewportSize({width,height:1000});

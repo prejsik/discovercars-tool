@@ -10,7 +10,7 @@ wygenerowanych Exceli do pliku bazowego.
 `Ceny i rynek` ma wykres, kalendarz rynku, liste `Do sprawdzenia`, stawki
 Excel i wydarzenia. Wykres i kalendarz odczytuja sam istniejacy raport,
 takze gdy nie powstal nowy Excel. Filtry obejmuja lokalizacje, lotniska/miasto,
-skrzynie, daty startu i kilka dlugosci 2-14 dni. Kazda dlugosc ma osobny
+skrzynie, daty startu i kilka dlugosci najmu (od 21.12.2026: 2, 3, 4, 5, 7, 8, 11, 14 dni). Kazda dlugosc ma osobny
 wykres/kalendarz; brak ceny pozostaje przerwa, a nie zerem. Jeden filtr
 `Oddzial` (lista alfabetyczna z wyszukiwarka i skrotami Wszystkie / Lotniska /
 Poza lotniskami) obsluguje wszystkie widoki: kilka oddzialow zaweza mape
@@ -21,13 +21,13 @@ dotyczy MM i najtanszego innego dostawcy. Roznica za najem to roznica
 PLN/dobe pomnozona przez duration. Czas odczytu konkretnej oferty nie
 jest dostepny w aktualnym HTML; panel pokazuje poczatek zbierania raportu.
 Przeglad zaczyna sie od jednego wiersza na punkt odbioru, dla 14 dni i
-najmu 2-14. Pokazuje unikalne daty bez MM, udzial porownywalnych sprawdzen
+dlugosci najmu z raportu. Pokazuje unikalne daty bez MM, udzial porownywalnych sprawdzen
 z MM drozszym o ponad 10 PLN/dobe oraz osobno braki danych. Mianownik udzialu
 obejmuje tylko potwierdzone ceny obu dostawcow. Klikniecie oddzialu otwiera
 tabele dat x przedzialow Excel: 2, 3-4, 5-7 i 8-20 dni, po 20 dat.
 Komorka pokazuje rzeczywista stawke importowa wybranej klasy/kodu i najgorsza
 roznice rynkowa w przedziale, nie srednia. Rozwiniecie zachowuje wszystkie
-odczytane duration; rynek dla 8-20 obejmuje tylko 8-14. Potwierdzony brak MM
+odczytane duration; rynek dla 8-20 obejmuje zebrane dlugosci z raportu (8, 11, 14). Potwierdzony brak MM
 jest oddzielony od brakujacego/nieudanego odczytu. Cztery przedzialy pobieraja
 jeden skoroszyt i jedna baze w Web Workerze, bez ponownego pobierania rynku. Etykiety sa polskie, identyfikatory pozostaja
 niezmienione. Link HTML i link do scenariusza pozostaja przypisane do runa.
