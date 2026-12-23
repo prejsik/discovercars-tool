@@ -287,6 +287,8 @@
   .compact .market-calendar-grid .outside-report { min-height:28px }
   .compact .market-calendar .calendar-week span { padding:0 3px }
   .compact .map-legend { font-size:12px }
+  .compact .attention-view:not(.top-one-comparison) .attention-map .map-cell { min-width:56px }
+  .compact .attention-map tbody td+td { border-left:1px solid #ffffff80 }
   .compact .market-chart { padding:4px }
   .compact .band-workspace .band-matrix { min-width:660px }
   .compact .band-matrix th { font-size:12px }
