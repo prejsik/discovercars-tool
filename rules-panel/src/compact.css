@@ -4,7 +4,7 @@
   --bg:#f6f6f4; --ink:#202124; --muted:#56595e; --line:#d9dada;
   --neutral:white; --neutral-ink:#51565d; --over-2:#ffdcd6; --over-2-ink:#872519;
   --over-3:#ffbcb1; --over-3-ink:#762015; --under-2:#d7efe3; --under-2-ink:#145539;
-  --missing:#202124; --over-4:#f39a8c; --over-4-ink:#4f120a;
+  --over-4:#f39a8c; --over-4-ink:#4f120a;
   --under-3:#a6e0c3; --under-3-ink:#10492f;
   font-variant-numeric:tabular-nums;
 }
@@ -43,7 +43,6 @@
 }
 .compact .attention-map .map-cell { min-width:48px; padding-inline:3px; white-space:nowrap }
 .compact .top-one-comparison .map-cell { min-width:62px }
-.compact .attention-map tbody td+td { border-left:1px solid #ffffff80 }
 .compact .attention-map .map-total { background:#f1f2f2; padding:0 4px }
 .compact .map-legend { gap:4px 12px; margin:0 }
 .compact .map-legend span { white-space:normal }
@@ -289,6 +288,7 @@
   .compact .market-calendar .calendar-week span { padding:0 3px }
   .compact .map-legend { font-size:12px }
   .compact .attention-view:not(.top-one-comparison) .attention-map .map-cell { min-width:56px }
+  .compact .attention-map tbody td+td { border-left:1px solid #ffffff80 }
   .compact .market-chart { padding:4px }
   .compact .band-workspace .band-matrix { min-width:660px }
   .compact .band-matrix th { font-size:12px }
