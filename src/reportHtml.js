@@ -1003,12 +1003,17 @@ function buildHtmlReport(payload, options = {}) {
     @media (max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px) {
       body { padding: 10px; }
       .report-heading { margin:-10px -10px 10px; padding:10px; }
-      .report-heading .meta { flex-basis:100%; order:3; }
-      .report-heading .report-range { display:block; margin:0; }
+      .report-heading { gap:2px 16px; }
+      .report-heading .meta { display:flex; flex-wrap:wrap; flex-basis:100%; gap:0 12px; font-size:12px; }
+      .report-heading .report-range { margin:0; }
+      .report-nav a { min-height:44px; margin-block:-8px; }
+      .summary { gap: 2px 14px; }
       .compact-filter-toggle {
         display: block;
         width: 100%;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
+        padding-right: 36px;
+        background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2356595e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16M7 12h10M10 18h4'/%3E%3C/svg%3E") no-repeat right 12px center / 18px;
         text-align: left;
       }
       .toolbar { position: static; padding: 10px; }
@@ -1016,8 +1021,8 @@ function buildHtmlReport(payload, options = {}) {
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary { width: 100%; }
       .multi-options { max-width: calc(100vw - 20px); }
       .filter-field:nth-of-type(even) .multi-options { left: auto; right: 0; }
-      .legend-panel { flex-basis: 100%; }
-      .legend-panel > summary { padding: 6px 0; cursor: pointer; font-size: 13px; }
+      .legend-panel[open] { flex-basis: 100%; }
+      .legend-panel > summary { padding: 6px 0; cursor: pointer; }
       .legend { flex-direction: column; padding: 4px 0 8px; font-size: 13px; }
       .scenario { margin-bottom: 24px; contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 182px); }
       table, tbody, tr, td { display: block; width: 100%; }
