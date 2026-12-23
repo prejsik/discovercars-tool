@@ -74,12 +74,17 @@
 .compact .comparison .text-button:hover { text-decoration:underline }
 .compact .comparison tr:hover > * { box-shadow:inset 0 0 0 80px #20345f09 }
 .compact .comparison caption { text-align:left; font-weight:600; padding-block:5px }
-.compact .ranking .flag { background:#ffdcd6; color:#872519 }
-.compact .ranking meter { width:90px; margin-right:12px }
+.compact .ranking .flag { color:#872519; font-weight:600 }
+.compact .ranking .severe { background:#ffdcd6 }
+.compact .ranking .zero { color:#73777c }
+.compact .ranking .share { display:inline-block; min-width:36px }
+.compact .ranking meter { width:90px; margin-right:6px }
+.compact .ranking meter::-webkit-meter-bar { border:0; border-radius:2px; background:#e8e9e9 }
 .compact .ranking meter::-webkit-meter-optimum-value { background:#17633c }
 .compact .dashboard-status { padding:5px 0; margin:0 }
 .compact .dashboard-heading { margin:6px 0; gap:8px }
 .compact .dashboard-heading p { margin:0; font-size:12px }
+.compact .overview-actions a.button { text-decoration:none }
 .compact .overview-actions > * { margin:0 }
 .compact .dashboard-metrics { grid-template-rows:auto; margin:6px 0; gap:1px; background:var(--line) }
 .compact .dashboard-metric {
@@ -144,7 +149,11 @@
   .compact .market-day small:only-of-type { grid-column:1/-1; text-align:left }
   .compact .market-day small:last-child:not(:only-of-type) { grid-area:1/2; font-weight:600 }
   .compact .dashboard-status > div { display:block; line-height:1.35; padding:0 10px }
+  .compact .dashboard-status > div:first-child { padding-left:0 }
   .compact .dashboard-status > div > span { margin-right:6px }
+  .compact .ranking { table-layout:fixed }
+  .compact .ranking th:first-child { width:25% }
+  .compact .ranking thead th:nth-child(6) { width:15% }
   .compact .dashboard-status small { display:block }
   .compact .dashboard-status :is(.text-button,strong) { font-size:13px; min-height:0 }
   .compact .operations-dashboard { display:grid; gap:0; grid-template-columns:minmax(0,1fr) auto; align-items:center }
