@@ -58,10 +58,18 @@
 .compact .market-counts { padding-block:5px }
 .compact .market-calendar { gap:4px }
 .compact .calendar-section-heading { margin:0 }
-.compact .market-calendar-grid { background:var(--line); gap:1px }
-.compact .market-calendar-grid > span { background:#f3f4f4 }
-.compact .market-day { border-radius:0; min-height:70px }
-.compact .market-day.outside-report { background:#f3f4f4; color:var(--muted) }
+.compact .calendar-month { align-items:center }
+.compact .calendar-month strong { min-width:130px; text-align:center }
+.compact .market-calendar .calendar-week { gap:1px; text-align:left; margin-bottom:-2px }
+.compact .market-calendar .calendar-week span { padding:0 9px; background:none; font-weight:500 }
+.compact .market-calendar-grid { gap:1px }
+.compact .market-calendar-grid::before { background:#efefec; border-radius:0 }
+.compact .market-day { border:0; border-radius:0; min-height:70px; box-shadow:0 0 0 1px var(--line) }
+.compact .market-day.tone-missing small:last-child { display:none }
+.compact .market-day.outside-report { border:0; background:none; color:#6b6f74; min-height:30px }
+.compact .market-day.outside-report small { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.compact .market-day:enabled:hover { box-shadow:0 0 0 1px var(--line),inset 0 0 0 2px var(--ink) }
+.compact .market-workspace .evidence-note { max-width:none }
 .compact .comparison-scroll { overflow:auto; min-width:0; max-width:100%; margin-block:5px }
 .compact .comparison {
   width:100%; border-spacing:0; font-size:13px; background:white; white-space:nowrap;
@@ -78,7 +86,7 @@
 .compact .comparison caption { text-align:left; font-weight:600; padding-block:5px }
 .compact .ranking .flag { color:#872519; font-weight:600 }
 .compact .ranking .severe { background:#ffdcd6 }
-.compact .ranking .zero { color:#73777c }
+.compact .ranking .zero { color:#6b6f74 }
 .compact .ranking .share { display:inline-block; min-width:36px }
 .compact .ranking meter { width:90px; margin-right:6px }
 .compact .ranking meter::-webkit-meter-bar { border:0; border-radius:2px; background:#e8e9e9 }
@@ -145,6 +153,7 @@
     display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto;
     align-items:center; gap:2px; min-height:58px; padding:5px 9px;
   }
+  .compact .market-calendar-grid .outside-report { min-height:30px }
   .compact .market-day strong { grid-row:2; font-size:16px }
   .compact .market-day small { text-align:right }
   .compact .market-day small:first-of-type { grid-area:2/2 }
@@ -232,7 +241,9 @@
   .compact .group-row .group-premium { grid-row:auto; grid-column:1; font-size:12px }
   .compact .group-premium::before { content:"Dopłata "; color:var(--muted) }
   .compact .matrix-controls { align-items:start }
-  .compact .market-day { padding:2px }
+  .compact .market-calendar-grid .market-day { padding:4px 3px; min-height:86px }
+  .compact .market-calendar-grid .outside-report { min-height:28px }
+  .compact .market-calendar .calendar-week span { padding:0 3px }
   .compact .map-legend { font-size:12px }
   .compact .market-chart { padding:4px }
   .compact .prices-view .prices-table { display:table; table-layout:auto; background:white; white-space:nowrap; font-size:12px }
