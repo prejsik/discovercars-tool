@@ -117,19 +117,23 @@ function PriceChart({rows,duration,scale,onSelect}) {
   const height=245,left=48,right=16,top=20,bottom=35;
   const {min,max}=scale;
   const x=i=>left+(width-left-right)*(rows.length<=1?.5:i/(rows.length-1));const y=v=>top+(height-top-bottom)*(1-(v-min)/(max-min));
-  const labels=rows.length?[...new Set([0,Math.floor((rows.length-1)/2),rows.length-1])].filter(i=>i>=0):[];
+  const every=Math.max(1,Math.ceil(rows.length*56/(width-left-right)));
+  const roughStep=(max-min)/4,magnitude=10**Math.floor(Math.log10(roughStep));
+  const tickStep=magnitude*[1,2,2.5,5,10].find(n=>n*magnitude>=roughStep);
+  const ticks=Array.from({length:6},(_,i)=>(Math.ceil(min/tickStep)+i)*tickStep).filter(value=>value<=max);
   const peak=Math.max(1,...rows.map(row=>Math.abs(row.gap??0)));
   const bar=Math.min(32,(width-left-right)/Math.max(1,rows.length)*.62);
+  const cheaper=rows.some(row=>row.marketConfirmed&&row.gap>0),gapHeight=cheaper?128:72;
   const current=rows.find(r=>r.date===hovered)??null;
   return <section className="market-chart" ref={container} aria-label={`Porównanie cen, ${duration} dni`}><div className="chart-heading"><h2>{duration} dni</h2><div className="chart-legend"><span className="mm-line">MM Cars</span><span className="competitor-line">Najtańszy konkurent</span><span>PLN/dobę</span></div></div>
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} aria-label={`Ceny według dat startu, ${duration} dni`}>
-      {[0,.25,.5,.75,1].map(n=><g key={n}><line x1={left} x2={width-right} y1={y(min+n*(max-min))} y2={y(min+n*(max-min))} className="chart-grid"/><text x={left-8} y={y(min+n*(max-min))+4} textAnchor="end">{shortMoney(min+n*(max-min))}</text></g>)}
+      {ticks.map(value=><g key={value}><line x1={left} x2={width-right} y1={y(value)} y2={y(value)} className="chart-grid"/><text x={left-8} y={y(value)+4} textAnchor="end">{shortMoney(value)}</text></g>)}
       {['mm','competitor'].map(key=>lineSegments(rows,key,x,y).map((points,i)=><polyline className={`chart-line ${key}`} key={key+i} points={points}/>))}
       {rows.map((row,i)=><g key={row.date} role="button" tabIndex={0} aria-label={`${dayLabel(row.date)}, MM ${money(row.mm)} PLN, konkurencja ${money(row.competitor)} PLN`} onMouseEnter={()=>setHovered(row.date)} onFocus={()=>setHovered(row.date)} onClick={()=>onSelect(row)} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();onSelect(row);}}}><title>{dayLabel(row.date)} · MM {money(row.mm)} · {row.provider??'Konkurencja'} {money(row.competitor)}</title><rect x={x(i)-Math.max(4,(width-left-right)/Math.max(1,rows.length)/2)} y={top} width={Math.max(8,(width-left-right)/Math.max(1,rows.length))} height={height-top-bottom} fill="transparent"/>{['mm','competitor'].map(key=>row[key]!==null?<circle key={key} className={`chart-point ${key}`} cx={x(i)} cy={y(row[key])} r={row.date===hovered?5:3}/>:null)}</g>)}
-      {labels.map(i=><text key={i} x={x(i)} y={height-9} textAnchor={i===0?'start':i===rows.length-1?'end':'middle'}>{rows[i].date.slice(8)}.{rows[i].date.slice(5,7)}</text>)}
+      {rows.map((row,i)=>i%every===0&&<text key={row.date} x={x(i)} y={height-9} textAnchor="middle">{row.date.slice(8)}.{row.date.slice(5,7)}</text>)}
     </svg>
     <div className="gap-title">MM − konkurent · PLN/dobę</div>
-    <svg width="100%" height="128" viewBox={`0 0 ${width} 128`} aria-label="Różnica cen w PLN za dobę">
+    <svg width="100%" height={gapHeight} viewBox={`0 0 ${width} ${gapHeight}`} aria-label="Różnica cen w PLN za dobę">
       <line className="chart-grid" x1={left-16} x2={width} y1="64" y2="64"/>
       <text x="12" y="68">0</text>
       {rows.map((row,i)=>{
@@ -139,7 +143,7 @@ function PriceChart({rows,duration,scale,onSelect}) {
         return <g key={row.date}>
           <title>{dayLabel(row.date)} · {gapLabel(row.gap)}</title>
           <rect x={x(i)-bar/2} y={value>0?64-size:64} width={bar} height={size} fill={value>0?'#ab3725':'#17633c'}/>
-          {bar>=23&&<text x={x(i)} y={value>=0?57-size:79+size} textAnchor="middle">{missing?'?':signedPrice(value,0)}</text>}
+          {bar>=23&&<text x={x(i)} y={value>=0?57-size:79+size} textAnchor="middle">{!missing?signedPrice(value,0):row.marketConfirmed&&row.mm===null?'brak':'?'}</text>}
         </g>;
       })}
     </svg>

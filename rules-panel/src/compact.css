@@ -25,7 +25,10 @@
 .compact .view-tabs button[aria-selected="true"] { border-color:#ffb000 }
 .compact .market-workspace { gap:5px; grid-template-columns:minmax(0,1fr) }
 .compact .market-toolbar { grid-row:1; background:white; padding-inline:8px }
+.compact .prices-view .freshness-warning { margin:0; font-size:12px; color:#714800 }
+.compact .duration-chips .band-hint { margin-left:3px; opacity:.72 }
 .compact .market-filters { margin:0 }
+.compact .branch-filter .filter-label { margin-bottom:6px }
 .compact .market-filters>div:has(>.code) { display:flex; align-items:center; min-height:32px }
 .compact .attention-view,.compact .band-workspace,.compact .prices-view { gap:5px; min-width:0 }
 .compact .compact-market-source { margin:0; gap:8px }
@@ -72,6 +75,8 @@
 .compact .chart-line.competitor { stroke-dasharray:6 4 }
 .compact .market-chart { background:white; padding:10px; min-width:0 }
 .compact .gap-title { font-size:13px; font-weight:600 }
+.compact .market-chart .comparison-scroll { margin-block:10px 8px }
+.compact .chart-readout { font-size:12px; color:var(--muted) }
 .compact .market-chart svg { display:block }
 .compact .market-counts { padding-block:5px }
 .compact .market-calendar { gap:4px }
@@ -152,6 +157,8 @@
   .compact .market-workspace :is(.market-filters,.price-filters,.market-toolbar,.branch-header) :is(select,button,summary):not(.branch-only),
   .compact .operations-dashboard :is(.button,.segmented button) { min-height:32px; height:auto; padding-block:4px }
   .compact .market-filters>label { flex-basis:165px }
+  .compact .market-filters>.duration-select { flex:0 1 230px }
+  .compact .chart-readout { min-height:20px }
   .compact .market-filters>label:last-child { flex-basis:230px }
   .compact .prices-view .price-filters label { flex:0 1 124px }
   .compact .price-filters { gap:8px }
@@ -290,6 +297,7 @@
   .compact .prices-view .prices-table :is(td,th) { display:table-cell; padding:4px; font-size:12px; height:36px; vertical-align:middle; border-bottom:1px solid var(--line) }
   .compact .prices-view .prices-table td::before { display:none }
   .compact .prices-view .prices-table tr:not(.decision-row)>:first-child { position:sticky; left:0; background:white; text-align:left }
+  .compact .prices-view .prices-table thead tr:not(.decision-row)>:first-child { background:#e8e9e9 }
   .compact .decision-evidence { white-space:normal; width:calc(100vw - 42px); position:sticky; left:0; text-align:left }
   .compact .price-context,.compact .price-filters { gap:5px }
   .compact .prices-view .price-filters label { flex:1 1 98px }
@@ -297,6 +305,7 @@
   .compact .price-filters .duration-chips .band-hint { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .compact .prices-view .evidence-note { font-size:12px }
   .compact .market-counts { gap:4px 12px; padding:5px 0 }
-  .compact .market-toolbar .text-button { font-size:12px; padding:4px }
+  .compact .market-toolbar .text-button { font-size:12px; padding:4px 0 }
+  .compact .market-toolbar>.text-button { min-height:36px }
   .compact .market-workspace .market-toolbar { gap:2px 12px }
 }
