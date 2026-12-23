@@ -843,9 +843,11 @@ function buildHtmlReport(payload, options = {}) {
     .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
     .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
 
-    .scenario-heading th { text-align:left; background:#f1f2f2; padding:5px 8px; }
-    .scenario-heading h2 { margin:0; font-size:14px; }
-    .scenario-errors td { text-align:left; }
+    .scenario-heading th { text-align:left; background:#f1f2f2; padding:6px; border-top:1px solid var(--line); }
+    .scenario:first-of-type .scenario-heading th { border-top:0; }
+    .scenario-heading h2 { display:flex; align-items:baseline; gap:10px; margin:0; font-size:13px; font-weight:400; color:var(--muted); }
+    .scenario-heading strong { min-width:52px; color:var(--text); font-size:14px; font-weight:700; }
+    .scenario-errors td { text-align:left; padding-block:4px; }
     .scenario {
       content-visibility: auto;
       contain-intrinsic-block-size: auto calc(60px + var(--scenario-row-count) * 28px);
@@ -959,10 +961,9 @@ function buildHtmlReport(payload, options = {}) {
       color: var(--muted);
     }
 
-    .errors {
-      margin-top: 10px;
-      color: #a62320;
-    }
+    .errors { color: #a62320; }
+    .errors summary { cursor: pointer; }
+    .errors ul { margin: 4px 0; padding-left: 20px; }
 
     .empty-state {
       margin: 24px 0;
@@ -1222,10 +1223,10 @@ function buildHtmlReport(payload, options = {}) {
         + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
 
     function buildScenarioBody(scenario, rows) {
-      const safeTitle = escapeHtml(scenario.title);
+      const [period, days = ""] = scenario.title.split(" · ");
       const errors = buildErrors(scenario.errors);
       return '<tbody class="scenario" style="--scenario-row-count: ' + rows.length + '" data-date="' + escapeHtml(scenario.date) + '" data-duration="' + escapeHtml(scenario.duration) + '">'
-        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + safeTitle + '</h2></th></tr>'
+        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + (days ? "<strong>" + escapeHtml(days) + "</strong> " : "") + "<span>" + escapeHtml(period) + "</span></h2></th></tr>"
         + rows.map(buildRow).join("")
         + (errors ? '<tr class="scenario-errors"><td colspan="11">' + errors + '</td></tr>' : '')
         + '</tbody>';
