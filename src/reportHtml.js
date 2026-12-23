@@ -668,18 +668,18 @@ function buildHtmlReport(payload, options = {}) {
       min-height: 36px;
       border: 1px solid var(--control-line);
       border-radius: var(--radius);
-      background: var(--bg);
+      background-color: var(--panel);
       color: var(--text);
       padding: 6px 10px;
       font: inherit;
       font-size: 13px;
       transition: border-color 120ms;
     }
-    .toolbar select:hover, .toolbar input[type="date"]:hover, .multi-filter > summary:hover { border-color: #7b8797; }
-    .toolbar select {
+    .toolbar select:hover, .toolbar input[type="date"]:hover, .multi-filter > summary:hover { border-color: #56595e; }
+    .toolbar select, .multi-filter > summary {
       appearance: none;
       padding-right: 30px;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a9b4c0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2356595e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
       background-position: right 8px center;
       background-size: 16px;
@@ -689,7 +689,7 @@ function buildHtmlReport(payload, options = {}) {
       min-height: 36px;
       border: 1px solid var(--control-line);
       border-radius: var(--radius);
-      background: var(--panel-raised);
+      background: var(--panel);
       color: var(--text);
       padding: 7px 12px;
       font: inherit;
@@ -699,7 +699,7 @@ function buildHtmlReport(payload, options = {}) {
       transition: background 120ms, border-color 120ms;
     }
 
-    button:hover { background: #e8e9e9; border-color: #7b8797; }
+    button:hover { background: var(--panel-raised); border-color: #56595e; }
     button:disabled { cursor: default; opacity: 0.55; }
 
     :focus-visible {
@@ -712,35 +712,29 @@ function buildHtmlReport(payload, options = {}) {
     .multi-filter { position: relative; margin-top: 4px; }
     .multi-filter > summary {
       min-width: 130px;
+      overflow: hidden;
       cursor: pointer;
       list-style: none;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       line-height: 22px;
     }
     .multi-filter > summary::-webkit-details-marker { display: none; }
-    .multi-filter > summary::after {
-      content: "";
-      float: right;
-      width: 6px;
-      height: 6px;
-      margin: 6px 3px 0 14px;
-      border-right: 1.5px solid var(--muted);
-      border-bottom: 1.5px solid var(--muted);
-      transform: rotate(45deg);
-    }
-    .multi-filter[open] > summary::after { margin-top: 10px; transform: rotate(-135deg); }
+    .multi-filter[open] > summary { border-color: var(--focus); }
     .multi-options {
       position: absolute;
       z-index: 20;
       top: calc(100% + 4px);
       left: 0;
+      width: max-content;
       min-width: 220px;
       max-width: 340px;
       max-height: 280px;
       overflow-y: auto;
-      border: 1px solid var(--control-line);
-      border-radius: 4px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
       background: var(--panel);
-      box-shadow: 0 12px 28px #00000080;
+      box-shadow: 0 12px 32px #20212429, 0 2px 6px #20212414;
       padding: 6px;
     }
     .multi-option {
@@ -753,8 +747,8 @@ function buildHtmlReport(payload, options = {}) {
       font-size: 13px;
       cursor: pointer;
     }
-    .multi-option:hover { background: #e8e9e9; }
-    .multi-option input { flex: 0 0 auto; margin: 1px 0 0; }
+    .multi-option:hover { background: var(--panel-raised); }
+    .multi-option input { flex: 0 0 auto; margin: 3px 0 0; accent-color: #202124; }
 
     .summary {
       display: flex;
@@ -827,7 +821,9 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     .compact-filter-toggle { display: none; }
-    .toolbar-actions { display: flex; gap: 8px; }
+    .toolbar-actions { display: flex; gap: 4px; margin-left: auto; }
+    #reset-filters { border-color: transparent; color: #154f99; }
+    #reset-filters:hover { background: var(--panel-raised); }
 
     .quality-banner {
       display: flex;
@@ -1024,6 +1020,7 @@ function buildHtmlReport(payload, options = {}) {
       td:nth-child(4)::before, td:nth-child(5)::before { display:block; font-size:12px; margin-bottom:2px; }
       td:nth-child(6),td:nth-child(8),td:nth-child(10) { display:grid; grid-template-columns:46px minmax(0,1fr); align-items:center; gap:0; padding-left:8px !important; }
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary, button, .multi-option { min-height: 44px; }
+      .multi-filter > summary { line-height: 30px; }
       .multi-option { align-items: center; font-size: 14px; }
       .multi-option input { width: 18px; height: 18px; }
       .multi-options { max-height: min(280px, 45vh); }
