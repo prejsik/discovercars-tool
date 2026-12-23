@@ -4,6 +4,7 @@
   --bg:#f6f6f4; --ink:#202124; --muted:#56595e; --line:#d9dada;
   --neutral:white; --neutral-ink:#51565d; --over-2:#ffdcd6; --over-2-ink:#872519;
   --over-3:#ffbcb1; --over-3-ink:#762015; --under-2:#d7efe3; --under-2-ink:#145539;
+  --over-4:#f39a8c; --over-4-ink:#4f120a;
   --under-3:#a6e0c3; --under-3-ink:#10492f;
   font-variant-numeric:tabular-nums;
 }
@@ -27,6 +28,7 @@
 .compact .market-filters { margin:0 }
 .compact .attention-view,.compact .band-workspace,.compact .prices-view { gap:5px; min-width:0 }
 .compact .compact-market-source { margin:0; gap:8px }
+.compact .attention-map-scroll { scrollbar-gutter:auto }
 .compact .attention-map { border-spacing:0; background:white; font-size:13px }
 .compact .attention-map thead th { background:#e8e9e9; padding:3px 4px; font-size:12px }
 .compact .attention-map thead th.weekend { background:#d9dbdc }
