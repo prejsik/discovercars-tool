@@ -795,6 +795,7 @@ function buildHtmlReport(payload, options = {}) {
     .negative-gap { background:#d7efe3; color:#145539; }
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
+      .unit { display:none; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
       #report-results table { border-radius:0; overflow:visible; }
@@ -1173,7 +1174,9 @@ function buildHtmlReport(payload, options = {}) {
       const titleAttributes = resolvedTitle
         ? ' title="' + escapeHtml(resolvedTitle) + '" aria-label="' + safeContent + ". " + escapeHtml(resolvedTitle) + '"'
         : "";
-      return '<span class="' + classes + '"' + titleAttributes + ">" + safeContent + "</span>";
+      // Column headers already name the unit; other currencies stay visible.
+      const visibleContent = safeContent.replace(/ PLN\\/d$/, '<span class="unit"> PLN/d</span>');
+      return '<span class="' + classes + '"' + titleAttributes + ">" + visibleContent + "</span>";
     }
 
     function viewCell(mode, content, className = "", title = "") {
