@@ -17,6 +17,7 @@ const DAILY_RATE_FORMATTER = new Intl.NumberFormat("pl-PL", {
   maximumFractionDigits: 2
 });
 const DATE_TIME_FORMATTERS = new Map();
+const LOGO_DATA_URI = `data:image/svg+xml;base64,${fs.readFileSync(path.join(__dirname, "assets", "mm-cars-rental.svg")).toString("base64")}`;
 
 function normalizeProviderName(value) {
   return String(value || "")
@@ -784,13 +785,14 @@ function buildHtmlReport(payload, options = {}) {
     .copy-fallback input { width: 100%; padding: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
     #copy-view { min-width: 112px; }
     .report-heading {
-      display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
-      gap:4px 20px; margin-bottom:8px; background:#202124; color:white; padding:8px 14px;
+      display:flex; flex-wrap:wrap; align-items:center; gap:4px 24px;
+      margin:-12px -20px 12px; padding:8px 20px; min-height:48px; background:#202124; color:white;
     }
-    .report-heading h1 { margin:0; font-size:19px; }
+    .report-heading h1 { display:flex; align-items:center; gap:12px; margin:0; font-size:17px; }
+    .report-heading img { width:28px; height:28px; border-radius:6px; }
     .report-heading a { color:white; }
-    .report-heading .meta { color:#eee; margin:0; }
-    .report-heading .report-range { display:inline-block; margin:0 12px; }
+    .report-heading .meta { flex:1 1 auto; margin:0; color:#d5d6d8; }
+    .report-heading .report-range { display:inline-block; margin:0 0 0 20px; }
     .positive-gap { background:#ffdcd6; color:#872519; }
     .negative-gap { background:#d7efe3; color:#145539; }
     .gap { text-align:right; font-weight:600; }
@@ -1014,7 +1016,9 @@ function buildHtmlReport(payload, options = {}) {
 
     @media (max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px) {
       body { padding: 10px; }
-      h1 { font-size: 21px; }
+      .report-heading { margin:-10px -10px 10px; padding:10px; }
+      .report-heading .meta { flex-basis:100%; order:3; }
+      .report-heading .report-range { display:block; margin:0; }
       .compact-filter-toggle {
         display: block;
         width: 100%;
@@ -1058,9 +1062,9 @@ function buildHtmlReport(payload, options = {}) {
   </style>
 </head>
 <body data-offer-view="all">
-  <header class="report-heading"><h1>Kontrola cen DiscoverCars</h1>
-  <nav class="report-nav" aria-label="Raporty"><a href="https://prejsik.github.io/discovercars-tool/manual-reports/index.html">Raporty ręczne i pliki Excel</a></nav>
+  <header class="report-heading"><h1><img src="${LOGO_DATA_URI}" alt="" width="28" height="28">Kontrola cen DiscoverCars</h1>
   <div class="meta">Wygenerowano: ${escapeHtml(formatDateTime(generatedAt, timeZone))} · strefa ${escapeHtml(timeZone)}${minStartDate ? `<span class="report-range">Start najmu: ${escapeHtml(minStartDate.split("-").reverse().join("."))} – ${escapeHtml(maxStartDate.split("-").reverse().join("."))}</span>` : ""}</div>
+  <nav class="report-nav" aria-label="Raporty"><a href="https://prejsik.github.io/discovercars-tool/manual-reports/index.html">Raporty ręczne i pliki Excel</a></nav>
   </header>
   ${buildQualityBanner(options.quality)}
   <div class="summary" role="region" aria-label="Podsumowanie bieżącego widoku">
