@@ -787,6 +787,7 @@ function buildHtmlReport(payload, options = {}) {
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
       .unit, .legend-panel > summary { display:none; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { width:fit-content; margin:0 0 0 1px; padding:3px 5px; border-radius:4px; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
       #report-results table { border-radius:0; overflow:visible; }
@@ -1202,7 +1203,7 @@ function buildHtmlReport(payload, options = {}) {
       const others = [0,5,8]
         .filter(name => view[name] && !view[name + 1])
         .map(name => grosze(view[name + 2])).filter(value => value > 0);
-      if (!(mm > 0) || !others.length) return '<td class="gap">—</td>';
+      if (!(mm > 0) || !others.length) return '<td class="gap muted">—</td>';
       const gap = mm - Math.min(...others);
       // Same thresholds as the rules panel: +/-5 PLN stays neutral, stronger from 20 and 40 PLN.
       const size = Math.abs(gap) <= 500 ? 0 : Math.abs(gap) < 2000 ? 1 : Math.abs(gap) < 4000 ? 2 : 3;
@@ -1225,15 +1226,15 @@ function buildHtmlReport(payload, options = {}) {
         + '" data-top1-high-all="' + all[16] + '">'
         + '<td class="location">' + escapeHtml(row[0]) + "</td>"
         + viewCell(mode, view[11], view[12])
-        + viewCell(mode, view[13], "rank-cell")
-        + viewCell(mode, view[14], "count-cell")
+        + viewCell(mode, view[13], view[15] === "missing" ? "muted" : "rank-cell")
+        + viewCell(mode, view[14], view[15] === "missing" ? "muted" : "count-cell")
         + gapCell(view)
         + viewCell(mode, view[0], view[1])
         + viewCell(mode, view[2], view[3], view[4])
-        + viewCell(mode, view[5], view[6])
-        + viewCell(mode, view[7])
-        + viewCell(mode, view[8], view[9])
-        + viewCell(mode, view[10])
+        + viewCell(mode, view[5], view[6] || (view[5] === "Brak oferty" ? "muted" : ""))
+        + viewCell(mode, view[7], view[7] === "Brak oferty" ? "muted" : "")
+        + viewCell(mode, view[8], view[9] || (view[8] === "Brak oferty" ? "muted" : ""))
+        + viewCell(mode, view[10], view[10] === "Brak oferty" ? "muted" : "")
         + "</tr>";
     }
 
