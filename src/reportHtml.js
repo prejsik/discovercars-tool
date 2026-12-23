@@ -753,15 +753,14 @@ function buildHtmlReport(payload, options = {}) {
     .summary {
       display: flex;
       flex-wrap: wrap;
-      align-items: baseline;
-      gap: 4px 20px;
-      margin-bottom: 8px;
+      gap: 8px 18px;
       color: var(--muted);
+      margin-bottom: 7px;
       font-size: 13px;
     }
 
-    .summary strong { margin-right: 2px; color: var(--text); font-size: 17px; font-weight: 700; }
-    .summary-label { flex-basis: 100%; color: var(--text); font-size: 15px; font-weight: 600; }
+    .summary strong { color: var(--text); }
+    .summary-label { flex-basis: 100%; color: var(--text); font-weight: 600; }
     .report-range { display: block; margin-top: 5px; }
     .date-error { color: #a62320; margin: 0 0 7px; font-size: 14px; }
     input[aria-invalid="true"] { border-color: #a62320 !important; }
