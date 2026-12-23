@@ -762,10 +762,10 @@ function buildHtmlReport(payload, options = {}) {
     .summary strong { color: var(--text); }
     .summary-label { flex-basis: 100%; color: var(--text); font-weight: 600; }
     .report-range { display: block; margin-top: 5px; }
-    .date-error { color: #a62320; margin: 0 0 7px; font-size: 14px; }
+    .date-error { margin: 0 0 8px; padding: 8px 14px; border: 1px solid #e2a39c; border-radius: var(--radius); background: #fdeeec; color: #8a1f17; font-size: 13px; }
     input[aria-invalid="true"] { border-color: #a62320 !important; }
-    .empty-state p { margin-top: 0; }
-    .view-feedback { position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: min(420px, calc(100vw - 40px)); padding: 12px 16px; background: #173627; border: 1px solid #56886a; border-radius: 4px; font-size: 14px; color: #dcfce7; pointer-events: none; }
+    .empty-state p { margin: 0 0 16px; }
+    .view-feedback { position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: min(420px, calc(100vw - 40px)); padding: 12px 16px; background: #202124; border-radius: 8px; box-shadow: 0 12px 32px #20212433; font-size: 13px; color: #fff; pointer-events: none; }
     .copy-fallback { margin-bottom: 7px; }
     .copy-fallback input { width: 100%; padding: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
     #copy-view { min-width: 112px; }
@@ -787,6 +787,7 @@ function buildHtmlReport(payload, options = {}) {
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
       .unit, .legend-panel > summary { display:none; }
+      .gap > span { background:none; }
       .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { width:fit-content; margin-left:6px; padding:3px 6px; border-radius:4px; }
       #report-results tr:not(.scenario-heading,.scenario-errors) > :is(:nth-child(6),:nth-child(8),:nth-child(10)) { border-left:1px solid var(--line); }
       #report-results thead th:is(:nth-child(6),:nth-child(8),:nth-child(10)) { padding-left:12px; }
@@ -920,7 +921,7 @@ function buildHtmlReport(payload, options = {}) {
 
     tbody tr:last-child td { border-bottom: 0; }
 
-    tbody tr:hover td:not(.view-cell) { background-color: #f1f2f2; }
+    tbody tr:hover td.location { background-color: #f1f2f2; }
 
     tr > :is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(9),:nth-child(11)) {
       text-align:right;
@@ -979,19 +980,20 @@ function buildHtmlReport(payload, options = {}) {
     .errors ul { margin: 4px 0; padding-left: 20px; }
 
     .empty-state {
-      margin: 24px 0;
-      padding: 12px 20px;
+      margin: 0 0 40px;
+      padding: 56px 20px;
       border: 1px solid var(--line);
-      border-radius: 4px;
+      border-radius: var(--radius);
       background: var(--panel);
-      color: var(--muted);
+      color: var(--text);
+      font-size: 15px;
       text-align: center;
     }
 
     .report-actions {
       display: flex;
       justify-content: center;
-      margin: 4px 0 40px;
+      margin: 16px 0 40px;
     }
 
     @media (max-width: 1100px) {
