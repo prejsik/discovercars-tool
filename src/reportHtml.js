@@ -1038,6 +1038,13 @@ function buildHtmlReport(payload, options = {}) {
       .multi-option input { width: 18px; height: 18px; }
       .multi-options { max-height: min(280px, 45vh); }
       td::before { color: var(--muted); font-weight: 400; }
+      @media (min-width: 700px) {
+        .scenario { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 91px); }
+        .scenario-heading, .scenario-errors { grid-column: 1 / -1; }
+      }
+      @media (min-width: 1040px) {
+        .scenario { grid-template-columns: repeat(3, minmax(0, 1fr)); contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 61px); }
+      }
       td:nth-child(2)::before { content:"MM PLN/d"; }
       td:nth-child(3)::before { content:"Pozycja"; }
       td:nth-child(4)::before { content:"Tańsze oferty"; }
