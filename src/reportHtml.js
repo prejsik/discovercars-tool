@@ -787,7 +787,15 @@ function buildHtmlReport(payload, options = {}) {
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
       .unit, .legend-panel > summary { display:none; }
-      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { width:fit-content; margin:0 0 0 1px; padding:3px 5px; border-radius:4px; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { width:fit-content; margin-left:6px; padding:3px 6px; border-radius:4px; }
+      #report-results tr:not(.scenario-heading,.scenario-errors) > :is(:nth-child(6),:nth-child(8),:nth-child(10)) { border-left:1px solid var(--line); }
+      #report-results thead th:is(:nth-child(6),:nth-child(8),:nth-child(10)) { padding-left:12px; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view { padding-left:12px; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { padding-left:6px; }
+      #report-results thead th:nth-child(11), .scenario td:nth-child(11) .offer-view { padding-right:10px; }
+      #report-results tr > :nth-child(1):not([colspan]) { padding-left:10px; }
+      #report-results .scenario-heading th, #report-results .scenario-errors td { padding-left:10px; }
+      .scenario td.view-cell { padding:0; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
       #report-results table { border-radius:0; overflow:visible; }
@@ -880,8 +888,8 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     col.col-location { width:16%; }
-    col.col-company { width:11%; }
-    col.col-rate { width:7%; }
+    col.col-company { width:12%; }
+    col.col-rate { width:6%; }
     col.col-mm-rate, col.col-gap { width:8%; }
     col.col-rank, col.col-count { width:7%; }
 
@@ -1024,7 +1032,7 @@ function buildHtmlReport(payload, options = {}) {
       .scenario tr > td:nth-child(n+2):nth-child(-n+5) .offer-view { min-height:0; padding:2px 0; }
       .scenario tr > td:nth-child(2) .offer-view.mm { width:fit-content; margin-left:-6px; padding:2px 6px; border-radius:4px; }
       .scenario tr > td:nth-child(2) .unit { display:none; }
-      .scenario tr > td.gap { background:none; padding-top:0; }
+      .scenario tr > td.gap, .scenario tr > td.mm { background:none; }
       .gap > span { display:inline-block; margin-left:-6px; padding:2px 6px; border-radius:4px; }
       .scenario tr > td:is(:nth-child(6),:nth-child(8),:nth-child(10)) { grid-column:span 8; display:grid; grid-template-columns:46px minmax(0,1fr); align-items:center; }
       .scenario tr > td:is(:nth-child(7),:nth-child(9),:nth-child(11)) { grid-column:span 4; }
@@ -1185,8 +1193,8 @@ function buildHtmlReport(payload, options = {}) {
       return '<span class="' + classes + '"' + titleAttributes + ">" + visibleContent + "</span>";
     }
 
-    function viewCell(mode, content, className = "", title = "") {
-      return '<td class="view-cell">'
+    function viewCell(mode, content, className = "", title = "", cellClass = "") {
+      return '<td class="view-cell ' + cellClass + '">'
         + viewSpan(mode, content, className, title)
         + "</td>";
     }
@@ -1225,7 +1233,7 @@ function buildHtmlReport(payload, options = {}) {
         + '" data-top1-high-automatic="' + automatic[16]
         + '" data-top1-high-all="' + all[16] + '">'
         + '<td class="location">' + escapeHtml(row[0]) + "</td>"
-        + viewCell(mode, view[11], view[12])
+        + viewCell(mode, view[11], view[12], "", view[12])
         + viewCell(mode, view[13], view[15] === "missing" ? "muted" : "rank-cell")
         + viewCell(mode, view[14], view[15] === "missing" ? "muted" : "count-cell")
         + gapCell(view)
