@@ -631,29 +631,20 @@ function buildHtmlReport(payload, options = {}) {
       font-size: 13px;
     }
 
-    .legend-panel {
-      margin: 0 0 7px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      background: var(--panel);
-    }
-
-    .legend-panel > summary {
-      cursor: pointer;
-      padding: 5px 10px;
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .legend {
+    .results-bar {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
-      padding: 0 12px 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 24px;
+      margin: 0 0 8px;
       color: var(--muted);
-      font-size: 13px;
+      font-size: 12px;
     }
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+    .legend li { display: flex; align-items: center; gap: 6px; }
+    .legend i { width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px #00000014; }
+    .legend b { font-size: 12px; }
 
     .toolbar {
       display: flex;
@@ -797,7 +788,7 @@ function buildHtmlReport(payload, options = {}) {
     .negative-gap { background:#d7efe3; color:#145539; }
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
-      .unit { display:none; }
+      .unit, .legend-panel > summary { display:none; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
       #report-results table { border-radius:0; overflow:visible; }
@@ -835,13 +826,6 @@ function buildHtmlReport(payload, options = {}) {
       .t-dropdown, .t-toast { transition: none !important; animation: none !important; }
     }
 
-    .results-status {
-      color: var(--muted);
-      font-size: 12px;
-      min-height: 16px;
-      margin: -8px 0 18px;
-    }
-
     .compact-filter-toggle { display: none; }
     .toolbar-actions { display: flex; gap: 8px; }
 
@@ -862,13 +846,6 @@ function buildHtmlReport(payload, options = {}) {
     .quality-banner details { flex-basis: 100%; }
     .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
     .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
-
-    .badge {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 4px;
-      font-weight: 700;
-    }
 
     .scenario-heading th { text-align:left; background:#f1f2f2; padding:5px 8px; }
     .scenario-heading h2 { margin:0; font-size:14px; }
@@ -981,7 +958,6 @@ function buildHtmlReport(payload, options = {}) {
       color: #8f1d1d;
       font-weight: 700;
     }
-    .badge.top1-high { padding-inline: 0; }
 
     .muted {
       color: var(--muted);
@@ -1030,7 +1006,9 @@ function buildHtmlReport(payload, options = {}) {
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary { width: 100%; }
       .multi-options { max-width: calc(100vw - 20px); }
       .filter-field:nth-of-type(even) .multi-options { left: auto; right: 0; }
-      .results-status { margin-top: 0; }
+      .legend-panel { flex-basis: 100%; }
+      .legend-panel > summary { padding: 6px 0; cursor: pointer; font-size: 13px; }
+      .legend { flex-direction: column; padding: 4px 0 8px; font-size: 13px; }
       .scenario { margin-bottom: 10px; contain-intrinsic-block-size: auto calc(42px + var(--scenario-row-count) * 288px); }
       table, tbody, tr, td { display: block; width: 100%; }
       table { border: 0; border-radius: 0; background: transparent; overflow: visible; }
@@ -1075,17 +1053,6 @@ function buildHtmlReport(payload, options = {}) {
     <span><strong>${errorCount}</strong> ${polishPlural(errorCount, "błąd", "błędy", "błędów")} w całym raporcie</span>
     <span><strong id="summary-high">${highTop1Count}</strong> ze stawką Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</span>
   </div>
-  <details class="legend-panel">
-    <summary>Legenda oznaczeń</summary>
-    <div class="legend" role="region" aria-label="Znaczenie oznaczeń">
-      <span><span class="badge mm">MM Cars Rental</span> oferta MM Cars Rental</span>
-      <span><span class="badge mm mm-close">Blisko wyższej pozycji</span> do 10 PLN/d więcej od wyżej sklasyfikowanej firmy</span>
-      <span><span class="badge mm mm-top1-gap">Top1: +10 PLN/d</span> druga firma jest droższa o 10–19,99 PLN/d</span>
-      <span><span class="badge mm mm-top1-gap-20">Top1: +20 PLN/d</span> druga firma jest droższa o 20–29,99 PLN/d</span>
-      <span><span class="badge mm mm-top1-gap-30">Top1: +30 PLN/d</span> druga firma jest droższa o co najmniej 30 PLN/d</span>
-      <span><span class="badge top1-high">Top1 &gt; 150</span> stawka Top1 przekracza 150 PLN/d</span>
-    </div>
-  </details>
   <button class="compact-filter-toggle" id="toggle-filters" type="button" aria-expanded="false" aria-controls="report-filters">Pokaż filtry: lotniska</button>
   <div class="toolbar" id="report-filters" role="region" aria-label="Filtry raportu">
     <label>Skrzynia<select id="filter-transmission"><option value="all">Wszystkie auta</option><option value="automatic">Tylko automaty</option></select></label>
@@ -1104,7 +1071,20 @@ function buildHtmlReport(payload, options = {}) {
   <div class="date-error" id="date-error" role="alert" hidden></div>
   <div class="view-feedback t-toast" id="view-feedback" role="status" aria-live="polite"></div>
   <div class="copy-fallback" id="copy-fallback" hidden><label>Link do widoku<input id="view-link" type="url" readonly></label></div>
+  <div class="results-bar">
   <div class="results-status" id="results-status" role="status" aria-live="polite"></div>
+  <details class="legend-panel" id="legend">
+    <summary>Legenda oznaczeń</summary>
+    <ul class="legend" aria-label="Znaczenie oznaczeń">
+      <li title="Oferta MM Cars Rental"><i class="mm"></i>MM Cars Rental</li>
+      <li title="Oferta MM jest do 10 PLN/d droższa od wyżej sklasyfikowanej firmy"><i class="mm-close"></i>do 10 PLN/d od wyższej pozycji</li>
+      <li title="MM jest Top1, druga firma jest droższa o 10–19,99 PLN/d"><i class="mm-top1-gap"></i>Top1 z zapasem 10–19,99</li>
+      <li title="MM jest Top1, druga firma jest droższa o 20–29,99 PLN/d"><i class="mm-top1-gap-20"></i>Top1 z zapasem 20–29,99</li>
+      <li title="MM jest Top1, druga firma jest droższa o co najmniej 30 PLN/d"><i class="mm-top1-gap-30"></i>Top1 z zapasem ≥ 30</li>
+      <li title="Stawka Top1 przekracza ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d"><b class="top1-high">Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</b></li>
+    </ul>
+  </details>
+  </div>
   <div class="empty-state" id="empty-state" hidden role="region" aria-label="Wyniki filtrowania"><p id="empty-message">Brak wyników dla wybranych filtrów.</p><button type="button" id="empty-reset">Wyczyść filtry</button></div>
   <main id="report-results"></main>
   <div class="report-actions"><button id="load-more" type="button" hidden>Pokaż kolejne</button></div>
@@ -1277,6 +1257,7 @@ function buildHtmlReport(payload, options = {}) {
       appliedCompactLayout = compact;
       visibleScenarioLimit = scenarioPageSize;
       toolbar.hidden = compact;
+      document.getElementById("legend").open = !compact;
       updateCompactFilterToggle(toolbar.hidden);
       applyFilters(false);
     }
