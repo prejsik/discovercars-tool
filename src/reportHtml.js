@@ -778,8 +778,12 @@ function buildHtmlReport(payload, options = {}) {
     .report-heading a { color:white; }
     .report-heading .meta { flex:1 1 auto; margin:0; color:#d5d6d8; }
     .report-heading .report-range { display:inline-block; margin:0 0 0 20px; }
-    .positive-gap { background:#ffdcd6; color:#872519; }
-    .negative-gap { background:#d7efe3; color:#145539; }
+    .positive-gap { background:#ffe9e5; color:#872519; }
+    .positive-gap.gap-2 { background:#ffd2ca; color:#762015; }
+    .positive-gap.gap-3 { background:#ffb5a8; color:#5f120d; }
+    .negative-gap { background:#e0f3e9; color:#145539; }
+    .negative-gap.gap-2 { background:#c3e8d5; }
+    .negative-gap.gap-3 { background:#9bdabb; color:#0e3b20; }
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
       .unit, .legend-panel > summary { display:none; }
@@ -1200,7 +1204,9 @@ function buildHtmlReport(payload, options = {}) {
         .map(name => grosze(view[name + 2])).filter(value => value > 0);
       if (!(mm > 0) || !others.length) return '<td class="gap">—</td>';
       const gap = mm - Math.min(...others);
-      const tone = gap > 0 ? "positive-gap" : gap < 0 ? "negative-gap" : "";
+      // Same thresholds as the rules panel: +/-5 PLN stays neutral, stronger from 20 and 40 PLN.
+      const size = Math.abs(gap) <= 500 ? 0 : Math.abs(gap) < 2000 ? 1 : Math.abs(gap) < 4000 ? 2 : 3;
+      const tone = size ? (gap > 0 ? "positive-gap" : "negative-gap") + " gap-" + size : "";
       const value = (gap / 100).toLocaleString("pl-PL", {signDisplay:"exceptZero",minimumFractionDigits:2,maximumFractionDigits:2});
       return '<td class="gap ' + tone + '"><span class="' + tone + '">' + value + '</span></td>';
     }
@@ -1238,7 +1244,7 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     const tableHeader = '<table aria-label="Porównanie cen: wszystkie wybrane scenariusze"><colgroup><col class="col-location"><col class="col-mm-rate"><col class="col-rank"><col class="col-count"><col class="col-gap"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"></colgroup>'
-        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
+        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę. Bez tła: różnica do 5 PLN; mocniejszy kolor od 20 i 40 PLN.">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
 
     function buildScenarioBody(scenario, rows) {
       const [period, days = ""] = scenario.title.split(" · ");
