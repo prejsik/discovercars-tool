@@ -806,7 +806,7 @@ function buildHtmlReport(payload, options = {}) {
     .report-nav { margin: 0; }
     a { color: #154f99; text-underline-offset: 3px; }
     .report-nav a { display: inline-flex; min-height: 36px; align-items: center; font-size: 13px; }
-    .quality-banner summary { cursor: pointer; padding: 8px 0; }
+    .quality-banner summary { cursor: pointer; padding: 2px 0; }
     .quality-banner ul { margin: 4px 0; padding-left: 20px; line-height: 1.5; overflow-wrap: anywhere; }
     .t-dropdown {
       transform-origin: top left;
@@ -843,15 +843,22 @@ function buildHtmlReport(payload, options = {}) {
     .toolbar-actions { display: flex; gap: 8px; }
 
     .quality-banner {
-      margin: 0 0 16px;
-      padding: 10px 12px;
-      border: 2px solid #f0a020;
-      background: #3a2807;
-      color: #fff1c7;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 16px;
+      margin: 0 0 12px;
+      padding: 8px 14px;
+      border: 1px solid #e8c873;
+      border-radius: var(--radius);
+      background: #fff4d6;
+      color: #5d4100;
       font-size: 13px;
     }
 
-    .quality-failure { border-color: #ff5c5c; background: #3b1010; color: #ffd6d6; }
+    .quality-banner p { margin: 0; }
+    .quality-banner details { flex-basis: 100%; }
+    .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
+    .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
 
     .badge {
       display: inline-block;
