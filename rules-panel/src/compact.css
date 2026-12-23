@@ -26,6 +26,7 @@
 .compact .market-workspace { gap:5px; grid-template-columns:minmax(0,1fr) }
 .compact .market-toolbar { grid-row:1; background:white; padding-inline:8px }
 .compact .market-filters { margin:0 }
+.compact .market-filters>div:has(>.code) { display:flex; align-items:center; min-height:32px }
 .compact .attention-view,.compact .band-workspace,.compact .prices-view { gap:5px; min-width:0 }
 .compact .compact-market-source { margin:0; gap:8px }
 .compact .attention-map-scroll { scrollbar-gutter:auto }
@@ -48,7 +49,24 @@
 .compact .matrix-controls .technical-details { padding:2px 0; margin:0 }
 .compact .branch-header { margin:2px 0 }
 .compact .band-matrix td { vertical-align:middle; text-align:right; background:white }
-.compact .band-matrix thead th { background:#e8e9e9 }
+.compact .band-matrix thead th { background:#e8e9e9; color:#41464c; font-weight:600; padding-block:4px; vertical-align:bottom }
+.compact .band-matrix tbody tr>:is(th,td) { border-bottom:1px solid #e1e2e3 }
+.compact .band-matrix .band-cell { justify-content:end }
+.compact .band-matrix :is(thead th:not(:first-child),td.extra-rate) { padding-inline:9px }
+.compact .band-matrix .band-cell .price-badge { min-width:52px; text-align:right }
+.compact .band-workspace .evidence-note { margin:6px 0 0; font-size:12px }
+.compact .band-workspace .matrix-controls .technical-details { border:0; margin:0 }
+.compact .band-workspace .matrix-controls summary { padding:4px 0 }
+.compact .band-detail[open] { gap:8px; border-radius:0 }
+.compact .band-detail .band-key-rates { margin:0; padding:4px 0 10px }
+.compact .band-detail .band-key-rates dd { margin-top:2px }
+.compact .band-detail .evidence-note { max-width:none; margin:0 }
+.compact .band-detail .band-scenarios { padding:4px 0 0 }
+.compact .band-detail .band-scenarios table { border-collapse:collapse }
+.compact .band-detail .band-scenarios :is(td,th) { padding-block:4px; border-bottom:1px solid #e1e2e3 }
+.compact .band-detail .technical-details { margin:0; border:0; padding:0 }
+.compact .band-detail .technical-details>summary { padding:6px 0 }
+.compact .band-detail a.button { text-decoration:none }
 .compact .band-matrix .extra-rate { width:9% }
 .compact .band-matrix .price-badge { font-size:12px }
 .compact .chart-line.competitor { stroke-dasharray:6 4 }
@@ -263,6 +281,8 @@
   .compact .market-calendar .calendar-week span { padding:0 3px }
   .compact .map-legend { font-size:12px }
   .compact .market-chart { padding:4px }
+  .compact .band-workspace .band-matrix { min-width:660px }
+  .compact .band-matrix th { font-size:12px }
   .compact .prices-view .prices-table { display:table; table-layout:auto; background:white; white-space:nowrap; font-size:12px }
   .compact .prices-view .prices-table thead { display:table-header-group }
   .compact .prices-view .prices-table tbody { display:table-row-group }
