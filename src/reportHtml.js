@@ -17,6 +17,7 @@ const DAILY_RATE_FORMATTER = new Intl.NumberFormat("pl-PL", {
   maximumFractionDigits: 2
 });
 const DATE_TIME_FORMATTERS = new Map();
+const LOGO_DATA_URI = `data:image/svg+xml;base64,${fs.readFileSync(path.join(__dirname, "assets", "mm-cars-rental.svg")).toString("base64")}`;
 
 function normalizeProviderName(value) {
   return String(value || "")
@@ -577,7 +578,7 @@ function buildHtmlReport(payload, options = {}) {
       --text: #202124;
       --muted: #56595e;
       --focus: #1459b0;
-      --yellow-bg: #ffdfa1;
+      --yellow-bg: #ffefcb;
       --yellow-text: #513300;
       --blue-bg: #1e5bd7;
       --blue-text: #ffffff;
@@ -630,29 +631,20 @@ function buildHtmlReport(payload, options = {}) {
       font-size: 13px;
     }
 
-    .legend-panel {
-      margin: 0 0 7px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      background: var(--panel);
-    }
-
-    .legend-panel > summary {
-      cursor: pointer;
-      padding: 5px 10px;
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .legend {
+    .results-bar {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
-      padding: 0 12px 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 24px;
+      margin: 0 0 8px;
       color: var(--muted);
-      font-size: 13px;
+      font-size: 12px;
     }
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+    .legend li { display: flex; align-items: center; gap: 6px; }
+    .legend i { width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px #00000014; }
+    .legend b { font-size: 12px; }
 
     .toolbar {
       display: flex;
@@ -676,18 +668,18 @@ function buildHtmlReport(payload, options = {}) {
       min-height: 36px;
       border: 1px solid var(--control-line);
       border-radius: var(--radius);
-      background: var(--bg);
+      background-color: var(--panel);
       color: var(--text);
       padding: 6px 10px;
       font: inherit;
       font-size: 13px;
       transition: border-color 120ms;
     }
-    .toolbar select:hover, .toolbar input[type="date"]:hover, .multi-filter > summary:hover { border-color: #7b8797; }
-    .toolbar select {
+    .toolbar select:hover, .toolbar input[type="date"]:hover, .multi-filter > summary:hover { border-color: #56595e; }
+    .toolbar select, .multi-filter > summary {
       appearance: none;
       padding-right: 30px;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a9b4c0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2356595e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
       background-position: right 8px center;
       background-size: 16px;
@@ -697,7 +689,7 @@ function buildHtmlReport(payload, options = {}) {
       min-height: 36px;
       border: 1px solid var(--control-line);
       border-radius: var(--radius);
-      background: var(--panel-raised);
+      background: var(--panel);
       color: var(--text);
       padding: 7px 12px;
       font: inherit;
@@ -707,7 +699,7 @@ function buildHtmlReport(payload, options = {}) {
       transition: background 120ms, border-color 120ms;
     }
 
-    button:hover { background: #e8e9e9; border-color: #7b8797; }
+    button:hover { background: var(--panel-raised); border-color: #56595e; }
     button:disabled { cursor: default; opacity: 0.55; }
 
     :focus-visible {
@@ -720,35 +712,29 @@ function buildHtmlReport(payload, options = {}) {
     .multi-filter { position: relative; margin-top: 4px; }
     .multi-filter > summary {
       min-width: 130px;
+      overflow: hidden;
       cursor: pointer;
       list-style: none;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       line-height: 22px;
     }
     .multi-filter > summary::-webkit-details-marker { display: none; }
-    .multi-filter > summary::after {
-      content: "";
-      float: right;
-      width: 6px;
-      height: 6px;
-      margin: 6px 3px 0 14px;
-      border-right: 1.5px solid var(--muted);
-      border-bottom: 1.5px solid var(--muted);
-      transform: rotate(45deg);
-    }
-    .multi-filter[open] > summary::after { margin-top: 10px; transform: rotate(-135deg); }
+    .multi-filter[open] > summary { border-color: var(--focus); }
     .multi-options {
       position: absolute;
       z-index: 20;
       top: calc(100% + 4px);
       left: 0;
+      width: max-content;
       min-width: 220px;
       max-width: 340px;
       max-height: 280px;
       overflow-y: auto;
-      border: 1px solid var(--control-line);
-      border-radius: 4px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
       background: var(--panel);
-      box-shadow: 0 12px 28px #00000080;
+      box-shadow: 0 12px 32px #20212429, 0 2px 6px #20212414;
       padding: 6px;
     }
     .multi-option {
@@ -761,8 +747,8 @@ function buildHtmlReport(payload, options = {}) {
       font-size: 13px;
       cursor: pointer;
     }
-    .multi-option:hover { background: #e8e9e9; }
-    .multi-option input { flex: 0 0 auto; margin: 1px 0 0; }
+    .multi-option:hover { background: var(--panel-raised); }
+    .multi-option input { flex: 0 0 auto; margin: 3px 0 0; accent-color: #202124; }
 
     .summary {
       display: flex;
@@ -776,25 +762,41 @@ function buildHtmlReport(payload, options = {}) {
     .summary strong { color: var(--text); }
     .summary-label { flex-basis: 100%; color: var(--text); font-weight: 600; }
     .report-range { display: block; margin-top: 5px; }
-    .date-error { color: #a62320; margin: 0 0 7px; font-size: 14px; }
+    .date-error { margin: 0 0 8px; padding: 8px 14px; border: 1px solid #e2a39c; border-radius: var(--radius); background: #fdeeec; color: #8a1f17; font-size: 13px; }
     input[aria-invalid="true"] { border-color: #a62320 !important; }
-    .empty-state p { margin-top: 0; }
-    .view-feedback { position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: min(420px, calc(100vw - 40px)); padding: 12px 16px; background: #173627; border: 1px solid #56886a; border-radius: 4px; font-size: 14px; color: #dcfce7; pointer-events: none; }
+    .empty-state p { margin: 0 0 16px; }
+    .view-feedback { position: fixed; bottom: 20px; right: 20px; z-index: 30; max-width: min(420px, calc(100vw - 40px)); padding: 12px 16px; background: #202124; border-radius: 8px; box-shadow: 0 12px 32px #20212433; font-size: 13px; color: #fff; pointer-events: none; }
     .copy-fallback { margin-bottom: 7px; }
     .copy-fallback input { width: 100%; padding: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
     #copy-view { min-width: 112px; }
     .report-heading {
-      display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
-      gap:4px 20px; margin-bottom:8px; background:#202124; color:white; padding:8px 14px;
+      display:flex; flex-wrap:wrap; align-items:center; gap:4px 24px;
+      margin:-12px -20px 12px; padding:8px 20px; min-height:48px; background:#202124; color:white;
     }
-    .report-heading h1 { margin:0; font-size:19px; }
+    .report-heading h1 { display:flex; align-items:center; gap:12px; margin:0; font-size:17px; }
+    .report-heading img { width:28px; height:28px; border-radius:6px; }
     .report-heading a { color:white; }
-    .report-heading .meta { color:#eee; margin:0; }
-    .report-heading .report-range { display:inline-block; margin:0 12px; }
-    .positive-gap { background:#ffdcd6; color:#872519; }
-    .negative-gap { background:#d7efe3; color:#145539; }
+    .report-heading .meta { flex:1 1 auto; margin:0; color:#d5d6d8; }
+    .report-heading .report-range { display:inline-block; margin:0 0 0 20px; }
+    .positive-gap { background:#ffe9e5; color:#872519; }
+    .positive-gap.gap-2 { background:#ffd2ca; color:#762015; }
+    .positive-gap.gap-3 { background:#ffb5a8; color:#5f120d; }
+    .negative-gap { background:#e0f3e9; color:#145539; }
+    .negative-gap.gap-2 { background:#c3e8d5; }
+    .negative-gap.gap-3 { background:#9bdabb; color:#0e3b20; }
     .gap { text-align:right; font-weight:600; }
     @media screen and (min-width:1221px) {
+      .unit, .legend-panel > summary { display:none; }
+      .gap > span { background:none; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { width:fit-content; margin-left:6px; padding:3px 6px; border-radius:4px; }
+      #report-results tr:not(.scenario-heading,.scenario-errors) > :is(:nth-child(6),:nth-child(8),:nth-child(10)) { border-left:1px solid var(--line); }
+      #report-results thead th:is(:nth-child(6),:nth-child(8),:nth-child(10)) { padding-left:12px; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view { padding-left:12px; }
+      .scenario td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view.mm { padding-left:6px; }
+      #report-results thead th:nth-child(11), .scenario td:nth-child(11) .offer-view { padding-right:10px; }
+      #report-results tr > :nth-child(1):not([colspan]) { padding-left:10px; }
+      #report-results .scenario-heading th, #report-results .scenario-errors td { padding-left:10px; }
+      .scenario td.view-cell { padding:0; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
       #report-results table { border-radius:0; overflow:visible; }
@@ -806,7 +808,7 @@ function buildHtmlReport(payload, options = {}) {
     .report-nav { margin: 0; }
     a { color: #154f99; text-underline-offset: 3px; }
     .report-nav a { display: inline-flex; min-height: 36px; align-items: center; font-size: 13px; }
-    .quality-banner summary { cursor: pointer; padding: 8px 0; }
+    .quality-banner summary { cursor: pointer; padding: 2px 0; }
     .quality-banner ul { margin: 4px 0; padding-left: 20px; line-height: 1.5; overflow-wrap: anywhere; }
     .t-dropdown {
       transform-origin: top left;
@@ -832,37 +834,34 @@ function buildHtmlReport(payload, options = {}) {
       .t-dropdown, .t-toast { transition: none !important; animation: none !important; }
     }
 
-    .results-status {
-      color: var(--muted);
-      font-size: 12px;
-      min-height: 16px;
-      margin: -8px 0 18px;
-    }
-
     .compact-filter-toggle { display: none; }
-    .toolbar-actions { display: flex; gap: 8px; }
+    .toolbar-actions { display: flex; gap: 4px; margin-left: auto; }
+    #reset-filters { border-color: transparent; color: #154f99; }
+    #reset-filters:hover { background: var(--panel-raised); }
 
     .quality-banner {
-      margin: 0 0 16px;
-      padding: 10px 12px;
-      border: 2px solid #f0a020;
-      background: #3a2807;
-      color: #fff1c7;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 16px;
+      margin: 0 0 12px;
+      padding: 8px 14px;
+      border: 1px solid #e8c873;
+      border-radius: var(--radius);
+      background: #fff4d6;
+      color: #5d4100;
       font-size: 13px;
     }
 
-    .quality-failure { border-color: #ff5c5c; background: #3b1010; color: #ffd6d6; }
+    .quality-banner p { margin: 0; }
+    .quality-banner details { flex-basis: 100%; }
+    .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
+    .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
 
-    .badge {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 4px;
-      font-weight: 700;
-    }
-
-    .scenario-heading th { text-align:left; background:#f1f2f2; padding:5px 8px; }
-    .scenario-heading h2 { margin:0; font-size:14px; }
-    .scenario-errors td { text-align:left; }
+    .scenario-heading th { text-align:left; background:#f1f2f2; padding:6px; border-top:1px solid var(--line); }
+    .scenario:first-of-type .scenario-heading th { border-top:0; }
+    .scenario-heading h2 { display:flex; align-items:baseline; gap:10px; margin:0; font-size:13px; font-weight:400; color:var(--muted); }
+    .scenario-heading strong { min-width:52px; color:var(--text); font-size:14px; font-weight:700; }
+    .scenario-errors td { text-align:left; padding-block:4px; }
     .scenario {
       content-visibility: auto;
       contain-intrinsic-block-size: auto calc(60px + var(--scenario-row-count) * 28px);
@@ -890,8 +889,8 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     col.col-location { width:16%; }
-    col.col-company { width:11%; }
-    col.col-rate { width:7%; }
+    col.col-company { width:12%; }
+    col.col-rate { width:6%; }
     col.col-mm-rate, col.col-gap { width:8%; }
     col.col-rank, col.col-count { width:7%; }
 
@@ -922,7 +921,7 @@ function buildHtmlReport(payload, options = {}) {
 
     tbody tr:last-child td { border-bottom: 0; }
 
-    tbody tr:hover td:not(.view-cell) { background-color: #f1f2f2; }
+    tbody tr:hover td.location { background-color: #f1f2f2; }
 
     tr > :is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(9),:nth-child(11)) {
       text-align:right;
@@ -968,33 +967,33 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     .top1-high {
-      background: #7a1d1d;
-      color: #ffffff;
+      color: #8f1d1d;
+      font-weight: 700;
     }
 
     .muted {
       color: var(--muted);
     }
 
-    .errors {
-      margin-top: 10px;
-      color: #a62320;
-    }
+    .errors { color: #a62320; }
+    .errors summary { cursor: pointer; }
+    .errors ul { margin: 4px 0; padding-left: 20px; }
 
     .empty-state {
-      margin: 24px 0;
-      padding: 12px 20px;
+      margin: 0 0 40px;
+      padding: 56px 20px;
       border: 1px solid var(--line);
-      border-radius: 4px;
+      border-radius: var(--radius);
       background: var(--panel);
-      color: var(--muted);
+      color: var(--text);
+      font-size: 15px;
       text-align: center;
     }
 
     .report-actions {
       display: flex;
       justify-content: center;
-      margin: 4px 0 40px;
+      margin: 16px 0 40px;
     }
 
     @media (max-width: 1100px) {
@@ -1005,11 +1004,18 @@ function buildHtmlReport(payload, options = {}) {
 
     @media (max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px) {
       body { padding: 10px; }
-      h1 { font-size: 21px; }
+      .report-heading { margin:-10px -10px 10px; padding:10px; }
+      .report-heading { gap:2px 16px; }
+      .report-heading .meta { display:flex; flex-wrap:wrap; flex-basis:100%; gap:0 12px; font-size:12px; }
+      .report-heading .report-range { margin:0; }
+      .report-nav a { min-height:44px; margin-block:-8px; }
+      .summary { gap: 2px 14px; }
       .compact-filter-toggle {
         display: block;
         width: 100%;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
+        padding-right: 36px;
+        background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2356595e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16M7 12h10M10 18h4'/%3E%3C/svg%3E") no-repeat right 12px center / 18px;
         text-align: left;
       }
       .toolbar { position: static; padding: 10px; }
@@ -1017,28 +1023,50 @@ function buildHtmlReport(payload, options = {}) {
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary { width: 100%; }
       .multi-options { max-width: calc(100vw - 20px); }
       .filter-field:nth-of-type(even) .multi-options { left: auto; right: 0; }
-      .results-status { margin-top: 0; }
-      .scenario { margin-bottom: 10px; contain-intrinsic-block-size: auto calc(42px + var(--scenario-row-count) * 288px); }
+      .legend-panel[open] { flex-basis: 100%; }
+      .legend-panel > summary { padding: 6px 0; cursor: pointer; }
+      .legend { flex-direction: column; padding: 4px 0 8px; font-size: 13px; }
+      .scenario { margin-bottom: 24px; contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 182px); }
       table, tbody, tr, td { display: block; width: 100%; }
       table { border: 0; border-radius: 0; background: transparent; overflow: visible; }
       colgroup, thead { display: none; }
       tbody { display: grid; gap: 10px; }
-      tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 36%); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--panel); }
-      td { min-width:0; padding:5px 8px; font-size:13px; }
-      td.location { grid-column:1/-1; background:#e8e9e9; padding:8px; font-size:14px; }
-      .scenario tr > td:nth-child(-n+5):not(.location) { padding:5px 8px; text-align:left; }
-      .scenario td:nth-child(-n+5) .offer-view { padding:0; }
-      td:nth-child(2)::before, td:nth-child(3)::before,
-      td:nth-child(4)::before, td:nth-child(5)::before { display:block; font-size:12px; margin-bottom:2px; }
-      td:nth-child(6),td:nth-child(8),td:nth-child(10) { display:grid; grid-template-columns:38px minmax(0,1fr); align-items:center; gap:4px; }
+      tr { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+      .scenario tr > td { min-width:0; padding:5px 10px; font-size:13px; }
+      .scenario tr > td.location { grid-column:1/-1; border-bottom:0; padding:8px 10px 4px; font-size:14px; }
+      .scenario tr > td:nth-child(n+2):nth-child(-n+5) { grid-column:span 3; padding:0 4px 8px 10px; text-align:left; }
+      .scenario tr > td:nth-child(n+2):nth-child(-n+5)::before { display:block; margin-bottom:2px; font-size:12px; white-space:nowrap; }
+      .scenario tr > td:nth-child(n+2):nth-child(-n+5) .offer-view { min-height:0; padding:2px 0; }
+      .scenario tr > td:nth-child(2) .offer-view.mm { width:fit-content; margin-left:-6px; padding:2px 6px; border-radius:4px; }
+      .scenario tr > td:nth-child(2) .unit { display:none; }
+      .scenario tr > td.gap, .scenario tr > td.mm { background:none; }
+      .gap > span { display:inline-block; margin-left:-6px; padding:2px 6px; border-radius:4px; }
+      .scenario tr > td:is(:nth-child(6),:nth-child(8),:nth-child(10)) { grid-column:span 8; display:grid; grid-template-columns:46px minmax(0,1fr); align-items:center; }
+      .scenario tr > td:is(:nth-child(7),:nth-child(9),:nth-child(11)) { grid-column:span 4; }
+      .scenario tr > td:is(:nth-child(6),:nth-child(8),:nth-child(10)) .offer-view { width:fit-content; margin-left:-6px; padding:2px 6px; border-radius:4px; }
+      .scenario tr > td:is(:nth-child(7),:nth-child(9),:nth-child(11)) .offer-view { padding:2px 0; }
+      .scenario tr > td:nth-child(n+10) { border-bottom:0; }
+      .scenario tr.scenario-heading { display:block; border:0; border-radius:0; background:none; }
+      .scenario-heading th { display:block; border:0; padding:0; background:none; }
+      .scenario-heading h2 { font-size:14px; }
+      .scenario-heading strong { min-width:0; font-size:18px; }
+      .scenario tr.scenario-errors { display:block; border:0; background:none; }
+      .scenario tr:hover td { box-shadow:none; }
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary, button, .multi-option { min-height: 44px; }
+      .multi-filter > summary { line-height: 30px; }
       .multi-option { align-items: center; font-size: 14px; }
       .multi-option input { width: 18px; height: 18px; }
       .multi-options { max-height: min(280px, 45vh); }
       td::before { color: var(--muted); font-weight: 400; }
-      .scenario-heading, .scenario-errors { grid-template-columns:1fr; }
+      @media (min-width: 700px) {
+        .scenario { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 91px); }
+        .scenario-heading, .scenario-errors { grid-column: 1 / -1; }
+      }
+      @media (min-width: 1040px) {
+        .scenario { grid-template-columns: repeat(3, minmax(0, 1fr)); contain-intrinsic-block-size: auto calc(38px + var(--scenario-row-count) * 61px); }
+      }
       td:nth-child(2)::before { content:"MM PLN/d"; }
-      td:nth-child(3)::before { content:"Pozycja MM"; }
+      td:nth-child(3)::before { content:"Pozycja"; }
       td:nth-child(4)::before { content:"Tańsze oferty"; }
       td:nth-child(5)::before { content:"MM − konk."; }
       td:nth-child(6)::before { content:"Top 1"; }
@@ -1048,9 +1076,9 @@ function buildHtmlReport(payload, options = {}) {
   </style>
 </head>
 <body data-offer-view="all">
-  <header class="report-heading"><h1>Kontrola cen DiscoverCars</h1>
-  <nav class="report-nav" aria-label="Raporty"><a href="https://prejsik.github.io/discovercars-tool/manual-reports/index.html">Raporty ręczne i pliki Excel</a></nav>
+  <header class="report-heading"><h1><img src="${LOGO_DATA_URI}" alt="" width="28" height="28">Kontrola cen DiscoverCars</h1>
   <div class="meta">Wygenerowano: ${escapeHtml(formatDateTime(generatedAt, timeZone))} · strefa ${escapeHtml(timeZone)}${minStartDate ? `<span class="report-range">Start najmu: ${escapeHtml(minStartDate.split("-").reverse().join("."))} – ${escapeHtml(maxStartDate.split("-").reverse().join("."))}</span>` : ""}</div>
+  <nav class="report-nav" aria-label="Raporty"><a href="https://prejsik.github.io/discovercars-tool/manual-reports/index.html">Raporty ręczne i pliki Excel</a></nav>
   </header>
   ${buildQualityBanner(options.quality)}
   <div class="summary" role="region" aria-label="Podsumowanie bieżącego widoku">
@@ -1061,17 +1089,6 @@ function buildHtmlReport(payload, options = {}) {
     <span><strong>${errorCount}</strong> ${polishPlural(errorCount, "błąd", "błędy", "błędów")} w całym raporcie</span>
     <span><strong id="summary-high">${highTop1Count}</strong> ze stawką Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</span>
   </div>
-  <details class="legend-panel">
-    <summary>Legenda oznaczeń</summary>
-    <div class="legend" role="region" aria-label="Znaczenie oznaczeń">
-      <span><span class="badge mm">MM Cars Rental</span> oferta MM Cars Rental</span>
-      <span><span class="badge mm mm-close">Blisko wyższej pozycji</span> do 10 PLN/d więcej od wyżej sklasyfikowanej firmy</span>
-      <span><span class="badge mm mm-top1-gap">Top1: +10 PLN/d</span> druga firma jest droższa o 10–19,99 PLN/d</span>
-      <span><span class="badge mm mm-top1-gap-20">Top1: +20 PLN/d</span> druga firma jest droższa o 20–29,99 PLN/d</span>
-      <span><span class="badge mm mm-top1-gap-30">Top1: +30 PLN/d</span> druga firma jest droższa o co najmniej 30 PLN/d</span>
-      <span><span class="badge top1-high">Top1 &gt; 150</span> stawka Top1 przekracza 150 PLN/d</span>
-    </div>
-  </details>
   <button class="compact-filter-toggle" id="toggle-filters" type="button" aria-expanded="false" aria-controls="report-filters">Pokaż filtry: lotniska</button>
   <div class="toolbar" id="report-filters" role="region" aria-label="Filtry raportu">
     <label>Skrzynia<select id="filter-transmission"><option value="all">Wszystkie auta</option><option value="automatic">Tylko automaty</option></select></label>
@@ -1090,7 +1107,20 @@ function buildHtmlReport(payload, options = {}) {
   <div class="date-error" id="date-error" role="alert" hidden></div>
   <div class="view-feedback t-toast" id="view-feedback" role="status" aria-live="polite"></div>
   <div class="copy-fallback" id="copy-fallback" hidden><label>Link do widoku<input id="view-link" type="url" readonly></label></div>
+  <div class="results-bar">
   <div class="results-status" id="results-status" role="status" aria-live="polite"></div>
+  <details class="legend-panel" id="legend">
+    <summary>Legenda oznaczeń</summary>
+    <ul class="legend" aria-label="Znaczenie oznaczeń">
+      <li title="Oferta MM Cars Rental"><i class="mm"></i>MM Cars Rental</li>
+      <li title="Oferta MM jest do 10 PLN/d droższa od wyżej sklasyfikowanej firmy"><i class="mm-close"></i>do 10 PLN/d od wyższej pozycji</li>
+      <li title="MM jest Top1, druga firma jest droższa o 10–19,99 PLN/d"><i class="mm-top1-gap"></i>Top1 z zapasem 10–19,99</li>
+      <li title="MM jest Top1, druga firma jest droższa o 20–29,99 PLN/d"><i class="mm-top1-gap-20"></i>Top1 z zapasem 20–29,99</li>
+      <li title="MM jest Top1, druga firma jest droższa o co najmniej 30 PLN/d"><i class="mm-top1-gap-30"></i>Top1 z zapasem ≥ 30</li>
+      <li title="Stawka Top1 przekracza ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d"><b class="top1-high">Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</b></li>
+    </ul>
+  </details>
+  </div>
   <div class="empty-state" id="empty-state" hidden role="region" aria-label="Wyniki filtrowania"><p id="empty-message">Brak wyników dla wybranych filtrów.</p><button type="button" id="empty-reset">Wyczyść filtry</button></div>
   <main id="report-results"></main>
   <div class="report-actions"><button id="load-more" type="button" hidden>Pokaż kolejne</button></div>
@@ -1165,11 +1195,13 @@ function buildHtmlReport(payload, options = {}) {
       const titleAttributes = resolvedTitle
         ? ' title="' + escapeHtml(resolvedTitle) + '" aria-label="' + safeContent + ". " + escapeHtml(resolvedTitle) + '"'
         : "";
-      return '<span class="' + classes + '"' + titleAttributes + ">" + safeContent + "</span>";
+      // Column headers already name the unit; other currencies stay visible.
+      const visibleContent = safeContent.replace(/ PLN\\/d$/, '<span class="unit"> PLN/d</span>');
+      return '<span class="' + classes + '"' + titleAttributes + ">" + visibleContent + "</span>";
     }
 
-    function viewCell(mode, content, className = "", title = "") {
-      return '<td class="view-cell">'
+    function viewCell(mode, content, className = "", title = "", cellClass = "") {
+      return '<td class="view-cell ' + cellClass + '">'
         + viewSpan(mode, content, className, title)
         + "</td>";
     }
@@ -1186,11 +1218,13 @@ function buildHtmlReport(payload, options = {}) {
       const others = [0,5,8]
         .filter(name => view[name] && !view[name + 1])
         .map(name => grosze(view[name + 2])).filter(value => value > 0);
-      if (!(mm > 0) || !others.length) return '<td class="gap">—</td>';
+      if (!(mm > 0) || !others.length) return '<td class="gap muted">—</td>';
       const gap = mm - Math.min(...others);
-      const tone = gap > 0 ? "positive-gap" : gap < 0 ? "negative-gap" : "";
+      // Same thresholds as the rules panel: +/-5 PLN stays neutral, stronger from 20 and 40 PLN.
+      const size = Math.abs(gap) <= 500 ? 0 : Math.abs(gap) < 2000 ? 1 : Math.abs(gap) < 4000 ? 2 : 3;
+      const tone = size ? (gap > 0 ? "positive-gap" : "negative-gap") + " gap-" + size : "";
       const value = (gap / 100).toLocaleString("pl-PL", {signDisplay:"exceptZero",minimumFractionDigits:2,maximumFractionDigits:2});
-      return '<td class="gap ' + tone + '">' + value + '</td>';
+      return '<td class="gap ' + tone + '"><span class="' + tone + '">' + value + '</span></td>';
     }
 
     function buildRow(row, index) {
@@ -1206,16 +1240,16 @@ function buildHtmlReport(payload, options = {}) {
         + '" data-top1-high-automatic="' + automatic[16]
         + '" data-top1-high-all="' + all[16] + '">'
         + '<td class="location">' + escapeHtml(row[0]) + "</td>"
-        + viewCell(mode, view[11], view[12])
-        + viewCell(mode, view[13], "rank-cell")
-        + viewCell(mode, view[14], "count-cell")
+        + viewCell(mode, view[11], view[12], "", view[12])
+        + viewCell(mode, view[13], view[15] === "missing" ? "muted" : "rank-cell")
+        + viewCell(mode, view[14], view[15] === "missing" ? "muted" : "count-cell")
         + gapCell(view)
         + viewCell(mode, view[0], view[1])
         + viewCell(mode, view[2], view[3], view[4])
-        + viewCell(mode, view[5], view[6])
-        + viewCell(mode, view[7])
-        + viewCell(mode, view[8], view[9])
-        + viewCell(mode, view[10])
+        + viewCell(mode, view[5], view[6] || (view[5] === "Brak oferty" ? "muted" : ""))
+        + viewCell(mode, view[7], view[7] === "Brak oferty" ? "muted" : "")
+        + viewCell(mode, view[8], view[9] || (view[8] === "Brak oferty" ? "muted" : ""))
+        + viewCell(mode, view[10], view[10] === "Brak oferty" ? "muted" : "")
         + "</tr>";
     }
 
@@ -1226,13 +1260,13 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     const tableHeader = '<table aria-label="Porównanie cen: wszystkie wybrane scenariusze"><colgroup><col class="col-location"><col class="col-mm-rate"><col class="col-rank"><col class="col-count"><col class="col-gap"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"></colgroup>'
-        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
+        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę. Bez tła: różnica do 5 PLN; mocniejszy kolor od 20 i 40 PLN.">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
 
     function buildScenarioBody(scenario, rows) {
-      const safeTitle = escapeHtml(scenario.title);
+      const [period, days = ""] = scenario.title.split(" · ");
       const errors = buildErrors(scenario.errors);
       return '<tbody class="scenario" style="--scenario-row-count: ' + rows.length + '" data-date="' + escapeHtml(scenario.date) + '" data-duration="' + escapeHtml(scenario.duration) + '">'
-        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + safeTitle + '</h2></th></tr>'
+        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + (days ? "<strong>" + escapeHtml(days) + "</strong> " : "") + "<span>" + escapeHtml(period) + "</span></h2></th></tr>"
         + rows.map(buildRow).join("")
         + (errors ? '<tr class="scenario-errors"><td colspan="11">' + errors + '</td></tr>' : '')
         + '</tbody>';
@@ -1261,6 +1295,7 @@ function buildHtmlReport(payload, options = {}) {
       appliedCompactLayout = compact;
       visibleScenarioLimit = scenarioPageSize;
       toolbar.hidden = compact;
+      document.getElementById("legend").open = !compact;
       updateCompactFilterToggle(toolbar.hidden);
       applyFilters(false);
     }

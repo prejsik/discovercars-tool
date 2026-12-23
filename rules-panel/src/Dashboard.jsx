@@ -8,6 +8,7 @@ import {nextSchedule} from './change-review.mjs';
 import {branchRanking,dashboardOverview,topShare} from './dashboard-model.mjs';
 import {reviewDayLabel} from './panel-format.mjs';
 
+const countTone=count=>count?undefined:'zero';
 
 export function Dashboard({workspace,onMarket,market,changeCount=0,largeCount=0,onReview,onDiagnostics,transmission='automatic',onTransmissionChange}) {
  const {report,excel,links={},executions}=workspace?.status??{};
@@ -41,9 +42,9 @@ export function Dashboard({workspace,onMarket,market,changeCount=0,largeCount=0,
       <thead><tr><th>Oddział</th><th>Bez MM</th><th>Drożej &gt;10 zł</th><th>Zapas ≥30 zł</th><th>Top1</th><th>Udział Top1</th><th>Porównano</th><th>Bez danych</th></tr></thead>
       <tbody>{ranking.map(branch=><tr key={branch.location}>
         <th scope="row"><button className="text-button" onClick={()=>onMarket('all',{location:branch.location},[],transmission,{from:overview.dates[0],to:overview.dates.at(-1)})}>{locationLabel(branch.location)}</button></th>
-        <td className={branch.missing?'flag':''}>{branch.missing}</td><td>{branch.over}</td><td>{branch.reserve}</td>
-        <td>{branch.top}</td><td>{branch.comparable>0&&<meter min={0} max={branch.comparable} value={branch.top} aria-label="Udział Top1"/>}{topShare(branch.top,branch.comparable)}</td>
-        <td>{branch.comparable}</td><td>{branch.unavailable}</td>
+        <td className={!branch.missing?'zero':branch.missing>branch.comparable?'flag severe':'flag'}>{branch.missing}</td><td className={countTone(branch.over)}>{branch.over}</td><td className={countTone(branch.reserve)}>{branch.reserve}</td>
+        <td className={countTone(branch.top)}>{branch.top}</td><td>{branch.comparable>0&&<meter min={0} max={branch.comparable} value={branch.top} aria-label="Udział Top1"/>}<span className="share">{topShare(branch.top,branch.comparable)}</span></td>
+        <td className={countTone(branch.comparable)}>{branch.comparable}</td><td className={countTone(branch.unavailable)}>{branch.unavailable}</td>
       </tr>)}</tbody>
     </table>
   </div>
