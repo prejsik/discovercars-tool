@@ -1027,10 +1027,11 @@ function buildHtmlReport(payload, options = {}) {
       td { min-width:0; padding:5px 8px; font-size:13px; }
       td.location { grid-column:1/-1; background:#e8e9e9; padding:8px; font-size:14px; }
       .scenario tr > td:nth-child(-n+5):not(.location) { padding:5px 8px; text-align:left; }
-      .scenario td:nth-child(-n+5) .offer-view { padding:0; }
+      .scenario td:nth-child(-n+5) .offer-view { padding:0; min-height:0; }
+      .scenario td:nth-child(2) .offer-view.mm { width:fit-content; margin-left:-6px; padding:2px 6px; border-radius:4px; }
       td:nth-child(2)::before, td:nth-child(3)::before,
       td:nth-child(4)::before, td:nth-child(5)::before { display:block; font-size:12px; margin-bottom:2px; }
-      td:nth-child(6),td:nth-child(8),td:nth-child(10) { display:grid; grid-template-columns:38px minmax(0,1fr); align-items:center; gap:4px; }
+      td:nth-child(6),td:nth-child(8),td:nth-child(10) { display:grid; grid-template-columns:46px minmax(0,1fr); align-items:center; gap:0; padding-left:8px !important; }
       .toolbar select, .toolbar input[type="date"], .multi-filter > summary, button, .multi-option { min-height: 44px; }
       .multi-option { align-items: center; font-size: 14px; }
       .multi-option input { width: 18px; height: 18px; }
