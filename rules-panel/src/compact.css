@@ -107,6 +107,14 @@
 .compact .dashboard-metric span:first-child { min-height:0 }
 .compact .class-totals { margin:8px 0; font-weight:500 }
 .compact .group-table { background:white }
+.compact :is(.rule-table,.group-table) { border-radius:0; border-color:var(--line) }
+.compact :is(.table-head,.group-head) { background:#e8e9e9; color:#41464c; font-weight:600 }
+.compact .rules-view-switch { margin-top:8px }
+.compact .rule-calendar-view { gap:10px }
+.compact .rule-calendar-view h2 { color:var(--ink); font-size:16px }
+.compact .rule-calendar-view .calendar-week { margin-bottom:-4px; font-weight:500 }
+.compact .calendar-week span:nth-last-child(-n + 2) { background:#e8e9e9; border-radius:0 }
+.compact .rule-calendar-view .evidence-note { max-width:none }
 .compact .floor-columns { display:none }
 .compact .rule-row .dates-cell { min-width:0; overflow-wrap:anywhere; white-space:normal }
 .compact .dates-cell .status-label { white-space:normal }
@@ -145,6 +153,7 @@
   .compact .group-table :is(.group-head,.group-row) { grid-template-columns:1fr 2fr 1fr 1.5fr; padding:6px 12px }
   .compact .group-premium,.compact .group-head>span:nth-child(3) { text-align:right }
   .compact .rule-row,.compact .table-head { padding:6px 12px; gap:10px }
+  .compact .rule-row { min-height:50px }
   .compact .rule-section h2 { margin:10px 0 5px }
   .compact .section-toolbar,.compact .table-caption,.compact .context-line { margin:6px 0 }
 }
@@ -186,7 +195,7 @@
   .compact .attention-view:has(>.attention-map-scroll)>h2 { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
   .compact .market-toolbar .view-tabs button { min-height:34px }
   .compact .market-toolbar .view-tabs { gap:12px }
-  .compact .rules-view-switch { float:left; margin:0 10px 0 0 }
+  .compact .rules-view-switch { float:left; margin:6px 10px 6px 0 }
   .compact .rules-register { clear:both; gap:5px }
   .compact .rules-view-switch:has([aria-pressed=true]:last-child) { float:none }
   .compact .rule-row .rule-primary>div { line-height:1.25 }
@@ -198,7 +207,9 @@
   .compact .floor-table .duration-cell,.compact .floor-table .table-head>span:nth-child(3) { display:none }
   .compact .floor-table .floor-columns { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; text-align:right; font-size:13px; font-weight:500 }
   .compact .floor-columns>span>span { display:block }
+  .compact .floor-table .table-head .floor-columns { font-size:12px; font-weight:600 }
   .compact .floor-table .rate-cell { text-align:right }
+  .compact .floor-table :is(.dates-cell,.table-head>span:nth-last-child(2)) { padding-left:18px }
   .compact .floor-table .table-head>span:nth-child(2) { text-align:right }
   .compact .band-matrix .band-date { height:34px }
   .compact .band-matrix .band-cell { height:33px; padding:3px 6px }
@@ -241,6 +252,12 @@
   .compact .group-row .group-premium { grid-row:auto; grid-column:1; font-size:12px }
   .compact .group-premium::before { content:"Dopłata "; color:var(--muted) }
   .compact .matrix-controls { align-items:start }
+  .compact article.rule-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) 35px; gap:6px 10px; padding:12px 8px }
+  .compact article.rule-row .rule-primary { grid-column:1/4 }
+  .compact article.rule-row .row-action { grid-column:4 }
+  .compact article.rule-row :is(.rate-cell,.duration-cell,.dates-cell) { grid-row:2; align-self:end; line-height:1.3 }
+  .compact article.rule-row .duration-cell { grid-column:2 }
+  .compact article.rule-row .dates-cell { grid-column:3/5 }
   .compact .market-calendar-grid .market-day { padding:4px 3px; min-height:86px }
   .compact .market-calendar-grid .outside-report { min-height:28px }
   .compact .market-calendar .calendar-week span { padding:0 3px }
