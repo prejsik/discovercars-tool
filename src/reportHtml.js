@@ -976,10 +976,10 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     .top1-high {
-      background: #f3e4e1;
-      color: #7a1d1d;
-      font-weight: 600;
+      color: #8f1d1d;
+      font-weight: 700;
     }
+    .badge.top1-high { padding-inline: 0; }
 
     .muted {
       color: var(--muted);
