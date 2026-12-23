@@ -577,7 +577,7 @@ function buildHtmlReport(payload, options = {}) {
       --text: #202124;
       --muted: #56595e;
       --focus: #1459b0;
-      --yellow-bg: #ffdfa1;
+      --yellow-bg: #ffefcb;
       --yellow-text: #513300;
       --blue-bg: #1e5bd7;
       --blue-text: #ffffff;
@@ -976,8 +976,9 @@ function buildHtmlReport(payload, options = {}) {
     }
 
     .top1-high {
-      background: #7a1d1d;
-      color: #ffffff;
+      background: #f3e4e1;
+      color: #7a1d1d;
+      font-weight: 600;
     }
 
     .muted {
