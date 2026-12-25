@@ -1,4 +1,4 @@
-import { workbookRows, selectRates, selectReviews, readMarket, readMarketRows, combineEvidence } from './price-evidence.mjs';
+import { workbookRows, selectRates, selectReviews, readMarketRows, combineEvidence } from './price-evidence.mjs';
 import {MATRIX_BANDS} from './band-matrix.mjs';
 
 function requestOptions(signal) {
@@ -7,20 +7,35 @@ function requestOptions(signal) {
   return {credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,timeout]):timeout};
 }
 
-async function sourceBytes(kind,context,request,{signal,cache}) {
+const parsers={
+  workbook:bytes=>({rates:workbookRows(bytes,'Sheet1'),reviews:workbookRows(bytes,'Recommendations Review')}),
+  baseline:bytes=>workbookRows(bytes,'Sheet1'),
+  market:readMarketRows,
+  summary:bytes=>JSON.parse(new TextDecoder().decode(bytes)),
+};
+
+// The cache (a Map) keeps the parsed content of one verified file per kind,
+// because reading a workbook takes seconds. One is enough: the server refuses
+// every run except the current one. A cached value is never changed.
+async function readSource(kind,context,request,{signal,cache}) {
   signal?.throwIfAborted();
   const source=kind==='market'?context.report:context.excel;
   const hash=kind==='market'?source.reportSha256:kind==='workbook'?source.files?.['rates-updated.xlsx']:kind==='baseline'?source.baselineSha256:context.summarySha256;
-  const key=/^[a-f0-9]{64}$/.test(hash??'')?JSON.stringify([kind,source.runId,source.revision,hash]):null;
-  const cached=key&&cache?.get(key);if(cached)return cached;
+  const key=/^[a-f0-9]{64}$/.test(hash??'')?JSON.stringify([source.runId,source.revision,hash]):null;
+  const isCached=()=>key!==null&&cache?.get(kind)?.key===key;
+  if(isCached())return cache.get(kind).value;
   const bytes=await request(kind);signal?.throwIfAborted();
-  if(key){
-    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
-    signal?.throwIfAborted();
-    if(digest!==hash)throw Object.assign(new Error('Źródło cen zmieniło się podczas odczytu. Odśwież panel.'),{status:409});
-    cache?.set(key,bytes);
-  }
-  return bytes;
+  if(key===null)return parsers[kind](bytes);
+  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
+  signal?.throwIfAborted();
+  if(digest!==hash)throw Object.assign(new Error('Źródło cen zmieniło się podczas odczytu. Odśwież panel.'),{status:409});
+  // Another query may have parsed the same file during this download.
+  if(isCached())return cache.get(kind).value;
+  cache?.delete(kind); // free the previous run before parsing the next one
+  // Cell texts are slices of the whole sheet XML; a copy lets that text go.
+  const value=structuredClone(parsers[kind](bytes));
+  cache?.set(kind,{key,value});
+  return value;
 }
 
 export async function loadMarketEvidence(query,fetcher=(...args)=>fetch(...args),options={}) {
@@ -30,10 +45,14 @@ export async function loadMarketEvidence(query,fetcher=(...args)=>fetch(...args)
     if(!response.ok){const body=await response.json().catch(()=>({}));throw Object.assign(new Error(body.error||'Nie można odczytać raportu rynku.'),{status:response.status});}
     return kind?new Uint8Array(await response.arrayBuffer()):response.json();
   }
-  const context=await request();const rows=readMarketRows(await sourceBytes('market',context,request,options));
+  const context=await request();const rows=await readSource('market',context,request,options);
   if((await request()).signature!==context.signature) throw Object.assign(new Error('Raport zmienił się podczas odczytu. Odśwież panel.'),{status:409});
   return {...context,rows};
 }
+
+const selectMarket=(rows,query)=>rows.filter(row=>row.duration===query.duration&&row.location===query.location
+  &&row.transmission===(query.transmission==='all'?'all':'automatic'))
+  .map(row=>({date:row.date,mm:row.mm,competitor:row.competitor,provider:row.provider,rank:row.rankLabel}));
 
 export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args),options={}) {
   const params=new URLSearchParams(query);
@@ -47,18 +66,16 @@ export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args)
     return kind?new Uint8Array(await response.arrayBuffer()):response.json();
   }
   const context=await request();const {report,excel,location}=context;const warnings=[];
-  const source=kind=>sourceBytes(kind,context,request,options);
-  const bytes=await source('workbook');
-  const finalRows=workbookRows(bytes,'Sheet1');
-  const reviewRows=workbookRows(bytes,'Recommendations Review');
+  const source=kind=>readSource(kind,context,request,options);
+  const {rates:finalRows,reviews:reviewRows}=await source('workbook');
   let baseRows=[];let market=[];let changes=[];
-  try {baseRows=workbookRows(await source('baseline'),'Sheet1');}
+  try {baseRows=await source('baseline');}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie potwierdzono historycznej bazy tego Excela. Nie zastąpiono jej obecną bazą.');}
-  try {if(query.mode!=='matrix')market=readMarket(await source('market'),{...query,location});}
+  try {if(query.mode!=='matrix')market=selectMarket(await source('market'),{...query,location});}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie można odczytać cen rynkowych. Stawki i uzasadnienia z Excela są nadal dostępne.');}
   if(context.summarySha256) {
     try {
-      const summary=JSON.parse(new TextDecoder().decode(await source('summary')));
+      const summary=await source('summary');
       if(summary.input_workbook_sha256!==excel.baselineSha256)throw new Error('different baseline');
       changes=Array.isArray(summary.changes)?summary.changes:[];
     } catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Szczegóły liczbowe decyzji są niedostępne. Dostępne uzasadnienia pochodzą z arkusza rekomendacji.');}

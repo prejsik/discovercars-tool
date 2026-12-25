@@ -1,6 +1,5 @@
 import { loadPriceEvidence, loadMarketEvidence } from './price-loader.mjs';
-import {createPriceSourceCache} from './price-source-cache.mjs';
-const cache=createPriceSourceCache(),jobs=new Map();
+const cache=new Map(),jobs=new Map();
 self.onmessage=async({data:{id,query,cancel}})=>{
   if(cancel){jobs.get(id)?.abort();return;}
   const controller=new AbortController();jobs.set(id,controller);
