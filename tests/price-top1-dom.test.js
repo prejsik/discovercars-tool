@@ -1,8 +1,10 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const http = require("node:http");
 const os = require("node:os");
 const test = require("node:test");
 const { chromium } = require("playwright");
-const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { createSharedBrowserProvider, createStaticAssetStore, DiscoverCarsScraper } = require("../src/discovercars/scraper");
 
 const location = "Gdansk Airport (GDN)";
 
@@ -445,4 +447,169 @@ test("a total for another rental length is never read as a price for the request
 
   assert.deepEqual(offers, []);
   assert.equal(domEvidence.ranking_complete, false);
+});
+
+const LONG_LIVED = { "cache-control": "max-age=315360000" };
+const JS = { ...LONG_LIVED, "content-type": "application/javascript; charset=UTF-8" };
+
+// A local site: `answer(path, response, socket, visitOfThisPath)` replies, `visit()` opens it in a fresh context like one price read.
+async function withSite(answer, run) {
+  const downloads = {};
+  const server = http.createServer((request, response) => {
+    downloads[request.url] = (downloads[request.url] || 0) + 1;
+    answer(request.url, response, request.socket, downloads[request.url]);
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const browserProvider = createSharedBrowserProvider(async () => browser);
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const scraper = new DiscoverCarsScraper(scraperConfig(browser, { baseUrl, browserProvider, domOnly: true }));
+  const visit = async (read, prepare = async () => {}) => {
+    const context = await browser.newContext();
+    try {
+      await scraper.configureContext(context);
+      await prepare(context);
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: "load" });
+      return await page.evaluate(read);
+    } finally {
+      await context.close();
+    }
+  };
+  try {
+    await run({ baseUrl, browserProvider, downloads, scraper, visit });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test("only the site's unchanging JS and CSS are kept between fresh contexts", async () => {
+  let version = "0a1b2c3d4e5f6";
+  const app = () => `window.app = "zażółć ${version}";`;
+  const chunk = (name) => `/_next/static/chunks/${name}`;
+  await withSite((path, response) => {
+    const reply = (headers, body, status = 200) => { response.writeHead(status, headers); response.end(body); };
+    if (path === chunk(`${version}.js`)) return reply(JS, app());
+    if (path === chunk(`${version}.css`)) return reply({ ...LONG_LIVED, "content-type": "text/css" }, "body { color: rgb(1, 2, 3); }");
+    if (path === chunk("cookie-0a1b2c3d.js")) return reply({ ...JS, "set-cookie": "seen=1; Path=/" }, "window.cookie = 1;");
+    if (path === chunk("short-0a1b2c3d.js")) return reply({ ...JS, "cache-control": "max-age=60" }, "window.short = 1;");
+    if (path === chunk("gone-0a1b2c3d.js")) return reply(JS, "missing", 404);
+    if (path === chunk("page-0a1b2c3d.js")) return reply({ ...LONG_LIVED, "content-type": "text/html" }, "<p>error page</p>");
+    if (path === "/plain.js" || path === chunk("other-0a1b2c3d.js")) return reply(JS, "window.other = 1;");
+    if (path === "/api/v2/search") return reply({ ...LONG_LIVED, "content-type": "application/json" }, "{}");
+    const integrity = `sha256-${crypto.createHash("sha256").update(app()).digest("base64")}`;
+    const otherOrigin = `http://localhost:${response.socket.localPort}`;
+    return reply({ ...LONG_LIVED, "content-type": "text/html" }, `<link rel="stylesheet" href="${chunk(`${version}.css`)}">
+      <script crossorigin integrity="${integrity}" src="${chunk(`${version}.js`)}"></script>
+      ${["cookie", "short", "gone", "page"].map((name) => `<script src="${chunk(`${name}-0a1b2c3d.js`)}"></script>`).join("")}
+      <script src="/plain.js"></script><script src="${otherOrigin}${chunk("other-0a1b2c3d.js")}"></script><script>fetch("/api/v2/search")</script>`);
+  }, async ({ downloads, visit }) => {
+    const read = () => [window.app, getComputedStyle(document.body).color, document.cookie.includes("seen=1"), window.short, window.other];
+    const expected = () => [`zażółć ${version}`, "rgb(1, 2, 3)", true, 1, 1];
+    for (let index = 0; index < 3; index += 1) assert.deepEqual(await visit(read), expected());
+    const { [chunk(`${version}.js`)]: js, [chunk(`${version}.css`)]: css, "/favicon.ico": _icon, ...others } = downloads;
+    assert.deepEqual([js, css], [1, 1]);
+    assert.equal(Object.keys(others).length, 8);
+    assert.deepEqual([...new Set(Object.values(others))], [3], "everything else is downloaded for every page");
+
+    // The site publishes a new version in the middle of the run.
+    version = "9z8y7x6w5v4u3";
+    assert.deepEqual(await visit(read), expected());
+    assert.deepEqual(await visit(read), expected());
+    assert.equal(downloads[chunk(`${version}.js`)], 1);
+  });
+});
+
+test("a site file cut off while downloading is never reused", async () => {
+  const file = "/_next/static/chunks/0a1b2c3d4e5f6.js";
+  const body = `/*${"x".repeat(60_000)}*/window.ran = true;`;
+  const cuts = {
+    "with a declared length": (response, socket) => {
+      response.writeHead(200, { ...JS, "content-length": body.length });
+      response.write(body.slice(0, 30_000), () => setTimeout(() => socket.destroy(), 20));
+    },
+    "sent in chunks": (response, socket) => {
+      response.writeHead(200, JS);
+      response.write(body.slice(0, 30_000), () => setTimeout(() => socket.destroy(), 20));
+    },
+    "without a declared end": (_response, socket) => {
+      const head = Object.entries({ ...JS, connection: "close" }).map(([name, value]) => `${name}: ${value}`).join("\r\n");
+      socket.end(`HTTP/1.1 200 OK\r\n${head}\r\n\r\n${body.slice(0, 30_000)}`);
+    }
+  };
+  for (const [kind, cut] of Object.entries(cuts)) {
+    await withSite((path, response, socket, attempt) => {
+      if (path === file && attempt === 1) return cut(response, socket);
+      response.writeHead(200, path === file ? JS : { "content-type": "text/html" });
+      return response.end(path === file ? body : `<script src="${file}"></script>`);
+    }, async ({ downloads, visit }) => {
+      const ran = [];
+      for (let index = 0; index < 3; index += 1) ran.push(await visit(() => window.ran === true));
+      assert.deepEqual(ran, [false, true, true], kind);
+      assert.equal(downloads[file], 2, kind);
+    });
+  }
+});
+
+test("a page still loads when memory is full, reuse is refused or the previous page closed mid-download", async () => {
+  const file = "/_next/static/chunks/0a1b2c3d4e5f6.js";
+  await withSite((path, response, _socket, attempt) => {
+    response.writeHead(200, path === file ? JS : { "content-type": "text/html" });
+    setTimeout(() => response.end(path === file ? "window.ran = true;" : `<script src="${file}"></script>`),
+      path === file && attempt === 1 ? 300 : 0);
+  }, async ({ baseUrl, browserProvider, downloads, scraper, visit }) => {
+    const ran = () => window.ran === true;
+    const closing = await browser.newContext();
+    await scraper.configureContext(closing);
+    const page = await closing.newPage();
+    const started = page.waitForResponse((response) => response.url().endsWith(file));
+    await page.goto(baseUrl, { waitUntil: "commit" });
+    await started;
+    await closing.close();
+
+    const store = browserProvider.staticAssets;
+    browserProvider.staticAssets = createStaticAssetStore(5);
+    assert.deepEqual([await visit(ran), await visit(ran)], [true, true]);
+    assert.equal(downloads[file], 3, "nothing above the memory limit is kept");
+
+    browserProvider.staticAssets = store;
+    assert.equal(await visit(ran), true);
+    assert.equal(downloads[file], 4, "the interrupted download was not kept");
+    const refuse = (context) => context.route("**/*.js", (route) => {
+      route.fulfill = async () => { throw new Error("refused"); };
+      return route.fallback();
+    });
+    assert.equal(await visit(ran, refuse), true);
+    assert.equal(downloads[file], 5, "a refused reuse falls back to a normal download");
+    assert.equal(await visit(ran), true);
+    assert.equal(downloads[file], 5);
+  });
+});
+
+test("an unconfirmed read empties the kept site files, so a damaged one cannot spoil the next pages", async () => {
+  const file = "/_next/static/chunks/0a1b2c3d4e5f6.js";
+  await withSite((path, response, _socket, attempt) => {
+    response.writeHead(200, path === file ? JS : { "content-type": "text/html" });
+    // The first copy is damaged although the server reports it as complete.
+    response.end(path === file ? (attempt === 1 ? "window.ran = tr" : "window.ran = true;") : `<script src="${file}"></script>`);
+  }, async ({ baseUrl, downloads, scraper }) => {
+    scraper.captureFailureArtifacts = async () => {};
+    scraper.fillSearchForm = async () => { throw new Error("no search form"); };
+    scraper.tryDirectSearchFlow = async (page, requestedLocation, _collector, { domEvidence }) => {
+      await page.goto(baseUrl, { waitUntil: "load" });
+      if (!await page.evaluate(() => window.ran === true)) return [];
+      Object.assign(domEvidence, { automatic_filter_confirmed: true, price_sort_confirmed: true, ranking_complete: true, listing_complete: true });
+      return [{ provider: "Budget", location: requestedLocation, totalPrice: 90, currency: "PLN", transmission: "automatic", source: "dom" }];
+    };
+    const read = async () => (await scraper.runSingleLocation(location, async () => browser)).ok;
+    assert.deepEqual([await read(), await read(), await read()], [false, true, true]);
+    const afterRepair = downloads[file];
+
+    scraper.config.recommendedRankingLocations = [location];
+    scraper.captureRecommendedRankingFromDom = async () => ({ status: "failed", reason: "test" });
+    assert.equal(await read(), true);
+    assert.equal(downloads[file], afterRepair);
+    assert.equal(await read(), true);
+    assert.equal(downloads[file], afterRepair + 1);
+  });
 });

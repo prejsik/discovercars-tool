@@ -56,9 +56,54 @@ const SHARED_API_DOM_DRIFT_STATE = {
   by_location: {}
 };
 
+// Request interception turns the browser cache off, so every fresh context would download the site's versioned JS and CSS again.
+// Only files the site itself marks as unchanged for a year are kept; a new site version has new addresses and is downloaded normally.
+function createStaticAssetStore(maxBytes = 32 * 1024 * 1024) {
+  const files = new Map();
+  // Files answered from memory also "finish"; without this a file could return right after clear().
+  const reused = new WeakSet();
+  let storedBytes = 0;
+
+  return {
+    // Call on "requestfinished": unlike "response", it never fires for a download that broke off.
+    async remember(request, baseUrl) {
+      try {
+        const url = new URL(request.url());
+        if (request.method() !== "GET" || url.origin !== new URL(baseUrl).origin || !/^\/_next\/static\/.+\.(?:js|css)$/.test(url.pathname)
+          || files.has(url.href) || reused.has(request)) return;
+        const response = await request.response();
+        if (response?.status() !== 200) return;
+        const { "content-encoding": _encoding, "content-length": length, "transfer-encoding": chunked, ...headers } = await response.allHeaders();
+        const maxAge = Number(/max-age=(\d+)/.exec(headers["cache-control"])?.[1] || 0);
+        if (maxAge < 31_536_000 || headers["set-cookie"] || !/javascript|text\/css/.test(headers["content-type"])) return;
+        // Without a declared end, HTTP/1 cannot tell a complete file from a cut one.
+        if (!length && !chunked && /^http\/1/i.test(await response.httpVersion())) return;
+        const body = await response.body();
+        if (!body.length || files.has(url.href) || storedBytes + body.length > maxBytes) return;
+        files.set(url.href, { status: 200, headers, body });
+        storedBytes += body.length;
+      } catch {
+        // The page closed before the file was read; the next page downloads it.
+      }
+    },
+    async reuse(route) {
+      const request = route.request();
+      const file = request.method() === "GET" && files.get(request.url());
+      if (!file) return false;
+      reused.add(request);
+      return await route.fulfill(file).then(() => true, () => false);
+    },
+    clear() {
+      files.clear();
+      storedBytes = 0;
+    }
+  };
+}
+
 function createSharedBrowserProvider(launchBrowser = (options) => chromium.launch(options)) {
   let browserPromise = null;
   const provider = {
+    staticAssets: createStaticAssetStore(),
     async getBrowser(launchOptions = {}) {
       if (!browserPromise) {
         browserPromise = Promise.resolve()
@@ -400,6 +445,7 @@ class DiscoverCarsScraper {
     const readOptions = { domOnly, requiredProviders, domEvidence, domReadBudget: {} };
     let context = null;
     let page = null;
+    let readConfirmed = false;
 
     try {
       context = await browser.newContext({
@@ -522,6 +568,7 @@ class DiscoverCarsScraper {
       if (!domEvidence.listing_complete && requiredProviders.some((provider) => !domProviders.has(normalizeProviderForComparison(provider)))) {
         incompleteReasons.push("dom_required_provider_missing");
       }
+      readConfirmed = domEvidence.ranking_complete && recommendedRanking?.status !== "failed";
       return {
         ok: true,
         cheapest,
@@ -540,6 +587,8 @@ class DiscoverCarsScraper {
       }
       return { ok: false, error, domEvidence };
     } finally {
+      // A damaged file must not spoil later pages: after an unconfirmed read they download everything again.
+      if (!readConfirmed) this.config.browserProvider?.staticAssets?.clear();
       if (context) {
         const closing = context.close().catch(() => {});
         if (readOptions.domReadBudget.abandoned) {
@@ -894,7 +943,11 @@ class DiscoverCarsScraper {
       return;
     }
 
+    const staticAssets = this.config.browserProvider?.staticAssets;
+    if (staticAssets) context.on("requestfinished", (request) => staticAssets.remember(request, this.config.baseUrl));
+
     await context.route("**/*", async (route) => {
+      if (await staticAssets?.reuse(route)) return;
       const resourceType = route.request().resourceType();
       const supplierLogo = /(?:supplier|partner|logo)/i.test(route.request().url());
       if ((resourceType === "image" && !supplierLogo) || resourceType === "font" || resourceType === "media") {
@@ -3479,6 +3532,7 @@ function normalizeCountryCode(value) {
 module.exports = {
   buildGeoSearchPayload,
   createSharedBrowserProvider,
+  createStaticAssetStore,
   DiscoverCarsScraper,
   extractOffersFromSearchApiPayload,
   normalizeProviderForComparison,
