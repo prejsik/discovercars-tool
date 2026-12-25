@@ -14,31 +14,56 @@ const PATHS = { pricing: 'pricing-rules.config.example.json', excel: 'excel-rate
 
 export const githubConfigured = env => Boolean(env.GITHUB_APP_ID && env.GITHUB_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY && env.PANEL_PREVIEW_KEY);
 
+// One repository object serves one operation. `session` may outlive it: it holds the installation token and
+// the documents of one commit, in memory only. Without a shared session nothing is carried between operations.
 export class GitHubRepository {
-  constructor(env, { api, fetcher = fetch } = {}) {
-    this.env = env;
-    // Workers fetch must not receive the repository object as its receiver.
-    this.fetcher = (...args) => fetcher(...args);
+  constructor(env, { api, fetcher = fetch, session = {} } = {}) {
+    this.env = env; this.session = session;
+    this.waiting = 0; this.queue = [];
+    this.fetcher = (url, init) => this.send(fetcher, url, init);
     this.api = api ?? this.request.bind(this);
-    this.reads = new Map();
+  }
+
+  // Workers lets one request have six calls waiting for headers. Further calls queue here instead of inside fetch,
+  // so the 20 s limit of each call starts when it is really sent.
+  async send(fetcher, url, init) {
+    while (this.waiting >= 6) await new Promise(resolve => this.queue.push(resolve));
+    this.waiting++;
+    // Workers fetch must not receive the repository object as its receiver.
+    try { return await fetcher(url, { ...init, signal: AbortSignal.timeout(20000) }); }
+    finally { this.waiting--; this.queue.shift()?.(); }
   }
 
   async token() {
     if (!githubConfigured(this.env)) throw new PanelError(503, 'Integracja GitHub nie jest skonfigurowana.');
-    if (this.accessToken) return this.accessToken;
+    const shared = this.session.token;
+    return shared?.until > Date.now() ? shared.value : this.ownToken();
+  }
+
+  // At most one successful token request per operation; parallel calls share it.
+  ownToken() {
+    if (!this.issued) {
+      const pending = this.issued = this.issueToken();
+      pending.catch(() => { if (this.issued === pending) this.issued = null; });
+    }
+    return this.issued;
+  }
+
+  async issueToken() {
     if (!/^\d+$/.test(String(this.env.GITHUB_APP_ID)) || !/^\d+$/.test(String(this.env.GITHUB_INSTALLATION_ID))) throw new PanelError(503, 'Nieprawidlowa konfiguracja GitHub App.');
     const key = await importPKCS8(this.env.GITHUB_APP_PRIVATE_KEY.replace(/\\n/g, '\n'), 'RS256');
     const now = Math.floor(Date.now() / 1000);
     const jwt = await new SignJWT({}).setProtectedHeader({ alg: 'RS256' }).setIssuer(String(this.env.GITHUB_APP_ID))
       .setIssuedAt(now - 30).setExpirationTime(now + 540).sign(key);
     const response = await this.fetcher(`https://api.github.com/app/installations/${this.env.GITHUB_INSTALLATION_ID}/access_tokens`, {
-      method: 'POST', headers: this.headers(jwt), signal: AbortSignal.timeout(20000),
+      method: 'POST', headers: this.headers(jwt),
       body: JSON.stringify({ repositories: ['discovercars-tool'], permissions: { contents: 'write', actions: 'write' } }),
     });
     if (!response.ok) throw new PanelError(503, 'Nie mozna uzyskac dostepu do wskazanego repozytorium GitHub.');
     const result = JSON.parse(new TextDecoder().decode(await readLimited(response, 65536)));
     if (!result.token) throw new PanelError(503, 'Brak tokena instalacji GitHub.');
-    this.accessToken = result.token;
+    // GitHub issues it for one hour. Later operations may use it until ten minutes before the end.
+    this.session.token = { value: result.token, until: Date.parse(result.expires_at) - 10 * 60000 };
     return result.token;
   }
 
@@ -46,13 +71,25 @@ export class GitHubRepository {
 
   async request(path, { method = 'GET', body, optional = false, binary = false, maximum = 2 * 1024 * 1024 } = {}) {
     if (!path.startsWith('/') || path.includes('..')) throw new PanelError(500, 'Niedozwolona sciezka GitHub.');
-    const response = await this.fetcher(`${API}${path}`, { method, headers: this.headers(await this.token()),
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000), redirect: 'manual' });
+    const send = async token => {
+      const response = await this.fetcher(`${API}${path}`, { method, headers: this.headers(token),
+        body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+      if (response.status === 401 && this.session.token?.value === token) this.session.token = null;
+      return response;
+    };
+    const token = await this.token();
+    let response = await send(token);
+    // A token kept from an earlier operation may have been revoked. 401 means nothing was executed, so the call,
+    // also a write, is repeated once with a token issued for this operation. A rejected own token is an error.
+    if (response.status === 401 && token !== await this.issued) {
+      await response.body?.cancel();
+      response = await send(await this.ownToken());
+    }
     if (optional && response.status === 404) return null;
     if (binary && response.status === 302) {
       const url = new URL(response.headers.get('location'));
       if (url.protocol !== 'https:' || !/(?:\.blob\.core\.windows\.net|\.actions\.githubusercontent\.com|^objects\.githubusercontent\.com)$/.test(url.hostname)) throw new PanelError(502, 'Nieprawidlowy adres artefaktu.');
-      const artifact = await this.fetcher(url, { signal: AbortSignal.timeout(20000), redirect: 'manual' });
+      const artifact = await this.fetcher(url, { redirect: 'manual' });
       if (!artifact.ok) throw new PanelError(502, 'Nie mozna odczytac wyniku testu.');
       return readLimited(artifact, maximum);
     }
@@ -79,6 +116,7 @@ export class GitHubRepository {
 
   frozenMarkup(revision) { return this.json('input/broker-markup-frozen.json', revision); }
 
+  // `reportRunId` may be a promise: it is needed only when none of the recent runs is a real scrape.
   async latestRuns({ reportRunId } = {}) {
     const { workflow_runs = [] } = await this.api('/actions/workflows/discovercars-daily.yml/runs?per_page=30');
     const runs = workflow_runs.filter(run => /^\d+$/.test(String(run.id))).map(run => ({
@@ -86,6 +124,9 @@ export class GitHubRepository {
       startedAt: run.run_started_at ?? run.created_at, createdAt: run.created_at,
       url: `https://github.com/${REPOSITORY}/actions/runs/${run.id}`,
     }));
+    // Guard runs take seconds, a real scrape takes hours. This only picks the job lists worth reading together.
+    const brief = new Set(workflow_runs.filter(run => run.conclusion === 'success'
+      && Date.parse(run.updated_at) - Date.parse(run.run_started_at) < 5 * 60000).map(run => String(run.id)));
     const inspected = new Set();
     const inspect = async run => {
       inspected.add(run.runId);
@@ -96,10 +137,19 @@ export class GitHubRepository {
       return !run.skipped;
     };
     let latestScrape = null;
-    for (const run of runs.filter(item => item.status === 'completed').slice(0,6)) {
-      if (await inspect(run)) { latestScrape = run; break; }
+    const candidates = runs.filter(item => item.status === 'completed').slice(0,6);
+    const inspections = [];
+    for (const [index, run] of candidates.entries()) {
+      // Read the guard runs together with the scrape they hide; the answer is still taken in order, run by run.
+      while (inspections.length <= index || (inspections.length < candidates.length && brief.has(candidates[inspections.length - 1].runId))) {
+        const pending = inspect(candidates[inspections.length]);
+        pending.catch(() => {});
+        inspections.push(pending);
+      }
+      if (await inspections[index]) { latestScrape = run; break; }
     }
     if (!latestScrape) {
+      reportRunId = await reportRunId;
       const anchorIndex = runs.findIndex(item => item.runId === String(reportRunId));
       const failure = runs.find((item,index) => item.conclusion === 'failure' && !inspected.has(item.runId) && (anchorIndex < 0 || index < anchorIndex));
       if (failure && await inspect(failure)) latestScrape = failure;
@@ -192,13 +242,27 @@ export class GitHubRepository {
     return { revision: commit.sha, sha256: summary.sha256, url: `https://github.com/${REPOSITORY}/commit/${commit.sha}` };
   }
 
+  // The current commit of main: read from GitHub once in every operation, never kept for the next one.
+  head() { return this.headPromise ??= this.api('/git/ref/heads/main').then(ref => ref.object.sha); }
+
+  // Files at a commit never change, so complete, checked reads for the current commit are kept until main moves.
+  // Failed or missing reads are not kept. Every caller gets its own copy.
+  async pinned(name, revision, load, complete = Boolean) {
+    const known = this.session[name];
+    if (known?.revision === revision) return structuredClone(known.value);
+    const value = await load();
+    if (complete(value)) this.session[name] = { revision, value: structuredClone(value) };
+    return value;
+  }
+
   async snapshot() {
     if (!this.snapshotPromise) this.snapshotPromise = (async () => {
-      const ref = await this.api('/git/ref/heads/main');
-      const revision = ref.object.sha;
-      const documents = {};
-      for (const [name, path] of Object.entries(PATHS)) documents[name] = await this.json(path, revision);
-      const manifest = await this.json('input/baseline-manifest.json', revision);
+      const revision = await this.head();
+      const { documents, manifest } = await this.pinned('configuration', revision, async () => {
+        const [manifest, ...values] = await Promise.all(['input/baseline-manifest.json', ...Object.values(PATHS)].map(path => this.json(path, revision)));
+        // The key order of PATHS is part of policyHash.
+        return { manifest, documents: Object.fromEntries(Object.keys(PATHS).map((name, index) => [name, values[index]])) };
+      }, ({ manifest, documents }) => [manifest, ...Object.values(documents)].every(Boolean));
       return { schemaVersion: 1, source: { revision, policyHash: await hashJson(documents), loadedAt: new Date().toISOString() },
         baseline: { filename: manifest.source_filename, approvedAt: manifest.approved_at, sha256: manifest.workbook_sha256,
           importConfirmed: manifest.confirmed === true || manifest.status === 'confirmed_imported',
@@ -211,12 +275,18 @@ export class GitHubRepository {
   }
 
   async publication() {
-    const snapshot = await this.snapshot();
-    const receipt = await this.json('rules-panel-publication.json', snapshot.source.revision, true);
-    if (!receipt) return null;
-    const commits = await this.api(`/commits?path=rules-panel-publication.json&sha=${snapshot.source.revision}&per_page=1`);
-    const revision = commits[0]?.sha;
-    if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw new PanelError(502, 'Nie mozna potwierdzic historii publikacji.');
+    const head = await this.head();
+    const [snapshot, published] = await Promise.all([this.snapshot(), this.pinned('publication', head, async () => {
+      const history = this.api(`/commits?path=rules-panel-publication.json&sha=${head}&per_page=1`);
+      history.catch(() => {});
+      const receipt = await this.json('rules-panel-publication.json', head, true);
+      if (!receipt) return null;
+      const revision = (await history)[0]?.sha;
+      if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw new PanelError(502, 'Nie mozna potwierdzic historii publikacji.');
+      return { receipt, revision };
+    })]);
+    if (!published) return null;
+    const { receipt, revision } = published;
     return { ...receipt, revision, currentRevision: snapshot.source.revision,
       policyMatchesCurrent: receipt.policyHash === snapshot.source.policyHash,
       url: `https://github.com/${REPOSITORY}/commit/${revision}` };
