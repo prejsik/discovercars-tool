@@ -22,7 +22,7 @@ Ten plik czytają oba narzędzia; `CLAUDE.md` tylko go importuje. Repozytorium j
 
 ## Testy
 
-- Lokalnie: `npm test` (Node i Python); pełny zestaw: `npm run test:all`.
+- Lokalnie: `npm test` (Node i Python); pełny zestaw: `npm run test:all`. Oba uruchamiają pliki równolegle (`tests/run-parallel.js`, liczba naraz: `JOBS=2`). Nowy test dopisz do `test:serial` albo `test:all:serial` w `package.json`; po kolei: `npm run test:all:serial`.
 - Na GitHubie „DiscoverCars regression tests” uruchamia się dla każdego PR.
 - Serwer OVH nie ma polecenia `python` ani `openpyxl` (testy padają z `spawnSync python ENOENT`): `python3 -m venv <scratch>/venv && <scratch>/venv/bin/pip install openpyxl`, testy z `PATH=<scratch>/venv/bin:$PATH`. Samo dowiązanie `python` poza venv gubi pakiety.
 - `npm run test:ui` w `rules-panel` wymaga dwóch serwerów: `vite` na porcie 4317 i `vite preview` na 4318 (po `npm run build`). Testy nadpisują zrzuty w `rules-panel/docs/`, więc po nich je cofnij. `pkill -f "vite preview"` w tym samym poleceniu ubija własną powłokę.
