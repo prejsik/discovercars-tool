@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 
 const CLI_PATH = path.resolve(__dirname, "../src/index.js");
 
@@ -74,7 +74,9 @@ if (fixtureMode) {
   } = require("../src/executionPolicy");
   const locations = getDailyLocations();
   const STALL_MS = 10000;
+  const PARALLEL_TESTS = 4;
   const testFilter = process.argv.find((arg) => arg.startsWith("--test-filter="))?.slice("--test-filter=".length);
+  const onlyTest = process.argv.find((arg) => arg.startsWith("--test-only="))?.slice("--test-only=".length);
 
   function cliArgs(dir, mode, extraArgs = []) {
     return [
@@ -145,8 +147,13 @@ if (fixtureMode) {
     assert.ok(locations.includes("Szczecin Downtown"));
     assert.ok(locations.includes("Szczecin Train Station"));
     let failures = 0;
-    async function test(name, run) {
-      if (testFilter && !name.includes(testFilter)) return;
+    const tests = [];
+    function test(name, run) {
+      assert.ok(!tests.some((item) => item.name === name), `duplicate test name: ${name}`);
+      tests.push({ name, run });
+    }
+
+    async function runHere({ name, run }) {
       try {
         await run();
         console.log(`PASS ${name}`);
@@ -156,8 +163,25 @@ if (fixtureMode) {
       }
     }
 
+    // The cases mostly wait for a real 10 s watchdog in their own temporary directory, so each one
+    // gets its own process. A case counts only with exit code 0 and its own PASS line.
+    async function runInOwnProcess({ name }) {
+      const child = spawn(process.execPath, [__filename, `--test-only=${name}`], { stdio: ["ignore", "pipe", "pipe"] });
+      let output = "";
+      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
+      const code = await new Promise((resolve) => {
+        child.on("error", (error) => { output += `${error.stack}\n`; resolve(-1); });
+        child.on("close", resolve);
+      });
+      process.stdout.write(output);
+      if (code !== 0 || !output.split("\n").includes(`PASS ${name}`)) {
+        failures += 1;
+        console.error(`FAIL ${name}: own process ended with exit code ${code}`);
+      }
+    }
+
     for (const chunked of [false, true]) {
-      await test(`freshness order: ${chunked ? "weekly chunks" : "collector"} finishes with nearest dates without changing report order`, async () => {
+      test(`freshness order: ${chunked ? "weekly chunks" : "collector"} finishes with nearest dates without changing report order`, async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-date-order-"));
         try {
           const dates = ["2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"];
@@ -186,7 +210,7 @@ if (fixtureMode) {
       });
     }
 
-    await test("freshness order: weekday searches use actual pickup dates, not just duration", async () => {
+    test("freshness order: weekday searches use actual pickup dates, not just duration", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-weekday-order-"));
       try {
         const child = spawnSync(process.execPath, cliArgs(dir, "date-order", ["--start-dates=", "--scenario-mode=weekday",
@@ -203,7 +227,7 @@ if (fixtureMode) {
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
 
-    await test("freshness order: interrupted snapshots and resumed output remain canonical", async () => {
+    test("freshness order: interrupted snapshots and resumed output remain canonical", async () => {
       const extra = ["--start-dates=2026-10-02,2026-10-03,2026-10-04", "--durations=2",
         "--locations=Warsaw Train Station", "--offline-location-delay=1"];
       await withWatchedCli("hang-after-two-dates", extra, async ({ dir, error }) => {
@@ -227,7 +251,7 @@ if (fixtureMode) {
       });
     });
 
-    await test("attempted scope accepts complete error coverage without making partial scenarios reusable", async () => {
+    test("attempted scope accepts complete error coverage without making partial scenarios reusable", async () => {
       const scope = {
         locations: ["Fixture Airport", "Gdansk Downtown"],
         startDates: ["2026-10-03", "2026-10-04"],
@@ -266,7 +290,7 @@ if (fixtureMode) {
       assert.equal(isChunkPayloadAttempted(missingDeclaredLocation, scope), false);
     });
 
-    await test("regression: mixed success and fatal scenario is not a fully attempted chunk", async () => {
+    test("regression: mixed success and fatal scenario is not a fully attempted chunk", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-offline-fatal-scenario-"));
       try {
         const child = spawnSync(process.execPath, cliArgs(dir, "fatal-mixed", ["--json", "--offline-location-delay=5"]), {
@@ -290,7 +314,7 @@ if (fixtureMode) {
       }
     });
 
-    await test("regression: identical retry preserves earlier partial B while refreshing A", async () => {
+    test("regression: identical retry preserves earlier partial B while refreshing A", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-offline-partial-retry-"));
       try {
         const args = cliArgs(dir, "retry-partial-retention", ["--durations=2,3,4", "--offline-location-delay=5"]);
@@ -334,7 +358,7 @@ if (fixtureMode) {
       }
     });
 
-    await test("runCommand rejects exit 2 by default and returns it only with explicit acceptance", async () => {
+    test("runCommand rejects exit 2 by default and returns it only with explicit acceptance", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-offline-exit-codes-"));
       try {
         const options = { cwd: dir, logPath: path.join(dir, "run.log"), label: "offline-exit-2" };
@@ -348,7 +372,7 @@ if (fixtureMode) {
       }
     });
 
-    await test("quiet real CLI keeps collecting partial scenarios beyond the watchdog deadline", async () => {
+    test("quiet real CLI keeps collecting partial scenarios beyond the watchdog deadline", async () => {
       await withWatchedCli("partial", [], async ({ dir, error, log, outcomes, elapsedMs }) => {
         assert.ok(outcomes.length > 0, "fixture must settle locations, not time out during startup");
         assert.ok(!error || /failed with exit code 2$/.test(error.message), `active partial collection must not be classified as stalled: ${error?.message}`);
@@ -368,7 +392,7 @@ if (fixtureMode) {
       });
     });
 
-    await test("quiet real CLI watchdog terminates a true per-location I/O hang", async () => {
+    test("quiet real CLI watchdog terminates a true per-location I/O hang", async () => {
       await withWatchedCli("hang", ["--durations=2"], async ({ dir, error, log, outcomes, elapsedMs }) => {
         assert.match(error?.message || "", /made no progress/);
         assert.match(log, /terminating process tree/);
@@ -379,7 +403,7 @@ if (fixtureMode) {
       });
     });
 
-    await test("watchdog retains a finished partial scenario when the next scenario hangs", async () => {
+    test("watchdog retains a finished partial scenario when the next scenario hangs", async () => {
       await withWatchedCli("hang-after-partial", ["--durations=2,3", "--offline-location-delay=50"], async ({ dir, error, log }) => {
         assert.match(error?.message || "", /made no progress/);
         assert.match(log, /terminating process tree/);
@@ -403,7 +427,7 @@ if (fixtureMode) {
       });
     });
 
-    await test("JSON-only CLI writes progress to stderr without corrupting JSON stdout", async () => {
+    test("JSON-only CLI writes progress to stderr without corrupting JSON stdout", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-offline-json-progress-"));
       try {
         const child = spawnSync(process.execPath, cliArgs(dir, "partial", ["--durations=2", "--json", "--offline-location-delay=5"]), {
@@ -421,6 +445,17 @@ if (fixtureMode) {
       }
     });
 
+    if (testFilter !== undefined || onlyTest !== undefined) {
+      const selected = tests.filter(({ name }) => (onlyTest === undefined ? name.includes(testFilter) : name === onlyTest));
+      assert.ok(selected.length, "no test matches the filter");
+      for (const item of selected) await runHere(item);
+    } else {
+      const queue = [...tests];
+      await Promise.all(Array.from({ length: PARALLEL_TESTS }, async () => {
+        while (queue.length) await runInOwnProcess(queue.shift());
+      }));
+      console.log(`${tests.length - failures}/${tests.length} collection progress tests passed`);
+    }
     if (failures) process.exitCode = 1;
   }
 
