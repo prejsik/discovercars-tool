@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const http = require("node:http");
 const os = require("node:os");
 const test = require("node:test");
+const zlib = require("node:zlib");
 const { chromium } = require("playwright");
 const { createSharedBrowserProvider, createStaticAssetStore, DiscoverCarsScraper } = require("../src/discovercars/scraper");
 
@@ -489,11 +490,13 @@ test("only the site's unchanging JS and CSS are kept between fresh contexts", as
   const chunk = (name) => `/_next/static/chunks/${name}`;
   await withSite((path, response) => {
     const reply = (headers, body, status = 200) => { response.writeHead(status, headers); response.end(body); };
-    if (path === chunk(`${version}.js`)) return reply(JS, app());
+    const packed = zlib.gzipSync(app());
+    if (path === chunk(`${version}.js`)) return reply({ ...JS, "content-encoding": "gzip", "content-length": packed.length }, packed);
     if (path === chunk(`${version}.css`)) return reply({ ...LONG_LIVED, "content-type": "text/css" }, "body { color: rgb(1, 2, 3); }");
     if (path === chunk("cookie-0a1b2c3d.js")) return reply({ ...JS, "set-cookie": "seen=1; Path=/" }, "window.cookie = 1;");
     if (path === chunk("short-0a1b2c3d.js")) return reply({ ...JS, "cache-control": "max-age=60" }, "window.short = 1;");
     if (path === chunk("gone-0a1b2c3d.js")) return reply(JS, "missing", 404);
+    if (path === chunk("status-0a1b2c3d.js")) return reply(JS, "window.status203 = 1;", 203);
     if (path === chunk("page-0a1b2c3d.js")) return reply({ ...LONG_LIVED, "content-type": "text/html" }, "<p>error page</p>");
     if (path === "/plain.js" || path === chunk("other-0a1b2c3d.js")) return reply(JS, "window.other = 1;");
     if (path === "/api/v2/search") return reply({ ...LONG_LIVED, "content-type": "application/json" }, "{}");
@@ -501,7 +504,7 @@ test("only the site's unchanging JS and CSS are kept between fresh contexts", as
     const otherOrigin = `http://localhost:${response.socket.localPort}`;
     return reply({ ...LONG_LIVED, "content-type": "text/html" }, `<link rel="stylesheet" href="${chunk(`${version}.css`)}">
       <script crossorigin integrity="${integrity}" src="${chunk(`${version}.js`)}"></script>
-      ${["cookie", "short", "gone", "page"].map((name) => `<script src="${chunk(`${name}-0a1b2c3d.js`)}"></script>`).join("")}
+      ${["cookie", "short", "gone", "status", "page"].map((name) => `<script src="${chunk(`${name}-0a1b2c3d.js`)}"></script>`).join("")}
       <script src="/plain.js"></script><script src="${otherOrigin}${chunk("other-0a1b2c3d.js")}"></script><script>fetch("/api/v2/search")</script>`);
   }, async ({ downloads, visit }) => {
     const read = () => [window.app, getComputedStyle(document.body).color, document.cookie.includes("seen=1"), window.short, window.other];
@@ -509,7 +512,7 @@ test("only the site's unchanging JS and CSS are kept between fresh contexts", as
     for (let index = 0; index < 3; index += 1) assert.deepEqual(await visit(read), expected());
     const { [chunk(`${version}.js`)]: js, [chunk(`${version}.css`)]: css, "/favicon.ico": _icon, ...others } = downloads;
     assert.deepEqual([js, css], [1, 1]);
-    assert.equal(Object.keys(others).length, 8);
+    assert.equal(Object.keys(others).length, 9);
     assert.deepEqual([...new Set(Object.values(others))], [3], "everything else is downloaded for every page");
 
     // The site publishes a new version in the middle of the run.
