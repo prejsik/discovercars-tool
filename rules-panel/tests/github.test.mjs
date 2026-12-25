@@ -79,6 +79,7 @@ test('publication identifies its actual commit after unrelated main changes', as
     return [{ sha: publishedRevision }];
   } });
   repository.snapshot = async () => snapshot;
+  repository.head = async () => snapshot.source.revision;
   repository.json = async () => receipt;
   const publication = await repository.publication();
   assert.equal(publication.revision, publishedRevision);
@@ -88,12 +89,14 @@ test('publication identifies its actual commit after unrelated main changes', as
   assert.ok(calls[0].includes('path=rules-panel-publication.json'));
   assert.ok(calls[0].includes(`sha=${snapshot.source.revision}`));
   receipt.policyHash = 'changed-policy';
+  repository.session = {}; // A receipt cannot change within one commit, so this is another panel session.
   assert.equal((await repository.publication()).policyMatchesCurrent, false);
 });
 
 test('missing publication history cannot claim the current HEAD published a rule', async () => {
   const repository = new github.GitHubRepository({}, { api: async () => [] });
   repository.snapshot = async () => snapshot;
+  repository.head = async () => snapshot.source.revision;
   repository.json = async () => ({ draftRevision: 'approved-draft' });
   await assert.rejects(repository.publication(), /historii publikacji/);
 });

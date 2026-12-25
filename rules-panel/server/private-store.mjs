@@ -13,11 +13,8 @@ export class PrivateWorkspaceStore {
   async getRevision(revision) { return await this.storage.get(`version:${revision}`) ?? null; }
   async history() { return [...(await this.storage.list({ prefix: 'audit:', limit: 50 })).values()]; }
   publication() { return this.repository.publication(); }
-  async status() {
-    const baseline = (await this.snapshot()).baseline;
-    const cached = await this.storage.get('operational-status');
-    if (cached?.schemaVersion === 3 && cached.baseline?.sha256 === baseline.sha256 && cached.checkedAt && Date.now() - Date.parse(cached.checkedAt) < 60000) return { ...cached, baseline };
-    const status = await readOperationalStatus(baseline, this.repository.fetcher, this.repository.latestRuns ? options => this.repository.latestRuns(options) : undefined,
+  readStatus() {
+    return readOperationalStatus({}, this.repository.fetcher, this.repository.latestRuns ? options => this.repository.latestRuns(options) : undefined,
       this.repository.publishedStatistics ? async record => {
         const old = await this.storage.get('report-statistics');
         if (old?.runId === record.runId && old.importSha256 === record.files?.['rates-import-ready.xlsx']) return old;
@@ -25,6 +22,17 @@ export class PrivateWorkspaceStore {
         await this.storage.put('report-statistics', proof);
         return proof;
       } : undefined);
+  }
+  async status() {
+    const cached = await this.storage.get('operational-status');
+    const recent = cached?.schemaVersion === 3 && cached.checkedAt && Date.now() - Date.parse(cached.checkedAt) < 60000;
+    // Published results do not depend on the configuration, so both are read at the same time.
+    const early = recent ? null : this.readStatus();
+    early?.catch(() => {});
+    const baseline = (await this.snapshot()).baseline;
+    if (recent && cached.baseline?.sha256 === baseline.sha256) return { ...cached, baseline };
+    const status = await (early ?? this.readStatus());
+    status.baseline = { ...baseline, importConfirmed: baseline.importConfirmed === true };
     status.schemaVersion = 3;
     for (const record of [status.report, status.excel].filter(Boolean)) {
       record.baselineMatchesCurrent = record.baselineSha256 === baseline.sha256;

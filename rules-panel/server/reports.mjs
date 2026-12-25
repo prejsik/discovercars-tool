@@ -44,8 +44,13 @@ export async function readOperationalStatus(baseline, fetcher = (...args) => fet
     try { return await manifest(folder, fetcher); }
     catch (error) { warnings.push(`${folder === 'latest-full' ? 'Raport' : 'Excel'}: ${error instanceof PanelError ? error.message : 'Nie mozna potwierdzic danych.'}`); return null; }
   };
-  const [reportManifest, excelManifest] = await Promise.all([read('latest-full'), read('latest-excel')]);
-  const executions = runsReader ? await runsReader({reportRunId:reportManifest?.run_id}).catch(() => { warnings.push('Nie mozna odczytac stanu uruchomien.'); return null; }) : null;
+  const manifests = [read('latest-full'), read('latest-excel')];
+  // The run list needs the published run only as a fallback, so it does not wait for the manifest.
+  let runsFailed = false;
+  const runs = runsReader?.({reportRunId:manifests[0].then(value => value?.run_id)}).catch(() => { runsFailed = true; return null; }) ?? null;
+  const [reportManifest, excelManifest] = await Promise.all(manifests);
+  const executions = await runs;
+  if (runsFailed) warnings.push('Nie mozna odczytac stanu uruchomien.');
   const report = reportManifest && normalize(reportManifest); const excel = excelManifest && normalize(excelManifest);
   if (excelManifest && excelManifest.status !== 'failure') {
     try {
