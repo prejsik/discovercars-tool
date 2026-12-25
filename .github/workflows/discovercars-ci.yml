@@ -79,3 +79,32 @@ jobs:
       - run: npm --prefix rules-panel test
       - run: npm --prefix rules-panel run check:deploy
       - run: npm --prefix rules-panel run test:worker
+
+  # Temporary: the same Excel test with the old and new code on one machine.
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ['A B C D', 'D C B A', 'B D A C']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'openpyxl>=3.1,<4'
+      - shell: bash
+        run: |
+          lscpu | grep 'Model name'
+          for v in ${{ matrix.order }}; do
+            engine=85c9a9c; tests=1dc1fdb
+            case $v in B) engine=9793ae0;; C) tests=4f0ee8f;; D) engine=9793ae0; tests=4f0ee8f;; esac
+            git show $engine:tools/update_excel_rates.py > tools/update_excel_rates.py
+            git show $tests:tests/run-excel-rate-updater-tests.py > tests/run-excel-rate-updater-tests.py
+            start=$(date +%s.%N)
+            python tests/run-excel-rate-updater-tests.py > out.txt || { tail -20 out.txt; exit 1; }
+            echo "MEASURE $v engine=$engine tests=$tests $(echo "$(date +%s.%N) - $start" | bc) s, $(grep -c '^PASS' out.txt) PASS"
+          done
