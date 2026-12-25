@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { expandScript, runAll, slowestFirst } = require("./run-parallel.js");
+const { expandScript, runAll, selectShard, slowestFirst } = require("./run-parallel.js");
 const { scripts } = require("../package.json");
 
 test("nested scripts are expanded, node --test files are split and repeats run once", () => {
@@ -22,6 +22,15 @@ test("the full set keeps every command of the serial scripts and never starts it
   }
   assert.ok(all.every((command) => !/^npm |run-parallel\.js/.test(command)), all.join("\n"));
   assert.deepEqual([...slowestFirst(all)].sort(), [...all].sort());
+});
+
+test("the two CI machines together run every command exactly once", () => {
+  const all = expandScript(scripts, "test:all:serial");
+  assert.deepEqual(selectShard(all, "excel"), ["python tests/run-excel-rate-updater-tests.py"]);
+  assert.deepEqual([...selectShard(all, "excel"), ...selectShard(all, "rest")].sort(), [...all].sort());
+  assert.deepEqual(selectShard(all), all);
+  assert.throws(() => selectShard(all, "excle"), /Unknown or empty SHARD/);
+  assert.throws(() => selectShard(["node tests/one.js"], "excel"), /Unknown or empty SHARD/);
 });
 
 test("a failing or missing command is reported and does not stop the others", async () => {
