@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -455,7 +456,184 @@ def test_import_cutoff_and_fixed_zones():
         assert_equal(import_file.read_bytes(), previous_bytes, "previous import stays intact")
 
 
-def main():
+def test_production_baseline():
+    """The full production workbook: the slowest case, independent of the fixture cases."""
+    # Keep actual-baseline validation on the full current production registry and policy.
+    production_config = load_config(ROOT / "excel-rate-update.config.example.json")
+    production_floor_config = {**production_config,
+        "_priority_top1_rules": engine.get_pricing_rules(production_config).get("priorityTop1Rules", []),
+        "_pricing_policy": engine.get_pricing_policy(production_config),
+        "_mandatory_zone_floors": engine.get_mandatory_zone_floors(production_config),
+        "_mandatory_group_floors": engine.get_mandatory_group_floors(production_config),
+        "_mandatory_scoped_floors": engine.get_mandatory_scoped_floors(production_config),
+        "_location_type_floors": engine.get_location_type_floors(production_config),
+        "_location_type_allowed_groups": engine.resolve_apply_groups(production_config, None),
+    }
+    covered_zones = set().union(*production_config["location_zones"].values())
+    real_zones = workbook_zones(ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx")
+    assert_equal(sorted(set(production_config["zone_location_labels"]) - covered_zones), [],
+                 "all registered zones are covered by location_zones")
+    unmapped_source_zones = real_zones - covered_zones
+    fixed_import_zones = set(production_config["fixed_import_zones"])
+    assert_equal(fixed_import_zones, unmapped_source_zones, "all import-only baseline zones have fixed rates")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        real_workbook_path = ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx"
+        real_source_sha256 = engine.sha256_file(real_workbook_path)
+        real_before = openpyxl.load_workbook(real_workbook_path)
+        real_ws = real_before["Sheet1"]
+        before_snapshot = header_rows_snapshot(real_ws)
+        expected_pickup_start = min(parse_date_value(real_ws.cell(row, 7).value)
+                                    for row in range(5, real_ws.max_row + 1) if real_ws.cell(row, 1).value)
+        cutoff = expected_pickup_start + timedelta(days=1)
+        production_config = {**production_config, "pickup_date_expansion": {
+            **production_config["pickup_date_expansion"], "start_date": cutoff.isoformat(),
+        }}
+        expected_pickup_end = max(parse_date_value(real_ws.cell(row, 8).value)
+                                  for row in range(5, real_ws.max_row + 1) if real_ws.cell(row, 1).value)
+        frozen_groups = {"CFAV", "PDAH", "PDAV", "FVMD", "SWAV"}
+        frozen_source_rates = {}
+        frozen_source_intervals = {}
+        unmapped_source_rates = {}
+        for row in range(5, real_ws.max_row + 1):
+            group = str(real_ws.cell(row, 1).value or "").strip().upper()
+            zone = str(real_ws.cell(row, 4).value or "").strip().upper()
+            pickup_date = parse_date_value(real_ws.cell(row, 7).value)
+            if pickup_date is None:
+                continue
+            end_date = parse_date_value(real_ws.cell(row, 8).value) or pickup_date
+            if end_date < cutoff:
+                continue
+            pickup_date = max(pickup_date, cutoff)
+            if zone in unmapped_source_zones and pickup_date is not None:
+                unmapped_source_rates.setdefault((group, zone), []).append((
+                    pickup_date, end_date, tuple(real_ws.cell(row, col).value for col in range(9, 15)),
+                ))
+            if group in frozen_groups and pickup_date:
+                frozen_source_rates[(group, zone, pickup_date)] = tuple(
+                    real_ws.cell(row, col).value for col in range(9, 15)
+                )
+                frozen_source_intervals.setdefault((group, zone), []).append((
+                    pickup_date, end_date,
+                    frozen_source_rates[group, zone, pickup_date],
+                ))
+        for group in frozen_groups:
+            assert any(key[0] == group for key in frozen_source_rates), f"Real workbook needs baseline rows for {group}."
+        real_before.close()
+        expected_unmapped_rows = Counter()
+        floor_periods = engine.get_protected_rate_periods(production_config)
+        floor_periods += [(parse_date_value(band["start_date"]), parse_date_value(band["end_date"]))
+                          for bands in production_floor_config["_mandatory_group_floors"].values()
+                          for band in bands if band.get("start_date")]
+        floor_periods += [(parse_date_value(rule["startDate"]), parse_date_value(rule["endDate"]))
+                          for rule in production_floor_config["_mandatory_scoped_floors"]]
+        floor_boundaries = {start for start, _ in floor_periods}
+        floor_boundaries.update(end + timedelta(days=1) for _, end in floor_periods if end < date.max)
+        floor_boundaries = sorted(floor_boundaries)
+        for (group, zone), source_rates in unmapped_source_rates.items():
+            for pickup_date, pickup_end, rates in source_rates:
+                cuts = [] if zone in fixed_import_zones else [day for day in floor_boundaries if pickup_date < day <= pickup_end]
+                for start, end in zip([pickup_date, *cuts], [day - timedelta(days=1) for day in cuts] + [pickup_end]):
+                    expected_rates = (rates if zone in fixed_import_zones else
+                                      expected_production_floor_rates(group, zone, start, rates, production_floor_config))
+                    expected_unmapped_rows[(group, zone, start, end, expected_rates)] += 1
+        baseline_real_recommendations_path = tmpdir / "baseline-real-recommendations.json"
+        baseline_real_output_path = tmpdir / "baseline-real-recommendations.xlsx"
+        baseline_real_import_path = tmpdir / "baseline-real-import.xlsx"
+        baseline_real_recommendations_path.write_text(json.dumps({"recommendations": []}), encoding="utf-8")
+        baseline_real_summary = apply_updates(
+            workbook_path=real_workbook_path,
+            recommendations_path=baseline_real_recommendations_path,
+            output_path=baseline_real_output_path,
+            config=production_config,
+            cli_groups=None,
+            dry_run=False,
+            import_output_path=baseline_real_import_path,
+        )
+        assert_equal(baseline_real_summary["change_count"], baseline_real_summary["mandatory_zone_floor_change_count"]
+                     + baseline_real_summary["mandatory_group_floor_change_count"],
+                     "empty recommendations only enforce approved zone and class minima without market changes")
+        assert_equal(baseline_real_summary["change_statistics"]["decrease_count"], 0,
+                     "mandatory floor correction never lowers baseline prices")
+        assert all(row["status"] != "FAIL" for row in baseline_real_summary["validation"]), baseline_real_summary["validation"]
+        # Current policy resolvers are unit-tested above with fixed inputs; here verify their exported rates.
+        source_coverage = Counter()
+        for (group, zone), intervals in frozen_source_intervals.items():
+            for start, end, _ in intervals:
+                source_coverage[group, zone, start] += 1
+                source_coverage[group, zone, end + timedelta(days=1)] -= 1
+        for output_file in (baseline_real_output_path,):
+            header_workbook = openpyxl.load_workbook(output_file)
+            assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot,
+                         "Sheet1 rows 1-4 values and formatting")
+            header_workbook.close()
+            baseline_real_workbook = openpyxl.load_workbook(output_file, read_only=True)
+            baseline_real_ws = baseline_real_workbook["Sheet1"]
+            pickup_dates = []
+            pickup_ends = []
+            frozen_output_rates = {}
+            output_coverage = Counter()
+            unmapped_output_rows = Counter()
+            for values in baseline_real_ws.iter_rows(min_row=5, min_col=1, max_col=14, values_only=True):
+                group = str(values[0] or "").strip().upper()
+                zone = str(values[3] or "").strip().upper()
+                pickup_date = parse_date_value(values[6])
+                if pickup_date is not None:
+                    pickup_dates.append(pickup_date)
+                    pickup_ends.append(parse_date_value(values[7]))
+                if group in frozen_groups and pickup_date is not None:
+                    frozen_output_rates[(group, zone, pickup_date)] = tuple(values[8:14])
+                    source_intervals = frozen_source_intervals.get((group, zone), [])
+                    if source_intervals:
+                        pickup_end = parse_date_value(values[7]) or pickup_date
+                        source = next((item for item in source_intervals if item[0] <= pickup_date <= pickup_end <= item[1]), None)
+                        assert source is not None, f"Frozen output interval outside the baseline: {group}/{zone}/{pickup_date}/{pickup_end}"
+                        for boundary in (pickup_date, pickup_end):
+                            expected = (source[2] if zone in fixed_import_zones else
+                                        expected_production_floor_rates(group, zone, boundary, source[2], production_floor_config))
+                            assert_equal(tuple(values[8:14]), expected, f"current production floor or preserved frozen rate {group}/{zone}/{boundary}")
+                        output_coverage[group, zone, pickup_date] += 1
+                        output_coverage[group, zone, pickup_end + timedelta(days=1)] -= 1
+                if zone in unmapped_source_zones:
+                    unmapped_output_rows[(group, zone, pickup_date, parse_date_value(values[7]), tuple(values[8:14]))] += 1
+            baseline_real_workbook.close()
+            assert_equal({key: count for key, count in output_coverage.items() if count},
+                         {key: count for key, count in source_coverage.items() if count},
+                         "frozen baseline intervals and multiplicities survive mandatory scoped-floor splits")
+            assert_equal(unmapped_output_rows, expected_unmapped_rows,
+                         "import-only zones preserve every live row and rate without market or minimum changes")
+            assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
+            review_row_count = baseline_real_ws.max_row - 4
+            if production_config.get("compact_import_ranges"):
+                assert_equal(review_row_count, baseline_real_summary["import_compaction"]["source_row_count"],
+                             "all generated rows reach the import before merging")
+            else:
+                assert_equal(baseline_real_summary["import_compaction"], None, "import keeps every day without merging")
+            assert_equal(min(pickup_dates), cutoff, "real workbook starts at the export cutoff")
+            assert_equal(max(pickup_ends), expected_pickup_end, "real workbook retains the entire future pickup range")
+            for key, expected_rates in frozen_source_rates.items():
+                if key[1] not in fixed_import_zones:
+                    expected_rates = expected_production_floor_rates(*key, expected_rates, production_floor_config)
+                assert_equal(frozen_output_rates.get(key), expected_rates, f"real frozen baseline rates for {key}")
+        header_workbook = openpyxl.load_workbook(baseline_real_import_path)
+        assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
+        import_rows = header_workbook["Sheet1"].max_row
+        header_workbook.close()
+        assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
+        compaction = baseline_real_summary["import_compaction"]
+        if compaction is None:
+            assert_equal(import_rows - 4, review_row_count, "unmerged import keeps one row per review row")
+        else:
+            # A baseline taken from an earlier merged import may have nothing left to merge.
+            assert compaction["output_row_count"] <= compaction["source_row_count"], "merging never adds rows"
+        assert_equal(daily_tariff(baseline_real_import_path), daily_tariff(baseline_real_output_path),
+                     "merged import keeps every day's rates from the review workbook")
+        assert baseline_real_import_path.stat().st_size <= production_config["max_import_bytes"]
+        assert_equal(engine.sha256_file(real_workbook_path), real_source_sha256, "actual production baseline bytes preserved")
+
+
+def test_fixture_workbooks():
     test_preserved_source_ranges()
     test_import_cutoff_and_fixed_zones()
     test_import_merges_adjacent_identical_days()
@@ -572,17 +750,7 @@ def main():
     )
     assert_equal(august_gap_floor, 0, "no period floor on 31 August 2026")
     baseline_manifest = json.loads((ROOT / "input" / "baseline-manifest.json").read_text(encoding="utf-8"))
-    # Keep actual-baseline validation on the full current production registry and policy.
     production_config = load_config(ROOT / "excel-rate-update.config.example.json")
-    production_floor_config = {**production_config,
-        "_priority_top1_rules": engine.get_pricing_rules(production_config).get("priorityTop1Rules", []),
-        "_pricing_policy": engine.get_pricing_policy(production_config),
-        "_mandatory_zone_floors": engine.get_mandatory_zone_floors(production_config),
-        "_mandatory_group_floors": engine.get_mandatory_group_floors(production_config),
-        "_mandatory_scoped_floors": engine.get_mandatory_scoped_floors(production_config),
-        "_location_type_floors": engine.get_location_type_floors(production_config),
-        "_location_type_allowed_groups": engine.resolve_apply_groups(production_config, None),
-    }
     baseline_confirmation = load_baseline_confirmation(production_config, baseline_manifest["workbook_sha256"])
     assert_equal(baseline_confirmation["status"], baseline_manifest["status"], "baseline status matches manifest")
     assert_equal(
@@ -1218,14 +1386,6 @@ def main():
         assert_equal(prices[("CDMV", "WR1")], 100, "station recommendation does not affect downtown")
         assert_equal(station_summary["zone_seeding"]["seeded_row_count"], 3, "zone seeding appears in audit summary")
         updated.close()
-
-    covered_zones = set().union(*production_config["location_zones"].values())
-    real_zones = workbook_zones(ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx")
-    assert_equal(sorted(set(production_config["zone_location_labels"]) - covered_zones), [],
-                 "all registered zones are covered by location_zones")
-    unmapped_source_zones = real_zones - covered_zones
-    fixed_import_zones = set(production_config["fixed_import_zones"])
-    assert_equal(fixed_import_zones, unmapped_source_zones, "all import-only baseline zones have fixed rates")
 
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = Path(tmp)
@@ -2388,159 +2548,19 @@ def main():
         except ValueError as error:
             assert "Sheet1 was not modified" in str(error)
 
-        real_workbook_path = ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx"
-        real_source_sha256 = engine.sha256_file(real_workbook_path)
-        real_before = openpyxl.load_workbook(real_workbook_path)
-        real_ws = real_before["Sheet1"]
-        before_snapshot = header_rows_snapshot(real_ws)
-        expected_pickup_start = min(parse_date_value(real_ws.cell(row, 7).value)
-                                    for row in range(5, real_ws.max_row + 1) if real_ws.cell(row, 1).value)
-        cutoff = expected_pickup_start + timedelta(days=1)
-        production_config = {**production_config, "pickup_date_expansion": {
-            **production_config["pickup_date_expansion"], "start_date": cutoff.isoformat(),
-        }}
-        expected_pickup_end = max(parse_date_value(real_ws.cell(row, 8).value)
-                                  for row in range(5, real_ws.max_row + 1) if real_ws.cell(row, 1).value)
-        frozen_groups = {"CFAV", "PDAH", "PDAV", "FVMD", "SWAV"}
-        frozen_source_rates = {}
-        frozen_source_intervals = {}
-        unmapped_source_rates = {}
-        for row in range(5, real_ws.max_row + 1):
-            group = str(real_ws.cell(row, 1).value or "").strip().upper()
-            zone = str(real_ws.cell(row, 4).value or "").strip().upper()
-            pickup_date = parse_date_value(real_ws.cell(row, 7).value)
-            if pickup_date is None:
-                continue
-            end_date = parse_date_value(real_ws.cell(row, 8).value) or pickup_date
-            if end_date < cutoff:
-                continue
-            pickup_date = max(pickup_date, cutoff)
-            if zone in unmapped_source_zones and pickup_date is not None:
-                unmapped_source_rates.setdefault((group, zone), []).append((
-                    pickup_date, end_date, tuple(real_ws.cell(row, col).value for col in range(9, 15)),
-                ))
-            if group in frozen_groups and pickup_date:
-                frozen_source_rates[(group, zone, pickup_date)] = tuple(
-                    real_ws.cell(row, col).value for col in range(9, 15)
-                )
-                frozen_source_intervals.setdefault((group, zone), []).append((
-                    pickup_date, end_date,
-                    frozen_source_rates[group, zone, pickup_date],
-                ))
-        for group in frozen_groups:
-            assert any(key[0] == group for key in frozen_source_rates), f"Real workbook needs baseline rows for {group}."
-        real_before.close()
-        expected_unmapped_rows = Counter()
-        floor_periods = engine.get_protected_rate_periods(production_config)
-        floor_periods += [(parse_date_value(band["start_date"]), parse_date_value(band["end_date"]))
-                          for bands in production_floor_config["_mandatory_group_floors"].values()
-                          for band in bands if band.get("start_date")]
-        floor_periods += [(parse_date_value(rule["startDate"]), parse_date_value(rule["endDate"]))
-                          for rule in production_floor_config["_mandatory_scoped_floors"]]
-        floor_boundaries = {start for start, _ in floor_periods}
-        floor_boundaries.update(end + timedelta(days=1) for _, end in floor_periods if end < date.max)
-        floor_boundaries = sorted(floor_boundaries)
-        for (group, zone), source_rates in unmapped_source_rates.items():
-            for pickup_date, pickup_end, rates in source_rates:
-                cuts = [] if zone in fixed_import_zones else [day for day in floor_boundaries if pickup_date < day <= pickup_end]
-                for start, end in zip([pickup_date, *cuts], [day - timedelta(days=1) for day in cuts] + [pickup_end]):
-                    expected_rates = (rates if zone in fixed_import_zones else
-                                      expected_production_floor_rates(group, zone, start, rates, production_floor_config))
-                    expected_unmapped_rows[(group, zone, start, end, expected_rates)] += 1
-        baseline_real_recommendations_path = tmpdir / "baseline-real-recommendations.json"
-        baseline_real_output_path = tmpdir / "baseline-real-recommendations.xlsx"
-        baseline_real_import_path = tmpdir / "baseline-real-import.xlsx"
-        baseline_real_recommendations_path.write_text(json.dumps({"recommendations": []}), encoding="utf-8")
-        baseline_real_summary = apply_updates(
-            workbook_path=real_workbook_path,
-            recommendations_path=baseline_real_recommendations_path,
-            output_path=baseline_real_output_path,
-            config=production_config,
-            cli_groups=None,
-            dry_run=False,
-            import_output_path=baseline_real_import_path,
-        )
-        assert_equal(baseline_real_summary["change_count"], baseline_real_summary["mandatory_zone_floor_change_count"]
-                     + baseline_real_summary["mandatory_group_floor_change_count"],
-                     "empty recommendations only enforce approved zone and class minima without market changes")
-        assert_equal(baseline_real_summary["change_statistics"]["decrease_count"], 0,
-                     "mandatory floor correction never lowers baseline prices")
-        assert all(row["status"] != "FAIL" for row in baseline_real_summary["validation"]), baseline_real_summary["validation"]
-        # Current policy resolvers are unit-tested above with fixed inputs; here verify their exported rates.
-        source_coverage = Counter()
-        for (group, zone), intervals in frozen_source_intervals.items():
-            for start, end, _ in intervals:
-                source_coverage[group, zone, start] += 1
-                source_coverage[group, zone, end + timedelta(days=1)] -= 1
-        for output_file in (baseline_real_output_path,):
-            header_workbook = openpyxl.load_workbook(output_file)
-            assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot,
-                         "Sheet1 rows 1-4 values and formatting")
-            header_workbook.close()
-            baseline_real_workbook = openpyxl.load_workbook(output_file, read_only=True)
-            baseline_real_ws = baseline_real_workbook["Sheet1"]
-            pickup_dates = []
-            pickup_ends = []
-            frozen_output_rates = {}
-            output_coverage = Counter()
-            unmapped_output_rows = Counter()
-            for values in baseline_real_ws.iter_rows(min_row=5, min_col=1, max_col=14, values_only=True):
-                group = str(values[0] or "").strip().upper()
-                zone = str(values[3] or "").strip().upper()
-                pickup_date = parse_date_value(values[6])
-                if pickup_date is not None:
-                    pickup_dates.append(pickup_date)
-                    pickup_ends.append(parse_date_value(values[7]))
-                if group in frozen_groups and pickup_date is not None:
-                    frozen_output_rates[(group, zone, pickup_date)] = tuple(values[8:14])
-                    source_intervals = frozen_source_intervals.get((group, zone), [])
-                    if source_intervals:
-                        pickup_end = parse_date_value(values[7]) or pickup_date
-                        source = next((item for item in source_intervals if item[0] <= pickup_date <= pickup_end <= item[1]), None)
-                        assert source is not None, f"Frozen output interval outside the baseline: {group}/{zone}/{pickup_date}/{pickup_end}"
-                        for boundary in (pickup_date, pickup_end):
-                            expected = (source[2] if zone in fixed_import_zones else
-                                        expected_production_floor_rates(group, zone, boundary, source[2], production_floor_config))
-                            assert_equal(tuple(values[8:14]), expected, f"current production floor or preserved frozen rate {group}/{zone}/{boundary}")
-                        output_coverage[group, zone, pickup_date] += 1
-                        output_coverage[group, zone, pickup_end + timedelta(days=1)] -= 1
-                if zone in unmapped_source_zones:
-                    unmapped_output_rows[(group, zone, pickup_date, parse_date_value(values[7]), tuple(values[8:14]))] += 1
-            baseline_real_workbook.close()
-            assert_equal({key: count for key, count in output_coverage.items() if count},
-                         {key: count for key, count in source_coverage.items() if count},
-                         "frozen baseline intervals and multiplicities survive mandatory scoped-floor splits")
-            assert_equal(unmapped_output_rows, expected_unmapped_rows,
-                         "import-only zones preserve every live row and rate without market or minimum changes")
-            assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
-            review_row_count = baseline_real_ws.max_row - 4
-            if production_config.get("compact_import_ranges"):
-                assert_equal(review_row_count, baseline_real_summary["import_compaction"]["source_row_count"],
-                             "all generated rows reach the import before merging")
-            else:
-                assert_equal(baseline_real_summary["import_compaction"], None, "import keeps every day without merging")
-            assert_equal(min(pickup_dates), cutoff, "real workbook starts at the export cutoff")
-            assert_equal(max(pickup_ends), expected_pickup_end, "real workbook retains the entire future pickup range")
-            for key, expected_rates in frozen_source_rates.items():
-                if key[1] not in fixed_import_zones:
-                    expected_rates = expected_production_floor_rates(*key, expected_rates, production_floor_config)
-                assert_equal(frozen_output_rates.get(key), expected_rates, f"real frozen baseline rates for {key}")
-        header_workbook = openpyxl.load_workbook(baseline_real_import_path)
-        assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
-        import_rows = header_workbook["Sheet1"].max_row
-        header_workbook.close()
-        assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
-        compaction = baseline_real_summary["import_compaction"]
-        if compaction is None:
-            assert_equal(import_rows - 4, review_row_count, "unmerged import keeps one row per review row")
-        else:
-            # A baseline taken from an earlier merged import may have nothing left to merge.
-            assert compaction["output_row_count"] <= compaction["source_row_count"], "merging never adds rows"
-        assert_equal(daily_tariff(baseline_real_import_path), daily_tariff(baseline_real_output_path),
-                     "merged import keeps every day's rates from the review workbook")
-        assert baseline_real_import_path.stat().st_size <= production_config["max_import_bytes"]
-        assert_equal(engine.sha256_file(real_workbook_path), real_source_sha256, "actual production baseline bytes preserved")
 
+CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks}
+
+
+def main():
+    # Both parts are CPU-bound and share nothing, so each one gets its own process.
+    if len(sys.argv) > 1:
+        CASES[sys.argv[1]]()
+        return
+    parts = [(name, subprocess.Popen([sys.executable, __file__, name])) for name in CASES]
+    failed = [name for name, part in parts if part.wait() != 0]
+    if failed:
+        sys.exit(f"Excel rate updater tests failed: {', '.join(failed)}")
     print("All Excel rate updater tests passed.")
 
 
