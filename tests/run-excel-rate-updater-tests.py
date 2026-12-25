@@ -332,6 +332,13 @@ def test_preserved_source_ranges():
     print("Source range preservation, scoped market changes and holiday boundaries passed.")
 
 
+def assert_declared_range(path, worksheet, message):
+    """Readers that trust the range declared in the file skip every row outside it, so it must cover them all."""
+    declared = openpyxl.load_workbook(path, read_only=True)
+    assert_equal(declared["Sheet1"].calculate_dimension(), worksheet.calculate_dimension(), message)
+    declared.close()
+
+
 def daily_tariff(workbook):
     """Expand every Sheet1 range to single pickup days, so merged and unmerged files compare equal."""
     days = Counter()
@@ -392,8 +399,10 @@ def test_import_merges_adjacent_identical_days():
         ]), "only adjacent days with equal rates and booking rule merge; booking end follows the merged pickup end")
         assert_equal(summary["import_compaction"], {"source_row_count": 11, "output_row_count": 5}, "merge summary")
         assert_equal(summary["import_row_count"], 4 + 5, "summary counts the merged import")
-        assert_equal(daily_tariff(openpyxl.load_workbook(import_file)), daily_tariff(openpyxl.load_workbook(report)),
-                     "every day keeps its rates")
+        imported, reviewed = openpyxl.load_workbook(import_file), openpyxl.load_workbook(report)
+        assert_declared_range(import_file, imported["Sheet1"], "import file declares all its rows")
+        assert_declared_range(report, reviewed["Sheet1"], "review file declares all its rows")
+        assert_equal(daily_tariff(imported), daily_tariff(reviewed), "every day keeps its rates")
         report_book = openpyxl.load_workbook(report, read_only=True)
         assert_equal(report_book["Sheet1"].max_row, 4 + 11, "review workbook keeps daily rows")
         report_book.close()
@@ -568,6 +577,7 @@ def test_production_baseline():
             baseline_real_ws = baseline_real_workbook["Sheet1"]
             assert_equal(header_rows_snapshot(baseline_real_ws), before_snapshot,
                          "Sheet1 rows 1-4 values and formatting")
+            assert_declared_range(output_file, baseline_real_ws, "review file declares all its rows")
             review_tariff = daily_tariff(baseline_real_workbook)
             pickup_dates = []
             pickup_ends = []
@@ -618,6 +628,7 @@ def test_production_baseline():
         header_workbook = openpyxl.load_workbook(baseline_real_import_path)
         assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
         import_rows = header_workbook["Sheet1"].max_row
+        assert_declared_range(baseline_real_import_path, header_workbook["Sheet1"], "import file declares all its rows")
         import_tariff = daily_tariff(header_workbook)
         header_workbook.close()
         assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
