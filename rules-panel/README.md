@@ -195,6 +195,9 @@ Zapis zasad ogranicza sie do `pricing-rules.config.example.json`,
 Zapis bazy obejmuje tylko `input/mm-cars-rental-rates-inclusive-fp.xlsx` oraz
 `input/baseline-manifest.json`; przy dodawaniu lokalizacji dodatkowo tylko
 `locations.config.json` i `input/broker-markup-frozen.json`.
+Token instalacji i dokumenty biezacego commita sa miedzy operacjami trzymane
+tylko w pamieci Durable Object, nigdy w jego magazynie. HEAD `main` jest
+czytany z GitHub przy kazdej operacji, a scheduler zawsze bierze wlasny token.
 Publikacja zasad wymaga zgodnosci HEAD, konfiguracji, bazy i szkicu.
 Dziennik zamiaru zatwierdzenia powstaje przed zapisem GitHub, aby
 utrata odpowiedzi sieciowej nie zgubila tozsamosci zatwierdzajacego.
