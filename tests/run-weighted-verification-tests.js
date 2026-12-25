@@ -40,9 +40,14 @@ function workload(current, previousDom) {
 }
 async function verify(shard, elapsed = 100) {
   const originalRun = DiscoverCarsScraper.prototype.run;
-  const realNow = Date.now;
-  let now = realNow();
-  Date.now = () => now;
+  const RealDate = Date;
+  const startedAt = RealDate.now();
+  let now = startedAt;
+  // Both clocks are stopped: a running new Date() overtook the frozen Date.now() on a slow machine.
+  global.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [startedAt])); }
+    static now() { return now; }
+  };
   DiscoverCarsScraper.prototype.run = async function () {
     now += elapsed;
     return { results: this.config.locations.flatMap((location) => [["Budget", 100], ["Avis", 105], ["Hertz", 110], ["MM Cars Rental", 130]]
@@ -51,7 +56,7 @@ async function verify(shard, elapsed = 100) {
   };
   try {
     return await verifyActiveRecommendations(shard, { concurrency: 1, workDir: path.join(root, String(sequence++)) });
-  } finally { DiscoverCarsScraper.prototype.run = originalRun; Date.now = realNow; }
+  } finally { DiscoverCarsScraper.prototype.run = originalRun; global.Date = RealDate; }
 }
 
 async function withClock(now, run) {
