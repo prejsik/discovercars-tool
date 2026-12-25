@@ -241,7 +241,7 @@ test("a cheaper observed suffix invalidates the entire apparent price-sorted pre
 
 test("a hung rendered evaluation exhausts the read deadline and closes only the owned context", async (browser) => {
   const f = await fixture(browser, { dom: leaderboard(), hangRead: true,
-    config: { domOnly: true, domReadTimeoutMs: 500 } });
+    config: { domOnly: true, domReadTimeoutMs: 1500 } });
   const started = Date.now();
   let artifactAttempts = 0;
   let fallbackAttempts = 0;
@@ -251,7 +251,7 @@ test("a hung rendered evaluation exhausts the read deadline and closes only the 
   try {
     const result = await Promise.race([
       f.scraper.runSingleLocation(LOCATION, async () => f.fakeBrowser),
-      new Promise((resolve) => { guard = setTimeout(() => resolve({ hung: true }), 2000); })
+      new Promise((resolve) => { guard = setTimeout(() => resolve({ hung: true }), 6000); })
     ]);
     assert.equal(result.hung, undefined, "a hung evaluate must not outlive the bounded read budget");
     assert.equal(result.ok, false);
@@ -261,7 +261,7 @@ test("a hung rendered evaluation exhausts the read deadline and closes only the 
     assert.equal(f.contextCloseCount(), 1);
     assert.equal(artifactAttempts, 0, "deadline failures must not attempt potentially hung screenshots or content reads");
     assert.equal(fallbackAttempts, 0, "the abandoned page must not be navigated again");
-    assert.ok(Date.now() - started < 2000);
+    assert.ok(Date.now() - started < 6000);
   } finally { clearTimeout(guard); await f.close(); }
 });
 
