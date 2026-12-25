@@ -332,9 +332,8 @@ def test_preserved_source_ranges():
     print("Source range preservation, scoped market changes and holiday boundaries passed.")
 
 
-def daily_tariff(path):
+def daily_tariff(workbook):
     """Expand every Sheet1 range to single pickup days, so merged and unmerged files compare equal."""
-    workbook = openpyxl.load_workbook(path, read_only=True)
     days = Counter()
     for values in workbook["Sheet1"].iter_rows(min_row=5, max_col=14, values_only=True):
         start, end = parse_date_value(values[6]), parse_date_value(values[7])
@@ -343,7 +342,6 @@ def daily_tariff(path):
         while day <= end:
             days[(*values[:5], booking_end, day, *values[8:14])] += 1
             day += timedelta(days=1)
-    workbook.close()
     return days
 
 
@@ -394,7 +392,8 @@ def test_import_merges_adjacent_identical_days():
         ]), "only adjacent days with equal rates and booking rule merge; booking end follows the merged pickup end")
         assert_equal(summary["import_compaction"], {"source_row_count": 11, "output_row_count": 5}, "merge summary")
         assert_equal(summary["import_row_count"], 4 + 5, "summary counts the merged import")
-        assert_equal(daily_tariff(import_file), daily_tariff(report), "every day keeps its rates")
+        assert_equal(daily_tariff(openpyxl.load_workbook(import_file)), daily_tariff(openpyxl.load_workbook(report)),
+                     "every day keeps its rates")
         report_book = openpyxl.load_workbook(report, read_only=True)
         assert_equal(report_book["Sheet1"].max_row, 4 + 11, "review workbook keeps daily rows")
         report_book.close()
@@ -564,12 +563,12 @@ def test_production_baseline():
                 source_coverage[group, zone, start] += 1
                 source_coverage[group, zone, end + timedelta(days=1)] -= 1
         for output_file in (baseline_real_output_path,):
-            header_workbook = openpyxl.load_workbook(output_file)
-            assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot,
-                         "Sheet1 rows 1-4 values and formatting")
-            header_workbook.close()
-            baseline_real_workbook = openpyxl.load_workbook(output_file, read_only=True)
+            # The saved file is large: read it from disk once and run every check on that copy.
+            baseline_real_workbook = openpyxl.load_workbook(output_file)
             baseline_real_ws = baseline_real_workbook["Sheet1"]
+            assert_equal(header_rows_snapshot(baseline_real_ws), before_snapshot,
+                         "Sheet1 rows 1-4 values and formatting")
+            review_tariff = daily_tariff(baseline_real_workbook)
             pickup_dates = []
             pickup_ends = []
             frozen_output_rates = {}
@@ -619,6 +618,7 @@ def test_production_baseline():
         header_workbook = openpyxl.load_workbook(baseline_real_import_path)
         assert_equal(header_rows_snapshot(header_workbook["Sheet1"]), before_snapshot, "import rows 1-4 values and formatting")
         import_rows = header_workbook["Sheet1"].max_row
+        import_tariff = daily_tariff(header_workbook)
         header_workbook.close()
         assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
         compaction = baseline_real_summary["import_compaction"]
@@ -627,7 +627,7 @@ def test_production_baseline():
         else:
             # A baseline taken from an earlier merged import may have nothing left to merge.
             assert compaction["output_row_count"] <= compaction["source_row_count"], "merging never adds rows"
-        assert_equal(daily_tariff(baseline_real_import_path), daily_tariff(baseline_real_output_path),
+        assert_equal(import_tariff, review_tariff,
                      "merged import keeps every day's rates from the review workbook")
         assert baseline_real_import_path.stat().st_size <= production_config["max_import_bytes"]
         assert_equal(engine.sha256_file(real_workbook_path), real_source_sha256, "actual production baseline bytes preserved")
