@@ -66,7 +66,7 @@ function setup(t, { guards = 4 } = {}) {
     const fault = github.faults.find(item => item.times > 0 && call.includes(item.match));
     if (fault) {
       fault.times--;
-      if (fault.status) return new Response('{}', { status: fault.status });
+      if (fault.status) return new Response(fault.status === 204 ? null : '{}', { status: fault.status });
       return new Response(new ReadableStream({ start(stream) { stream.enqueue(new TextEncoder().encode('{"half":')); }, pull(stream) { stream.error(new TypeError('Network connection lost.')); } }));
     }
     if (url.pathname.endsWith('/access_tokens')) {
@@ -166,6 +166,24 @@ test('no failed, half-read or missing answer survives to the next request', asyn
   assert.equal((await open()).status, 502); github.commits = commits; assert.deepEqual(stable(await open()), clean);
 });
 
+test('an empty answer in place of a document is not kept for the next request', async t => {
+  t.mock.method(console, 'error', () => {});
+  const clean = stable(await setup(t).open());
+  for (const match of ['contents/pricing-rules', 'contents/input/baseline-manifest']) {
+    const { github, open } = setup(t); github.faults.push({ match, status: 204, times: 1 });
+    assert.notDeepEqual(stable(await open()), clean, match);
+    assert.deepEqual(stable(await open()), clean, `recovery after an empty ${match}`);
+  }
+});
+
+test('results that pass 60 seconds while the configuration is being read are read again', async t => {
+  const { github, db, open, count } = setup(t); await open();
+  const kept = db.values.get('operational-status'); kept.checkedAt = new Date(Date.now() - 59800).toISOString();
+  github.hold = call => call.includes('/git/ref/heads/main') ? new Promise(resolve => setTimeout(resolve, 400)) : null;
+  const { status } = (await open()).body;
+  assert.ok(Date.now() - Date.parse(status.checkedAt) < 30000); assert.equal(count('/discovercars-daily.yml/runs'), 1);
+});
+
 test('an unreadable run list is a warning as before; a problem with a run behind the real scrape is not', async t => {
   const one = setup(t); one.github.faults.push({ match: '/runs/599/jobs', status: 500, times: 1 });
   assert.deepEqual((await one.open()).body.status.warnings, ['Nie mozna odczytac stanu uruchomien.']);
@@ -228,7 +246,7 @@ test('never more than six calls wait at once, and the 20 s limit of a call start
   assert.equal((await open()).status, 200); assert.equal(github.peak, 6); assert.equal(github.calls.length, 16);
 });
 
-test('opening the panel never makes more GitHub calls than reading one by one', async t => {
+test('with short guard runs before the last real scrape, opening the panel makes no more GitHub calls than reading one by one', async t => {
   for (const guards of [0, 1, 4]) {
     const { open, forget, github, count } = setup(t, { guards });
     await open(); // token, commit, 4 documents, receipt, history, 2 manifests, run list, then one job list per run up to the real scrape

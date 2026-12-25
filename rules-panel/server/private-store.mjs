@@ -25,12 +25,13 @@ export class PrivateWorkspaceStore {
   }
   async status() {
     const cached = await this.storage.get('operational-status');
-    const recent = cached?.schemaVersion === 3 && cached.checkedAt && Date.now() - Date.parse(cached.checkedAt) < 60000;
+    const recent = () => cached?.schemaVersion === 3 && cached.checkedAt && Date.now() - Date.parse(cached.checkedAt) < 60000;
     // Published results do not depend on the configuration, so both are read at the same time.
-    const early = recent ? null : this.readStatus();
+    const early = recent() ? null : this.readStatus();
     early?.catch(() => {});
     const baseline = (await this.snapshot()).baseline;
-    if (recent && cached.baseline?.sha256 === baseline.sha256) return { ...cached, baseline };
+    // Checked again: reading the configuration may have taken seconds.
+    if (!early && recent() && cached.baseline?.sha256 === baseline.sha256) return { ...cached, baseline };
     const status = await (early ?? this.readStatus());
     status.baseline = { ...baseline, importConfirmed: baseline.importConfirmed === true };
     status.schemaVersion = 3;

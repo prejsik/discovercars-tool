@@ -247,11 +247,11 @@ export class GitHubRepository {
 
   // Files at a commit never change, so complete, checked reads for the current commit are kept until main moves.
   // Failed or missing reads are not kept. Every caller gets its own copy.
-  async pinned(name, revision, load) {
+  async pinned(name, revision, load, complete = Boolean) {
     const known = this.session[name];
     if (known?.revision === revision) return structuredClone(known.value);
     const value = await load();
-    if (value) this.session[name] = { revision, value: structuredClone(value) };
+    if (complete(value)) this.session[name] = { revision, value: structuredClone(value) };
     return value;
   }
 
@@ -262,7 +262,7 @@ export class GitHubRepository {
         const [manifest, ...values] = await Promise.all(['input/baseline-manifest.json', ...Object.values(PATHS)].map(path => this.json(path, revision)));
         // The key order of PATHS is part of policyHash.
         return { manifest, documents: Object.fromEntries(Object.keys(PATHS).map((name, index) => [name, values[index]])) };
-      });
+      }, ({ manifest, documents }) => [manifest, ...Object.values(documents)].every(Boolean));
       return { schemaVersion: 1, source: { revision, policyHash: await hashJson(documents), loadedAt: new Date().toISOString() },
         baseline: { filename: manifest.source_filename, approvedAt: manifest.approved_at, sha256: manifest.workbook_sha256,
           importConfirmed: manifest.confirmed === true || manifest.status === 'confirmed_imported',
