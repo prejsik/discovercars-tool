@@ -15,6 +15,7 @@ from collections import defaultdict
 from copy import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import lru_cache
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -477,8 +478,13 @@ def parse_date_value(value: Any) -> date | None:
         return value.date()
     if isinstance(value, date):
         return value
+    return parse_date_text(str(value))
 
-    text = str(value).strip()
+
+# A workbook repeats a few hundred distinct dates across more than a million reads.
+@lru_cache(maxsize=4096)
+def parse_date_text(value: str) -> date | None:
+    text = value.strip()
     if not text:
         return None
     if "T" in text:
@@ -3757,17 +3763,18 @@ def find_city_top1_airport_cap_violations(
 
 def snapshot_row(ws: Any, row: int, max_col: int) -> dict[str, Any]:
     row_dimension = ws.row_dimensions[row]
+    cells = [ws.cell(row, col) for col in range(1, max_col + 1)]
     return {
         "height": row_dimension.height,
         "hidden": row_dimension.hidden,
         "outline_level": row_dimension.outlineLevel,
         "cells": [
             {
-                "value": ws.cell(row, col).value,
-                "style": copy(ws.cell(row, col)._style) if ws.cell(row, col).has_style else None,
-                "hyperlink": copy(ws.cell(row, col).hyperlink) if ws.cell(row, col).hyperlink else None,
+                "value": cell.value,
+                "style": copy(cell._style) if cell.has_style else None,
+                "hyperlink": copy(cell.hyperlink) if cell.hyperlink else None,
             }
-            for col in range(1, max_col + 1)
+            for cell in cells
         ],
     }
 

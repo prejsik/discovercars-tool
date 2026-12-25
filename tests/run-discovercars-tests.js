@@ -2780,7 +2780,20 @@ function readSearchLocationIds(url) {
   return [payload.PickupLocationId, payload.DropOffLocationId];
 }
 
-function createEmptyDomPage(candidates) {
+// Runs fn with a page that shows no offers. Its waits return at once and move Date.now instead,
+// so the scraper still reaches its read deadline, without spinning on it for 15 real seconds.
+async function withEmptyDomPage(candidates, fn) {
+  const realNow = Date.now;
+  let skippedMs = 0;
+  Date.now = () => realNow() + skippedMs;
+  try {
+    return await fn(createEmptyDomPage(candidates, (ms) => { skippedMs += ms; }));
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+function createEmptyDomPage(candidates, onWait) {
   const signal = { first: () => signal, isVisible: async () => true };
   const hidden = { first: () => hidden, last: () => hidden, isVisible: async () => false };
   let currentUrl = "";
@@ -2789,7 +2802,7 @@ function createEmptyDomPage(candidates) {
     goto: async (url) => { currentUrl = url; },
     url: () => currentUrl,
     waitForLoadState: async () => {},
-    waitForTimeout: async () => {},
+    waitForTimeout: async (ms) => onWait(ms),
     getByText: (pattern) => pattern.test("Searching 1,000+ car rental brands") ? hidden : signal,
     getByRole: () => hidden,
     locator: (selector) => /cookie|onetrust|SearchFilters|SearchSorting|Sort by/i.test(selector) ? hidden : signal,
@@ -2962,14 +2975,17 @@ async function runLocationResolutionTests() {
 
     await check("empty exact-point DOM results retain identity-checked form fallback", async () => {
       const scraper = new DiscoverCarsScraper({ ...config, domOnly: true, locationCandidateCache: new Map() });
-      const page = createEmptyDomPage(lookupCases[1].candidates);
-      assert.deepEqual(await scraper.tryDirectSearchFlow(page, "Berlin Train Station", scraper.createResponseCollector()), []);
+      await withEmptyDomPage(lookupCases[1].candidates, async (page) => {
+        assert.deepEqual(await scraper.tryDirectSearchFlow(page, "Berlin Train Station", scraper.createResponseCollector()), []);
+      });
     });
 
     await check("legacy city aliases retain form fallback when autocomplete is unavailable", async () => {
       for (const location of ["Warsaw", "Krakow", "Gdansk", "Katowice", "Wroclaw", "Poznan", "Lodz", "Bydgoszcz", "Torun"]) {
         const scraper = new DiscoverCarsScraper({ ...config, locationCandidateCache: new Map() });
-        assert.deepEqual(await scraper.tryDirectSearchFlow(createEmptyDomPage([]), location, {}), []);
+        await withEmptyDomPage([], async (page) => {
+          assert.deepEqual(await scraper.tryDirectSearchFlow(page, location, {}), []);
+        });
       }
     });
 
@@ -2978,8 +2994,8 @@ async function runLocationResolutionTests() {
         data: { guid: "geo-fixture", sq: "geo-query", url: "/search/geo-fixture?sq=geo-query" } }) });
       const scraper = new DiscoverCarsScraper({ ...config, domOnly: true, locationCandidateCache: new Map(),
         geoLocationOverrides: { "Fixture Geo Point": { latitude: 50.0662682, longitude: 19.9461205, radiusMeters: 20000 } } });
-      await assert.rejects(scraper.tryDirectSearchFlow(createEmptyDomPage([]), "Fixture Geo Point",
-        scraper.createResponseCollector()), /geo.*point|point.*geo/i);
+      await withEmptyDomPage([], (page) => assert.rejects(scraper.tryDirectSearchFlow(page, "Fixture Geo Point",
+        scraper.createResponseCollector()), /geo.*point|point.*geo/i));
     });
 
     const browser = await chromium.launch({ headless: true });

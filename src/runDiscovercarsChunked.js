@@ -405,12 +405,14 @@ function runCommand(command, args, {
       if (watchdog) {
         clearInterval(watchdog);
       }
-      logStream.end();
-      if (error) {
-        reject(error);
-      } else {
-        resolve({ exitCode });
-      }
+      // Settle only after the log is on disk: callers read its last lines right away.
+      logStream.end(() => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve({ exitCode });
+        }
+      });
     };
 
     child.on("error", (error) => {
