@@ -29,19 +29,25 @@ async function readSource(kind,context,request,{signal,cache}) {
   const source=kind==='market'?context.report:context.excel;
   const hash=kind==='market'?source.reportSha256:kind==='workbook'?source.files?.['rates-updated.xlsx']:kind==='baseline'?source.baselineSha256:context.summarySha256;
   const key=/^[a-f0-9]{64}$/.test(hash??'')?JSON.stringify([source.runId,source.revision,hash]):null;
-  const isCached=()=>key!==null&&cache?.get(kind)?.key===key;
-  if(isCached())return cache.get(kind).value;
-  const bytes=await request(kind);signal?.throwIfAborted();
-  if(key===null)return parsers[kind](bytes);
-  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
-  signal?.throwIfAborted();
-  if(digest!==hash)throw Object.assign(new Error('Źródło cen zmieniło się podczas odczytu. Odśwież panel.'),{status:409});
+  const cached=()=>{const entry=key===null?null:cache?.get(kind);return entry?.key===key?entry:null;};
+  let bytes;
+  if(!cached()) {
+    bytes=await request(kind);signal?.throwIfAborted();
+    if(key===null)return parsers[kind](bytes);
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    signal?.throwIfAborted();
+    if(digest!==hash)throw Object.assign(new Error('Źródło cen zmieniło się podczas odczytu. Odśwież panel.'),{status:409});
+  }
   // Another query may have parsed the same file during this download.
-  if(isCached())return cache.get(kind).value;
+  const ready=cached();
+  if(ready&&!ready.bytes)return ready.value;
+  bytes??=ready.bytes;
   cache?.delete(kind); // free the previous run before parsing the next one
   // Cell texts are slices of the whole sheet XML; a copy lets that text go.
   const value=structuredClone(parsers[kind](bytes));
-  cache?.set(kind,{key,value});
+  // Report rows kept in memory make the first workbook read twice as slow (V8
+  // garbage collection), so until then the report stays as verified bytes.
+  cache?.set(kind,kind==='market'&&!cache.has('workbook')?{key,bytes}:{key,value});
   return value;
 }
 

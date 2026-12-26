@@ -84,6 +84,20 @@ test('a second selection does not parse any file again',async t=>{
   assert.equal(decode.mock.callCount(),0,'A file was parsed again');
 });
 
+test('a report opened first is kept as bytes until the workbook is read, then as rows',async()=>{
+  const transport=await priceFixture({transportOnly:true}),cache=new Map(),calls=[];
+  const fetcher=(url,options)=>{calls.push(url);return transport(url,options);};
+  const market={mode:'market',reportRunId:'123'};
+  const first=await loadMarketEvidence(market,fetcher,{cache});
+  assert.ok(cache.get('market').bytes);assert.equal(cache.get('market').value,undefined);
+  await loadPriceEvidence({...query,mode:'matrix'},fetcher,{cache});
+  assert.ok(cache.get('market').bytes);
+  assert.equal((await loadPriceEvidence(query,fetcher,{cache})).rows[0].mm,80);
+  assert.equal(cache.get('market').bytes,undefined);assert.equal(cache.get('market').value.length,first.rows.length);
+  assert.deepEqual((await loadMarketEvidence(market,fetcher,{cache})).rows,first.rows);
+  assert.equal(kinds(calls).filter(kind=>kind==='market').length,1);
+});
+
 test('no view changes a cached row, and cached answers equal fresh ones',async()=>{
   const transport=await priceFixture({transportOnly:true});
   const freeze=value=>{if(value&&typeof value==='object'&&!Object.isFrozen(value)){Object.freeze(value);Object.values(value).forEach(freeze);}return value;};
