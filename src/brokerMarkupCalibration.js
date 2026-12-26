@@ -203,7 +203,7 @@ function resolveBrokerMarkupCalibration(item, rawConfig = {}) {
       .find(([key]) => normalizeKey(key) === normalizeKey(location));
     const match = entry && lookupDurationMultiplier(item?.rental_days, entry[1]);
     const amount = match && asNumber(match.value);
-    if (amount === null || amount === undefined || amount < 0) {
+    if (amount === null || amount === undefined) {
       throw new Error(`Missing fixed broker markup: ${location}/${item?.rental_days} days`);
     }
     const group = String(item?.group || '').toUpperCase();

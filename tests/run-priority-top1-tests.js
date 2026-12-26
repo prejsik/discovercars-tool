@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { loadPricingRules } = require('../src/pricingRules');
 const registry = require('../locations.config.json');
-const frozenMarkup = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
+const frozenMarkup = require('./fixtures/broker-markup-2026-09-30.json').brokerMarkupCalibration;
 for (const date of ['2026-09-23', '2026-09-24', '2026-10-25', '2026-10-26']) {
   for (const location of ['Krakow Airport (KRK)', 'Krakow Train Station', 'Warsaw Chopin Airport (WAW)', 'Torun Downtown', 'Gdansk Downtown']) {
     for (const days of [1, 2, 3, 4, 5, 6, 7, 8]) {

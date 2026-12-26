@@ -44,7 +44,7 @@ test('configured fixture floors remain binding for cities and special airports',
 });
 
 test('rank feasibility includes the fixed broker amount and the existing premium reserve', () => {
-  const markup = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
+  const markup = require('./fixtures/broker-markup-2026-09-30.json').brokerMarkupCalibration;
   const { resolveBrokerMarkupCalibration } = require('../src/brokerMarkupCalibration');
   const amount = resolveBrokerMarkupCalibration({ location: 'Gdansk Airport (GDN)', rental_days: 3, group: 'CDMV' }, markup).amountPlnDay;
   const policy = structuredClone(pricing);

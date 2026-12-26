@@ -7,7 +7,9 @@ const {buildPricingRecommendations} = require('../src/pricingRecommendations');
 const {verifyCurrentMarkup} = require('../src/verifyCurrentMarkup');
 const {buildCalibrationUpdate} = require('../src/updateBrokerMarkupCalibration');
 const {mergePricingRecommendations} = require('../src/mergePricingRecommendations');
-const fixed = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
+// Policy cases use the pinned 30.09 table; `production` is the table used by daily runs.
+const fixed = require('./fixtures/broker-markup-2026-09-30.json').brokerMarkupCalibration;
+const production = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
 const registry = require('./fixtures/excel-policy-0939d46/locations.config.json');
 const productionRegistry = require('../locations.config.json');
 const {buildLocationZones, buildPinnedLocationIds, getDailyLocations} = require('../src/locationRegistry');
@@ -59,21 +61,29 @@ for (const [zone, label, placeId, city] of [
   assert.deepEqual(stationZones[label], [zone]);
   assert.equal(stationIds[label], placeId);
   assert.ok(dailyLocations.includes(label));
-  for (const [days, amount] of [[1,38], [2,28], [3,15], [5,13], [8,11], [21,11]]) {
-    assert.equal(resolve({location: label, zone, rental_days: days, group:'CDMV'}, fixed).amountPlnDay, amount);
-  }
+  assert.equal(production.zoneLocations[zone], label, `${zone} uses its own measured amount`);
 }
 for (const entry of productionRegistry.locations) {
   for (let day = 1; day <= 35; day++) {
-    const result = resolve({ location: entry.scraper_label, rental_days: day, group: 'CDMV' }, fixed);
-    assert.ok(Number.isFinite(result.amountPlnDay) && result.amountPlnDay >= 0, `${entry.scraper_label}/${day}`);
+    const result = resolve({ location: entry.scraper_label, rental_days: day, group: 'CDMV' }, production);
+    // Measured 20.12.2026: -4.9..+4.6 PLN; a larger amount means another MM package was measured.
+    assert.ok(Math.abs(result.amountPlnDay) <= 10, `${entry.scraper_label}/${day}`);
     for (const zone of entry.zones) {
-      assert.equal(resolve({ location: zone, rental_days: day, group: 'CDMV' }, fixed).amountPlnDay,
+      assert.equal(resolve({ location: zone, rental_days: day, group: 'CDMV' }, production).amountPlnDay,
         result.amountPlnDay, `registered zone and point share a fixed markup: ${zone}/${day}`);
     }
   }
 }
 assert.throws(()=>resolve({location:'WALO',rental_days:36},fixed),/Missing fixed/);
+{ // A negative amount means the site shows less than the Excel rate, so the Excel rate is above the target.
+  const negative = structuredClone(production);
+  negative.locationDurationAmounts['Warsaw Chopin Airport (WAW)']['2'] = -3;
+  const result = resolve({location:'WALO',rental_days:2,group:'CDMV'}, negative);
+  assert.equal(siteToImportRate(100, result), 103);
+  assert.equal(importToSiteRate(103, result), 100);
+  negative.locationDurationAmounts['Warsaw Chopin Airport (WAW)']['2'] = null;
+  assert.throws(()=>resolve({location:'WALO',rental_days:2,group:'CDMV'}, negative),/Missing fixed/);
+}
 assert.throws(()=>resolve({location:'WALO',rental_days:2,group:'UNKNOWN'},fixed),/Missing fixed/);
 assert.deepEqual(merge(fixed,{model:'percentage',manualOnly:false,locationDurationAmounts:{}}).locationDurationAmounts,fixed.locationDurationAmounts);
 assert.equal(merge(fixed,{manualOnly:false}).manualOnly,true);

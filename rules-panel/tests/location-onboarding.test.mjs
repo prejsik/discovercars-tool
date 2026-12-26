@@ -311,7 +311,7 @@ for (const [name, change] of [
   ['missing donor table', value => delete value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']],
   ['missing donor band', value => delete value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['2']],
   ['extra donor band', value => value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['36-99'] = 10],
-  ['negative donor markup', value => value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['1'] = -1],
+  ['missing donor amount', value => value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['1'] = null],
   ['non-finite donor markup', value => value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['1'] = Infinity],
   ['string donor markup', value => value.frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']['1'] = '46'],
   ['frozen mapping overwrite', value => value.frozen.brokerMarkupCalibration.zoneLocations.RZLO = 'Krakow Airport (KRK)'],
@@ -369,8 +369,9 @@ test('real frozen calibration and registry preserve old entries including proxy 
       assert.deepEqual(markup.resolveBrokerMarkupCalibration(item, next), markup.resolveBrokerMarkupCalibration(item, frozen.brokerMarkupCalibration));
     }
   }
-  assert.equal(next.zoneLocations.SZNEW, 'Katowice Downtown');
-  assert.equal(markup.resolveBrokerMarkupCalibration({ zone: 'SZNEW', location: 'Szczecin Train Station', rental_days: 1, group: 'CDMV' }, next).amountPlnDay, 70);
+  assert.equal(next.zoneLocations.SZNEW, 'Szczecin Train Station');
+  assert.equal(markup.resolveBrokerMarkupCalibration({ zone: 'SZNEW', location: 'Szczecin Train Station', rental_days: 1, group: 'CDMV' }, next).amountPlnDay,
+    frozen.brokerMarkupCalibration.locationDurationAmounts['Szczecin Train Station']['1']);
   assert.deepEqual(next.locationDurationAmounts[airport.label], frozen.brokerMarkupCalibration.locationDurationAmounts['Krakow Airport (KRK)']);
   for (const [key, value] of Object.entries(frozen.brokerMarkupCalibration.zoneLocations)) assert.equal(next.zoneLocations[key], value);
   for (const [key, value] of Object.entries(frozen.brokerMarkupCalibration.locationDurationAmounts)) assert.deepEqual(next.locationDurationAmounts[key], value);

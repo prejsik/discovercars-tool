@@ -54,7 +54,7 @@ export function prepareLocationAdditions({ documents, frozen, additions, unknown
   const tableForLabel = label => {
     const table = typeof label === 'string' ? own(calibration.locationDurationAmounts, label) : undefined;
     if (!object(table) || Object.keys(table).length !== BANDS.length
-      || BANDS.some(band => !Object.hasOwn(table, band) || typeof table[band] !== 'number' || !Number.isFinite(table[band]) || table[band] < 0)) fail('Zrodlo narzutu musi zawierac szesc prawidlowych przedzialow najmu.');
+      || BANDS.some(band => !Object.hasOwn(table, band) || typeof table[band] !== 'number' || !Number.isFinite(table[band]))) fail('Zrodlo narzutu musi zawierac szesc prawidlowych przedzialow najmu.');
     return table;
   };
   const sourceForZone = zone => {

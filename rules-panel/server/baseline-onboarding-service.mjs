@@ -38,7 +38,7 @@ function options(documents, frozen) {
     markupSources: locations.flatMap(location => location.zones.flatMap(zone => {
       const label = calibration.zoneLocations?.[zone];
       const amounts = calibration.locationDurationAmounts?.[label];
-      return amounts && bands.every(band => Number.isFinite(amounts[band]) && amounts[band] >= 0)
+      return amounts && bands.every(band => Number.isFinite(amounts[band]))
         ? [{ zone, label: location.scraper_label, amounts }] : [];
     })),
   };

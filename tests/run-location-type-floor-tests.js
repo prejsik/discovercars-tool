@@ -3,7 +3,7 @@ const { buildPricingRecommendations } = require('../src/pricingRecommendations')
 const { pricing } = require('./pricing_test_fixtures');
 const { loadPricingRules, resolveLocationTypeFloorPlnDay } = require('../src/pricingRules');
 const registry = require('../locations.config.json');
-const frozenMarkup = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
+const frozenMarkup = require('./fixtures/broker-markup-2026-09-30.json').brokerMarkupCalibration;
 
 const floors = {
   groups: ['CDMV', 'CGAV', 'CWAV', 'CWMR', 'EDAV', 'EDMV'],
