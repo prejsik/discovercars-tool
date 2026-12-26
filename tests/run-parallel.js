@@ -3,6 +3,7 @@
 // Runs the commands of an npm script (joined with "&&") in parallel, each one once:
 //   node tests/run-parallel.js test:all:serial
 // package.json stays the only list of tests. JOBS limits the number of commands at once.
+// SHARD=excel runs only the longest command and SHARD=rest all the others, for two CI machines.
 const { spawn } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
@@ -41,6 +42,14 @@ function slowestFirst(commands) {
   return [...commands].sort((a, b) => rank(a) - rank(b));
 }
 
+/** Every command is in exactly one of "excel" and "rest", so a new test can never be left out. */
+function selectShard(commands, shard = "all") {
+  const isExcel = (command) => command.endsWith(`/${SLOWEST_FIRST[0]}`);
+  const shards = { all: commands, excel: commands.filter(isExcel), rest: commands.filter((command) => !isExcel(command)) };
+  if (!Object.hasOwn(shards, shard) || !shards[shard].length) throw new Error(`Unknown or empty SHARD: ${shard}`);
+  return shards[shard];
+}
+
 function runCommand(command, cwd) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
@@ -71,7 +80,8 @@ async function runAll(commands, { jobs, cwd, log = console.log }) {
 
 async function main() {
   const root = path.resolve(__dirname, "..");
-  const commands = slowestFirst(expandScript(require(path.join(root, "package.json")).scripts, process.argv[2] || "test:all:serial"));
+  const { scripts } = require(path.join(root, "package.json"));
+  const commands = selectShard(slowestFirst(expandScript(scripts, process.argv[2] || "test:all:serial")), process.env.SHARD || "all");
   const jobs = Number(process.env.JOBS) || Math.max(2, Math.min(6, os.availableParallelism()));
   const startedAt = Date.now();
   const results = await runAll(commands, { jobs, cwd: root });
@@ -89,4 +99,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { expandScript, runAll, slowestFirst };
+module.exports = { expandScript, runAll, selectShard, slowestFirst };
