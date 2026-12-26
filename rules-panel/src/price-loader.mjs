@@ -1,4 +1,4 @@
-import { workbookRows, selectRates, selectReviews, readMarket, readMarketRows, combineEvidence } from './price-evidence.mjs';
+import { workbookRows, selectRates, selectReviews, readMarketRows, combineEvidence } from './price-evidence.mjs';
 import {MATRIX_BANDS} from './band-matrix.mjs';
 
 function requestOptions(signal) {
@@ -7,20 +7,48 @@ function requestOptions(signal) {
   return {credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,timeout]):timeout};
 }
 
-async function sourceBytes(kind,context,request,{signal,cache}) {
+// The columns selectRates reads. The others would only take memory on a phone.
+export const RATE_COLUMNS=['A','D','G','H','I','J','K','L','M','N'];
+function rateRows(bytes) {
+  const rows=workbookRows(bytes,'Sheet1');
+  rows.forEach((row,i)=>{rows[i]=Object.fromEntries(RATE_COLUMNS.filter(column=>column in row).map(column=>[column,row[column]]));});
+  return rows;
+}
+const parsers={
+  workbook:bytes=>({rates:rateRows(bytes),reviews:workbookRows(bytes,'Recommendations Review')}),
+  baseline:rateRows,
+  market:readMarketRows,
+  summary:bytes=>JSON.parse(new TextDecoder().decode(bytes)),
+};
+
+// The cache (a Map) keeps the parsed content of one verified file per kind,
+// because reading a workbook takes seconds. One is enough: the server refuses
+// every run except the current one. A cached value is never changed.
+async function readSource(kind,context,request,{signal,cache}) {
   signal?.throwIfAborted();
   const source=kind==='market'?context.report:context.excel;
   const hash=kind==='market'?source.reportSha256:kind==='workbook'?source.files?.['rates-updated.xlsx']:kind==='baseline'?source.baselineSha256:context.summarySha256;
-  const key=/^[a-f0-9]{64}$/.test(hash??'')?JSON.stringify([kind,source.runId,source.revision,hash]):null;
-  const cached=key&&cache?.get(key);if(cached)return cached;
-  const bytes=await request(kind);signal?.throwIfAborted();
-  if(key){
+  const key=/^[a-f0-9]{64}$/.test(hash??'')?JSON.stringify([source.runId,source.revision,hash]):null;
+  const cached=()=>{const entry=key===null?null:cache?.get(kind);return entry?.key===key?entry:null;};
+  let bytes;
+  if(!cached()) {
+    bytes=await request(kind);signal?.throwIfAborted();
+    if(key===null)return parsers[kind](bytes);
     const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
     signal?.throwIfAborted();
     if(digest!==hash)throw Object.assign(new Error('Źródło cen zmieniło się podczas odczytu. Odśwież panel.'),{status:409});
-    cache?.set(key,bytes);
   }
-  return bytes;
+  // Another query may have parsed the same file during this download.
+  const ready=cached();
+  if(ready&&!ready.bytes)return ready.value;
+  bytes??=ready.bytes;
+  cache?.delete(kind); // free the previous run before parsing the next one
+  // Cell texts are slices of the whole sheet XML; a copy lets that text go.
+  const value=structuredClone(parsers[kind](bytes));
+  // Report rows kept in memory make the first workbook read twice as slow (V8
+  // garbage collection), so until then the report stays as verified bytes.
+  cache?.set(kind,kind==='market'&&!cache.has('workbook')?{key,bytes}:{key,value});
+  return value;
 }
 
 export async function loadMarketEvidence(query,fetcher=(...args)=>fetch(...args),options={}) {
@@ -30,10 +58,14 @@ export async function loadMarketEvidence(query,fetcher=(...args)=>fetch(...args)
     if(!response.ok){const body=await response.json().catch(()=>({}));throw Object.assign(new Error(body.error||'Nie można odczytać raportu rynku.'),{status:response.status});}
     return kind?new Uint8Array(await response.arrayBuffer()):response.json();
   }
-  const context=await request();const rows=readMarketRows(await sourceBytes('market',context,request,options));
+  const context=await request();const rows=await readSource('market',context,request,options);
   if((await request()).signature!==context.signature) throw Object.assign(new Error('Raport zmienił się podczas odczytu. Odśwież panel.'),{status:409});
   return {...context,rows};
 }
+
+const selectMarket=(rows,query)=>rows.filter(row=>row.duration===query.duration&&row.location===query.location
+  &&row.transmission===(query.transmission==='all'?'all':'automatic'))
+  .map(row=>({date:row.date,mm:row.mm,competitor:row.competitor,provider:row.provider,rank:row.rankLabel}));
 
 export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args),options={}) {
   const params=new URLSearchParams(query);
@@ -47,18 +79,16 @@ export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args)
     return kind?new Uint8Array(await response.arrayBuffer()):response.json();
   }
   const context=await request();const {report,excel,location}=context;const warnings=[];
-  const source=kind=>sourceBytes(kind,context,request,options);
-  const bytes=await source('workbook');
-  const finalRows=workbookRows(bytes,'Sheet1');
-  const reviewRows=workbookRows(bytes,'Recommendations Review');
+  const source=kind=>readSource(kind,context,request,options);
+  const {rates:finalRows,reviews:reviewRows}=await source('workbook');
   let baseRows=[];let market=[];let changes=[];
-  try {baseRows=workbookRows(await source('baseline'),'Sheet1');}
+  try {baseRows=await source('baseline');}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie potwierdzono historycznej bazy tego Excela. Nie zastąpiono jej obecną bazą.');}
-  try {if(query.mode!=='matrix')market=readMarket(await source('market'),{...query,location});}
+  try {if(query.mode!=='matrix')market=selectMarket(await source('market'),{...query,location});}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie można odczytać cen rynkowych. Stawki i uzasadnienia z Excela są nadal dostępne.');}
   if(context.summarySha256) {
     try {
-      const summary=JSON.parse(new TextDecoder().decode(await source('summary')));
+      const summary=await source('summary');
       if(summary.input_workbook_sha256!==excel.baselineSha256)throw new Error('different baseline');
       changes=Array.isArray(summary.changes)?summary.changes:[];
     } catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Szczegóły liczbowe decyzji są niedostępne. Dostępne uzasadnienia pochodzą z arkusza rekomendacji.');}
