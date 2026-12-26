@@ -7,9 +7,16 @@ function requestOptions(signal) {
   return {credentials:'same-origin',cache:'no-store',signal:signal?AbortSignal.any([signal,timeout]):timeout};
 }
 
+// The columns selectRates reads. The others would only take memory on a phone.
+export const RATE_COLUMNS=['A','D','G','H','I','J','K','L','M','N'];
+function rateRows(bytes) {
+  const rows=workbookRows(bytes,'Sheet1');
+  rows.forEach((row,i)=>{rows[i]=Object.fromEntries(RATE_COLUMNS.filter(column=>column in row).map(column=>[column,row[column]]));});
+  return rows;
+}
 const parsers={
-  workbook:bytes=>({rates:workbookRows(bytes,'Sheet1'),reviews:workbookRows(bytes,'Recommendations Review')}),
-  baseline:bytes=>workbookRows(bytes,'Sheet1'),
+  workbook:bytes=>({rates:rateRows(bytes),reviews:workbookRows(bytes,'Recommendations Review')}),
+  baseline:rateRows,
   market:readMarketRows,
   summary:bytes=>JSON.parse(new TextDecoder().decode(bytes)),
 };

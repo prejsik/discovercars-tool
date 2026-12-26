@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {zipSync,strToU8} from 'fflate';
 import {priceFixture} from './price-fixture.mjs';
-import {loadPriceEvidence,loadMarketEvidence} from '../src/price-loader.mjs';
+import {loadPriceEvidence,loadMarketEvidence,RATE_COLUMNS} from '../src/price-loader.mjs';
 import {MATRIX_BANDS} from '../src/band-matrix.mjs';
+import {selectRates} from '../src/price-evidence.mjs';
 
 const query={zone:'KRLO',group:'CDMV',duration:3,transmission:'automatic',reportRunId:'123',excelRunId:'123'};
 
@@ -94,6 +95,13 @@ test('no view changes a cached row, and cached answers equal fresh ones',async()
     assert.deepEqual(cached,await load(input,transport),JSON.stringify(change));
     assert.deepEqual(cached.warnings??[],[]);
   }
+});
+
+test('every column that rate selection reads is kept',()=>{
+  const used=new Set();
+  const row=new Proxy({A:'CDMV',D:'KRLO',G:'2026-11-04',H:'2026-11-05'},{get(target,column){used.add(column);return target[column];}});
+  for(let duration=1;duration<=35;duration++)selectRates([row],{...query,duration});
+  assert.deepEqual([...used].sort(),RATE_COLUMNS);
 });
 
 test('kept rows still read numeric dates of a 1904 workbook',async()=>{
