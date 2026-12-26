@@ -5,7 +5,6 @@ on:
     branches:
       - main
     paths:
-      - ".github/workflows/publish-manual-reports.yml"
       - "tools/manual_report_message.py"
       - "manual-reports/**"
   workflow_dispatch:
@@ -69,18 +68,41 @@ jobs:
           mkdir -p pages
 
           page_base="${PAGE_URL%/}"
+          # The deployment replaces the whole site, so an unread file would vanish from it.
+          # Only a 404 means "not on the site"; any other failure keeps the existing site.
+          # Same retries as in .github/actions/publish-discovercars-pages.
           preserve_file() {
             local rel_path="$1"
             local destination="pages/$rel_path"
+            local status
             mkdir -p "$(dirname "$destination")"
-            if ! curl --fail --silent --show-error --location "$page_base/$rel_path" --output "$destination"; then
-              rm -f "$destination"
-            fi
+            status=$(curl --silent --show-error --location --retry 12 --retry-delay 10 --retry-connrefused \
+              --retry-max-time 120 --max-time 45 \
+              --header "Cache-Control: no-cache" --write-out "%{http_code}" \
+              "$page_base/$rel_path?publication=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output "$destination") || status="error"
+            case "$status" in
+              200) ;;
+              404) rm -f "$destination" ;;
+              *) echo "::error::Could not preserve $rel_path ($status); keeping the existing site."; exit 1 ;;
+            esac
           }
 
           for rel_path in \
             index.html \
             report.html \
+            manual-reports/lipiec-2026/report.html \
+            manual-reports/sierpien-2026/report.html \
+            latest-smoke/report.html \
+            latest-smoke/results-latest.json \
+            latest-smoke/pricing-recommendations.json \
+            latest-smoke/final-pricing-recommendations.json \
+            latest-smoke/rates-updated.xlsx \
+            latest-smoke/rates-import-ready.xlsx \
+            latest-smoke/quality-alerts.json \
+            latest-smoke/run-manifest.json \
+            latest-smoke/run-log.txt \
+            latest-full/dom-recommendation-verification-summary.json \
+            latest-full/recommendation-workload.json \
             latest-full/report.html \
             latest-full/results-latest.json \
             latest-full/pricing-recommendations.json \
@@ -106,6 +128,8 @@ jobs:
 
           mkdir -p pages/manual-reports
           cp -R manual-reports/. pages/manual-reports/
+
+          node src/publicationPolicy.js --validate-only=pages
 
           echo "manual_index_url=$page_base/manual-reports/index.html" >> "$GITHUB_OUTPUT"
 

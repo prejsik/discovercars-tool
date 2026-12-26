@@ -515,4 +515,64 @@ checkPublication({
     assert.doesNotMatch(read('actions-output'), /excel_url=/);
   }
 });
+// A manual report publication replaces the whole site, so it must carry over every published file or stop.
+{
+  const manualWorkflow = YAML.parse(fs.readFileSync(path.join(root, '.github/workflows/publish-manual-reports.yml'), 'utf8'));
+  const prepare = manualWorkflow.jobs.publish.steps.find(step => step.id === 'pages-site').run
+    .replaceAll('node src/publicationPolicy.js', `node "${path.join(root, 'src/publicationPolicy.js').replaceAll('\\', '/')}"`);
+  const siteFiles = text => [...text.matchAll(/^\s*((?:latest-(?:full|excel|smoke)\/)?[\w.-]+\.(?:html|json|xlsx|txt)) ?(?:\\|; do)$/gm)].map(match => match[1]);
+  const dailyFiles = siteFiles(publicationSource).concat('latest-smoke/report.html', 'latest-smoke/run-manifest.json');
+  assert.ok(dailyFiles.includes('latest-full/recommendation-workload.json') && dailyFiles.includes('latest-excel/run-manifest.json'));
+  assert.deepEqual(dailyFiles.filter(file => !siteFiles(prepare).includes(file)), [], 'every file kept by the daily publication is kept here');
+  const manifest = JSON.stringify({ status: 'success', source_started_at: '2026-10-01T08:00:00Z' });
+  const site = { 'index.html': 'home', 'latest-excel/run-manifest.json': manifest, 'latest-excel/rates-import-ready.xlsx': 'import',
+    'latest-excel/rates-updated.xlsx': 'review' };
+  for (const [label, failed, status, expected] of [
+    ['whole site is carried over', '-', '200', 0],
+    ['temporary server error stops the publication', 'latest-excel/rates-import-ready.xlsx', '503', 1],
+    ['connection error stops the publication', 'latest-excel/run-manifest.json', 'broken', 1],
+    ['incomplete workbook bundle stops the publication', 'latest-excel/run-manifest.json', '404', 1]
+  ]) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-manual-'));
+    try {
+      for (const [file, value] of Object.entries({ ...Object.fromEntries(Object.entries(site).map(([name, text]) => [`remote/${name}`, text])),
+        'manual-reports/index.html': 'manual' })) {
+        fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+        fs.writeFileSync(path.join(directory, file), value);
+      }
+      const fakeCurl = `curl() {
+        local destination url rel
+        while (( $# )); do
+          case "$1" in
+            --output) destination="$2"; shift 2 ;;
+            --write-out|--header|--retry|--retry-delay|--retry-max-time|--max-time) shift 2 ;;
+            https:*) url="$1"; shift ;;
+            *) shift ;;
+          esac
+        done
+        rel="\${url#https://example.test/}"
+        rel="\${rel%%\\?*}"
+        if [[ "$rel" == "$FAILED_PATH" ]]; then
+          printf 'error' > "$destination"
+          if [[ "$FAILED_STATUS" == broken ]]; then printf '000'; return 56; fi
+          printf '%s' "$FAILED_STATUS"; return 0
+        fi
+        if [[ -f "remote/$rel" ]]; then cp "remote/$rel" "$destination"; printf '200';
+        else printf '' > "$destination"; printf '404'; fi
+      }\n`;
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
+        cwd: directory, input: fakeCurl + prepare, encoding: 'utf8', timeout: process.platform === 'win32' ? 120000 : 30000,
+        env: { ...process.env, PAGE_URL: 'https://example.test/', GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1',
+          GITHUB_OUTPUT: path.join(directory, 'actions-output').replaceAll('\\', '/'), FAILED_PATH: failed, FAILED_STATUS: status }
+      });
+      assert.equal(result.status, expected, `${label}: ${result.stdout}${result.stderr}`);
+      if (expected === 0) {
+        for (const [file, value] of Object.entries(site)) assert.equal(fs.readFileSync(path.join(directory, 'pages', file), 'utf8'), value, file);
+        assert.equal(fs.readFileSync(path.join(directory, 'pages/manual-reports/index.html'), 'utf8'), 'manual');
+        assert.equal(fs.existsSync(path.join(directory, 'pages/latest-full/report.html')), false, 'a missing file is not invented');
+      }
+      console.log(`PASS manual report publication: ${label}`);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  }
+}
 console.log('PASS: publication freshness and isolated production pipeline contracts.');
