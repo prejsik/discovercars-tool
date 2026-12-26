@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import * as codec from '../server/preview-crypto.mjs';
 const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 test('private preview envelope encrypts and authenticates JSON', async () => {
-  assert.equal(typeof codec.encryptEnvelope, 'function');
   const payload = { previewId: crypto.randomUUID(), model: { secretDraft: 123 } };
   const first = await codec.encryptEnvelope(payload, key);
   const second = await codec.encryptEnvelope(payload, key);

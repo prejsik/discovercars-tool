@@ -381,6 +381,5 @@ if (require.main === module) {
 module.exports = {
   buildSanityComparison,
   enrichRecommendationsWithBaseline,
-  extractLiveMmRate,
   selectSanitySample
 };

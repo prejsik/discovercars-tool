@@ -155,17 +155,9 @@ function buildTopProvidersPerLocation(sortedRows, topLimit, forcedProviderName) 
 
 function printScenarioRankings(sortedRows, topLimit, forcedProviderName) {
   const groups = buildScenarioGroups(sortedRows);
-  if (!groups.length) {
-    return;
-  }
-
   console.log("Rankings per pickup date and duration (Top 3 per city + MM Cars Rental):");
   for (const group of groups) {
     const topRows = buildTopProvidersPerLocation(group.rows, topLimit, forcedProviderName);
-    if (!topRows.length) {
-      continue;
-    }
-
     const weekday = toWeekdayName(group.pickupDate);
     const weekdayLabel = weekday ? ` (${weekday})` : "";
     const durationLabel = group.durationDays != null ? `${group.durationDays} days` : "duration unknown";

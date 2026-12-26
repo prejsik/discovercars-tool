@@ -15,7 +15,6 @@ function fakeStorage() {
   return db;
 }
 test('private store persists drafts and append-only history across store instances', async () => {
-  assert.equal(typeof storage.PrivateWorkspaceStore, 'function');
   const db = fakeStorage();
   const first = new storage.PrivateWorkspaceStore(db, {});
   const a = await first.saveDraft({ model: { price: 60 }, savedBy: 'director', reason: 'test', savedAt: new Date().toISOString() }, null);

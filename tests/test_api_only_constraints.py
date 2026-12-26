@@ -177,8 +177,6 @@ class ApiOnlyConstraintFixture:
         self.rules_path.write_text(json.dumps({"pricing": pricing}), encoding="utf-8")
 
     def write_workbook(self, rows=None):
-        if rows is None:
-            rows = [("CDMV", "WA1", "2026-12-01", 100)]
         workbook = openpyxl.Workbook()
         ws = workbook.active
         ws.title = "Sheet1"

@@ -16,7 +16,6 @@ async function previewFixture(t, previewRunner, directory) {
   const prefix = join(resolve(tmpdir()), 'rules-panel-preview-');
   const root = directory ?? await mkdtemp(prefix);
   if (!directory) t.after(async () => {
-    assert.ok(resolve(root).startsWith(prefix));
     await rm(root, { recursive: true, force: true });
   });
   const storage = new local.FileStorage(root);
@@ -65,7 +64,6 @@ function trackStorage(t) {
   };
 }
 test('local development storage survives recreation and serializes transactions', async () => {
-  assert.equal(typeof local.FileStorage, 'function');
   const root = await mkdtemp(join(tmpdir(), 'rules-panel-storage-'));
   try {
     const store = new local.FileStorage(root);

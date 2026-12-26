@@ -335,7 +335,6 @@ function finishApiOnlyConstraintRepair(item, { attempted = false, attemptedAt = 
   const output = {
     ...blocked,
     recommendation_type: status,
-    data_quality_status: status,
     requires_popularity_verification: false,
     api_constraint_repair: {
       ...(item.api_constraint_repair || {}),
@@ -345,12 +344,9 @@ function finishApiOnlyConstraintRepair(item, { attempted = false, attemptedAt = 
       ...(portableProof ? { attempt_proof: portableProof } : {}),
       reason: repairReason
     },
-    suggested_rate_pln_day: null,
-    maximum_import_rate_pln_day: null,
     site_target_rate_pln_day: null,
     site_cap_rate_pln_day: null,
     predicted_site_rate_pln_day: null,
-    change_pln_day: 0
   };
   delete output.requires_dom_constraint_repair;
   delete output.verification_scope;
@@ -804,12 +800,8 @@ if (require.main === module) {
 
 module.exports = {
   VERIFIED_SOURCE_STATUSES,
-  MAX_VERIFICATION_AGE_MS,
   MAX_CURRENT_RUN_AGE_MS,
-  MAX_GROUP_TIMINGS,
   finishApiOnlyConstraintRepair,
-  createRepairAttemptProof,
-  hasApiOnlyConstraintRepairMarker,
   isCanonicalApiOnlyConstraintRepair,
   blockRecommendation,
   rebuildDomRecommendation,

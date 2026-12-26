@@ -124,8 +124,7 @@ function mergePricingRecommendations(basePayload, updatePayload, now = new Date(
     merged[index] = applyApiOnlyConstraintPolicy(item, pricingOptions, now.getTime());
   }
   merged.sort(compareRecommendations);
-  const includeNoop = Boolean(updatePayload?.options?.includeNoop || basePayload?.options?.includeNoop);
-  const publishedRecommendations = decisionAware && !includeNoop
+  const publishedRecommendations = decisionAware
     ? merged.filter((item) => item?.action !== "hold")
     : merged;
 
@@ -179,5 +178,4 @@ if (require.main === module) {
 
 module.exports = {
   mergePricingRecommendations,
-  recommendationKey
 };

@@ -10,7 +10,7 @@ import { readSnapshot } from "../rules-panel/server/snapshot.mjs";
 import { encryptEnvelope, decryptEnvelope } from "../rules-panel/server/preview-crypto.mjs";
 import { hashJson } from "../rules-panel/server/impact-preview.mjs";
 
-const job = await import("../rules-panel/server/run-preview-job.mjs").catch(() => ({}));
+const job = await import("../rules-panel/server/run-preview-job.mjs");
 const now = new Date("2026-10-15T12:00:00Z");
 const secret = randomBytes(32).toString("base64");
 const previewId = "12345678-1234-4234-8234-123456789abc";
@@ -25,14 +25,6 @@ async function fixture() {
     requestedAt: "2026-10-15T11:59:00Z" };
   return { request, snapshot, options: { secret, previewId, githubSha: snapshot.source.revision, snapshot, now } };
 }
-
-test("encrypted job public validation API is available", () => {
-  assert.equal(typeof job.validateEncryptedRequest, "function");
-});
-
-test("local preview callback is available without GitHub or plaintext persistence", () => {
-  assert.equal(typeof job.runLocalPreview, "function");
-});
 
 test("authenticated request is bound to main checkout and the saved model", async () => {
   const { request, options } = await fixture();

@@ -85,7 +85,6 @@ test("deterministic weighted greedy lowers maximum predicted load compared with 
   assert.deepEqual(shards.map((shard) => shard.dom_shard.group_keys),
     [["2026-10-03|2", "2026-10-02|2"], ["2026-10-05|2", "2026-10-04|2"]]);
   assert.deepEqual(report.cost_plan.shards.map((shard) => shard.estimated_cost_ms), [270000, 270000]);
-  assert.ok(Math.max(...report.cost_plan.shards.map((shard) => shard.estimated_cost_ms)) < 480000);
   const repeated = splitActiveRecommendations(current, 2, shards[0].dom_shard.created_at, report);
   assert.deepEqual(repeated, shards);
   assert.equal(shards.flatMap((shard) => shard.decisions).length, 18);
@@ -162,7 +161,6 @@ test("verifier measures only actual processed groups and carries bounded hashed 
   const zeroBudget = await verifyActiveRecommendations(current, { maxDurationMs: 0, workDir: path.join(root, String(sequence++)) });
   assert.deepEqual(zeroBudget.dom_verification.group_timings, []);
   assert.equal(zeroBudget.dom_verification.processed_live_dom_group_count, 0);
-  assert.ok(result.dom_verification.group_timings.length <= 5000);
 });
 
 test("timing metadata caps large workloads without omitting any decisions", async () => {

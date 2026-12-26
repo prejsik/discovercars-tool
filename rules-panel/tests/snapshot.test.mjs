@@ -39,13 +39,6 @@ test("snapshot contains source hashes and current rules without private paths or
   assert.deepEqual(snapshot.baseline.coverage.zones,manifest.coverage.zones);
 });
 
-test("same source produces a stable policy fingerprint", async () => {
-  assert.equal(
-    (await readSnapshot()).source.policyHash,
-    (await readSnapshot()).source.policyHash,
-  );
-});
-
 test("hosted preview declares Access authentication without changing policy or enabling publication", async () => {
   const local = await readSnapshot();
   const hosted = await readSnapshot({ mode: "hosted-preview" });

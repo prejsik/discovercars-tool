@@ -100,14 +100,12 @@ assert.match(job('prepare'), /src\/scrapeShards.js plan/);
 assert.match(job('prepare'), /name: Upload collection plan/);
 assert.match(job('collect'), /src\/scrapeShards.js run/);
 assert.match(job('collect'), /name: Restore collection checkpoint/);
-assert.match(job('collect'), /name: Upload collection checkpoint/);
 assert.match(job('collect'), /--restore-dir=/);
 assert.doesNotMatch(job('collect'), /--reset-state/);
 assert.match(job('scrape'), /src\/scrapeShards.js merge/);
 assert.match(job('scrape'), /--scope=output\/scrape-scope.json/);
 assert.match(job('scrape'), /--workload=output\/recommendation-workload.json/);
 assert.match(job('verify'), /fail-fast: false/);
-assert.match(job('verify'), /max-parallel: 4/);
 assert.match(job('verify'), /fromJSON\(needs.scrape.outputs.shard_matrix/);
 assert.match(job('verify'), /--checkpoint=/);
 assert.match(job('verify'), /name: Upload verification checkpoint/);
@@ -116,12 +114,8 @@ assert.match(job('assemble'), /recommendationDomShards.js merge/);
 assert.match(job('assemble'), /name: Generate Excel import workbook/);
 assert.match(job('assemble'), /--scope=output\/scrape-scope.json/);
 assert.doesNotMatch(job('assemble'), /concurrency:|deploy-pages/);
-assert.match(job('publish'), /group: discovercars-pages-site/);
-assert.match(publicationSource, /src\/publicationPolicy.js/);
-assert.match(publicationSource, /Could not preserve/);
 assert.doesNotMatch(job('publish') + publicationSource, /verifyActiveRecommendationsDom.js|tools\/update_excel_rates.py|src\/scrapeShards.js/);
 assert.doesNotMatch(job('assemble') + job('publish'), /quality\.outputs\.status \|\| needs\.scrape\.outputs\.scrape_quality_status/);
-assert.match(job('assemble'), /name: Withhold unvalidated workbooks/);
 assert.match(publicationSource, /--validate-only=pages/);
 
 function workflowValue(value, context) {

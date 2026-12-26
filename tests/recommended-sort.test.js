@@ -206,14 +206,12 @@ test("captures only requested Recommended first cards without changing price res
     ];
   };
 
-  if (typeof scraper.captureRecommendedRankingFromDom === "function") {
-    const capture = scraper.captureRecommendedRankingFromDom.bind(scraper);
-    scraper.captureRecommendedRankingFromDom = async (...args) => {
-      const result = await capture(...args);
-      sortsAfterCapture.push(await args[0].locator("select[aria-label='Sort by']").inputValue());
-      return result;
-    };
-  }
+  const capture = scraper.captureRecommendedRankingFromDom.bind(scraper);
+  scraper.captureRecommendedRankingFromDom = async (...args) => {
+    const result = await capture(...args);
+    sortsAfterCapture.push(await args[0].locator("select[aria-label='Sort by']").inputValue());
+    return result;
+  };
 
   const output = await scraper.run();
 

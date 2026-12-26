@@ -316,14 +316,6 @@ export class GitHubRepository {
     return { queued: true, previewId, draftRevision: draft.revision, sourceRevision: draft.sourceRevision, requestedAt: new Date().toISOString(), status: 'queued' };
   }
 
-  async verifyPreview(preview) {
-    if (!/^\d+$/.test(String(preview.runId))) return false;
-    const run = await this.api(`/actions/runs/${preview.runId}`);
-    return run.status === 'completed' && run.conclusion === 'success' && run.event === 'workflow_dispatch'
-      && run.head_sha === preview.sourceRevision && run.path === `.github/workflows/${WORKFLOW}`
-      && run.display_title === `Rules preview ${preview.previewId}`;
-  }
-
   async pollPreview(pending) {
     const { workflow_runs: runs = [] } = await this.api(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`);
     const run = runs.find(item => item.display_title === `Rules preview ${pending.previewId}` && item.head_sha === pending.sourceRevision);

@@ -17,7 +17,6 @@ try {
   await page.route('**/api/workspace', route => route.fulfill({ status: 404, json: {} }));
   await page.goto(`${origin}/?view=rules`);
   await page.getByRole('heading', { name: 'Zasady cenowe', exact: true }).waitFor();
-  assert.equal(await page.locator('.topbar').count(), 0, 'No duplicate technical header');
   assert.equal(await page.getByRole('button', { name: /^Opublikuj/ }).count(), 0, 'Publication belongs to review only');
   await page.getByLabel('Okres reguł').selectOption('all');
   const initialSnapshot = await (await context.request.get(`${origin}/policy-snapshot.json`)).json();

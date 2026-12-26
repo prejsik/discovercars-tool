@@ -33,14 +33,12 @@ function historicalGroupCost(summary) {
 
 function buildRecommendationWorkload({
   current,
-  previous,
   previousDom,
   shardCount,
   defaultSecondsPerGroup = 30
 }) {
   const createdAt = new Date().toISOString();
   const currentActive = activeItems(current);
-  const previousActive = activeItems(previous);
   const pendingGroups = pendingRecommendationGroups(current, Date.parse(createdAt));
   const pendingCount = [...pendingGroups.values()].reduce((total, items) => total + items.length, 0);
   const normalizedPreviousDom = previousDom?.dom_verification || previousDom || {};
@@ -72,13 +70,9 @@ function buildRecommendationWorkload({
     throw new Error("shardCount must be an integer between 1 and 16");
   }
   const costPlan = buildVerificationCostPlan(current, normalizedShardCount, createdAt, weights);
-  const estimatedGroupsPerShard = Math.max(...costPlan.shards.map((shard) => shard.group_keys.length));
   const estimatedWorkerSeconds = Math.ceil(Math.max(...costPlan.shards.map((shard) => shard.estimated_cost_ms)) / 1000);
   const runnerWaves = Math.ceil(normalizedShardCount / maxParallel);
   const estimatedDurationSeconds = estimatedWorkerSeconds * runnerWaves;
-  const growthPercent = previousActive.length > 0
-    ? Number((((currentActive.length - previousActive.length) / previousActive.length) * 100).toFixed(1))
-    : null;
   const budgetSeconds = 9000;
   const estimatedBudgetUsagePercent = Number((estimatedWorkerSeconds / budgetSeconds * 100).toFixed(1));
 
@@ -86,8 +80,6 @@ function buildRecommendationWorkload({
     generated_at: createdAt,
     cost_plan: costPlan,
     active_recommendation_count: currentActive.length,
-    previous_active_recommendation_count: previousActive.length || null,
-    pre_dom_recommendation_growth_percent: growthPercent,
     recommendation_growth_percent: null,
     recommendation_surge: false,
     alert: "",
@@ -96,17 +88,12 @@ function buildRecommendationWorkload({
     shard_count: normalizedShardCount,
     matrix: verificationShardMatrix(costPlan),
     max_parallel: maxParallel,
-    target_worker_duration_seconds: targetWorkerSeconds,
     estimated_runner_waves: runnerWaves,
     estimated_worker_duration_seconds: estimatedWorkerSeconds,
-    estimated_remaining_duration_seconds: estimatedDurationSeconds,
-    estimated_groups_per_shard: estimatedGroupsPerShard,
     estimated_seconds_per_group: Number(observedSecondsPerGroup.toFixed(1)),
     estimated_dom_duration_seconds: estimatedDurationSeconds,
-    dom_budget_seconds: budgetSeconds,
     estimated_budget_usage_percent: estimatedBudgetUsagePercent,
     over_budget: estimatedWorkerSeconds > budgetSeconds,
-    over_target: estimatedWorkerSeconds > targetWorkerSeconds,
     timing_source: timings?.length ? "previous_group_timings" : legacyCost > 0 ? "previous_run" : "default"
   };
 }
@@ -121,13 +108,11 @@ function finalizeRecommendationWorkload(workload, { current, previous, runType }
   return {
     ...(workload || {}),
     final_active_recommendation_count: currentActive.length,
-    previous_final_active_recommendation_count: previousActive.length || null,
     recommendation_growth_percent: growthPercent,
     recommendation_surge: recommendationSurge,
     alert: recommendationSurge
       ? `ALERT: liczba aktywnych rekomendacji wzrosla o ${growthPercent}% (${previousActive.length} -> ${currentActive.length}).`
       : "",
-    comparison_run_type: String(runType || "")
   };
 }
 
@@ -158,7 +143,6 @@ function runCli(argv) {
     })
     : buildRecommendationWorkload({
       current: readJsonIfExists(args.current),
-      previous: readJsonIfExists(args.previous),
       previousDom: readTimingHistory(args["previous-dom"]),
       shardCount: args["shard-count"] === undefined ? undefined : Number(args["shard-count"]),
       defaultSecondsPerGroup: Number(args["default-seconds-per-group"]) || 30

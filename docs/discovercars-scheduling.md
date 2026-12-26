@@ -18,23 +18,13 @@ Each scheduled attempt has an explicit slot/date identity. A run blocks another 
 
 The gate anchors scheduled dates to the original run creation time and the preceding nominal cron occurrence, not the eventual job start. A GitHub schedule delayed by more than a full day cannot be unambiguously dated from GitHub's event; external dispatch supplies an explicit report date. Obsolete dates are rejected.
 
-## Alternative server trigger (not deployed)
+## External trigger
 
-The Cloudflare Worker above is the active trigger. The systemd templates below are an unused alternative and are not installed by a repository push.
-
-Install only on an approved always-on Linux server. This does not run the scraper there; it dispatches the same GitHub workflow at the slot times above and verifies that the `Run scraper` step actually starts. It leaves a queued run alone, checks again within the +5/+25 minute windows, and caps dispatch attempts at three. Systemd prevents overlapping instances of the same service. Use one designated scheduler host.
-
-Required: Node 22, this repository checked out at `/opt/discovercars-tool`, and a dedicated `discovercars-scheduler` OS user. The service templates are in `deploy/`. Configure `/etc/discovercars-scheduler.env` securely (root-owned, mode 0600) with `GH_TOKEN` scoped to this repository, Actions read/write; repository metadata read is automatic. Prefer a short-lived GitHub App token with a server-managed refresh mechanism if available. Never commit or paste tokens into chat.
-
-GitHub's per-run `GITHUB_TOKEN` cannot be reused permanently on an external server. Existing Telegram and pricing secrets stay in GitHub; do not copy them. Approve the target host/access before installation. Enable the provided timer there and verify with `systemctl list-timers` and `journalctl -u discovercars-scheduler.service`. Nonzero service exit means the start was not confirmed; wire it into the server's existing monitoring. No external alert destination is configured by these templates.
-
-External requests use `workflow_dispatch` with `schedule_slot=day` and `report_date=YYYY-MM-DD` on `main`. The production gate overrides manual smoke-test input defaults with all daily locations, rolling 20, durations from `SCHEDULE_DURATIONS`. Both cron fallback and external dispatch share the same deduplication key. A trigger request accepted by GitHub is not proof the scraper started; the watchdog checks the jobs API for that.
+External requests use `workflow_dispatch` with `schedule_slot=day` and `report_date=YYYY-MM-DD` on `main`. The production gate overrides manual smoke-test input defaults with all daily locations, rolling 20, durations from `SCHEDULE_DURATIONS`. Both cron fallback and external dispatch share the same deduplication key. A trigger request accepted by GitHub is not proof the scraper started.
 
 ## Verification
 
 `node tests/run-schedule-tests.js`
-
-`node tests/run-scheduler-watchdog-tests.js`
 
 `node tests/run-pipeline-tests.js`
 

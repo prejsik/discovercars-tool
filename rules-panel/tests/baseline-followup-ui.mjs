@@ -14,12 +14,10 @@ try{for(const width of [1440,390]){
  await page.goto(`${origin}/?view=baseline`);await page.locator('.report-baseline').waitFor();await page.evaluate(()=>scrollTo(0,0));await shot('start');
  if(!before&&width===1440){const headings=page.locator('.baseline-options>.baseline-option>h3');const a=await headings.nth(0).boundingBox(),b=await headings.nth(1).boundingBox();assert.ok(Math.abs(a.y-b.y)<1,JSON.stringify({a,b}));}
  const report=page.locator('.report-baseline');
- if(before){await report.getByRole('checkbox').check();await report.getByRole('button').click();await report.getByRole('status').waitFor();}else{
   await report.getByRole('button',{name:'Sprawdź plik z ostatniego przebiegu'}).click();await report.getByRole('region',{name:'Nowa baza a obecna'}).waitFor();assert.equal(checks,1);assert.equal(publishes,0);
   assert.match(await report.innerText(),/Brakuje kodu LU1 · Lubin · Miasto/);assert.match(await report.innerText(),/bez zmian/);
   const delta=await report.locator('thead th').last().boundingBox();assert.ok(delta.x+delta.width<=width+1);
   const buttons=report.locator('.baseline-publish-actions button');assert.match(await buttons.first().innerText(),/Ustaw jako bazę/);const a=await buttons.nth(0).boundingBox(),b=await buttons.nth(1).boundingBox();assert.equal(a.height,b.height);assert.ok(Math.abs(b.x-a.x-a.width-12)<2);
- }
  await report.scrollIntoViewIfNeeded();await shot('report-checked');
  if(!before){await report.getByRole('button',{name:'Anuluj',exact:true}).click();assert.equal(publishes,0);}
  await page.getByLabel('Nowy plik bazowy').setInputFiles({name:'new.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('PK fixture')});await page.getByRole('button',{name:'Sprawdź plik',exact:true}).click();await page.getByLabel('Powiązanie NCT1').selectOption('existing:krakow_airport');

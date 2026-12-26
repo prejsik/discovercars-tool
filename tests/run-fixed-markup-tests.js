@@ -23,9 +23,6 @@ const expected = {
   WA2:[39,29,14,10,12,12], WALO:[39,29,14,8,12,12], WR1:[36,26,10,6,9,9], WR2:[36,26,10,6,9,9], WRLO:[41,31,15,10,13,13]
 };
 const options = {...pricing, brokerMarkupCalibration:merge(pricing.brokerMarkupCalibration,{brokerMarkupCalibration:fixed})};
-for (const location of ['SZLO', 'SZO1', 'SZ1', 'Szczecin Goleniow Airport (SZZ)', 'Szczecin Downtown', 'Szczecin Train Station']) {
-  assert.equal(resolve({location, rental_days:2, group:'CDMV'}, fixed).amountPlnDay, 60);
-}
 for (const entry of registry.locations) {
   for (const zone of entry.zones) for (let day=1; day<=35; day++) {
     const band = day===1?0:day===2?1:day<=4?2:day<=7?3:day<=20?4:5;

@@ -5,7 +5,6 @@ import { createModel,updateRule,removeRule } from '../src/policy.mjs';
 import * as review from '../src/change-review.mjs';
 const source=createModel((await readSnapshot()).documents);
 test('large-change boundary is symmetric, inclusive and rejects invalid input',()=>{
-  assert.equal(typeof review.amountChange,'function');
   assert.equal(review.amountChange(30,90).large,true);
   assert.equal(review.amountChange(90,30).large,true);
   assert.equal(review.amountChange(30,89.99).large,false);
@@ -14,7 +13,6 @@ test('large-change boundary is symmetric, inclusive and rejects invalid input',(
   assert.equal(review.amountChange(30,''),null);
 });
 test('confirmation is bound to the rule and exact before/after amounts',()=>{
-  assert.equal(typeof review.requiredConfirmations,'function');
   const model=updateRule(source,'location:airport',{amount:4999});
   const changes=review.requiredConfirmations(model,source);assert.equal(changes.length,1);
   assert.throws(()=>review.confirmedChanges(changes,[]),/Potwierdź/);
@@ -29,7 +27,6 @@ test('deleting a rule does not turn shifted unchanged array entries into large p
   model.pricing.pricing.mandatoryScopedFloorsPlnDay=[{...row,minDays:1,maxDays:1,minimumRatePlnDay:300},{...row,minDays:2,maxDays:2,minimumRatePlnDay:50}];
   const next=removeRule(model,'scoped:0');
   assert.deepEqual(review.requiredConfirmations(next,model),[]);
-  assert.equal(typeof review.ruleDifferences,'function');
   const changes=review.ruleDifferences(next,model);
   assert.equal(changes.length,1);assert.equal(changes[0].before.amount,300);assert.equal(changes[0].after,undefined);
 });

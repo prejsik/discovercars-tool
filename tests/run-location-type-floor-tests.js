@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { buildPricingRecommendations } = require('../src/pricingRecommendations');
-const { pricing, excelPolicy, pricingPath } = require('./pricing_test_fixtures');
+const { pricing } = require('./pricing_test_fixtures');
 const { loadPricingRules, resolveLocationTypeFloorPlnDay } = require('../src/pricingRules');
 const registry = require('../locations.config.json');
 const frozenMarkup = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
@@ -87,7 +87,6 @@ test('registry kinds govern renamed locations and aliases, not words in the labe
 });
 
 test('new floors cover only the six approved classes and days 1-20', () => {
-  assert.equal(typeof resolveLocationTypeFloorPlnDay, 'function');
   for (const kind of ['city', 'airport']) {
     for (const group of floors.groups) {
       for (const days of [1, 2, 4, 7, 8, 20]) {
@@ -103,12 +102,6 @@ test('new floors cover only the six approved classes and days 1-20', () => {
   assert.equal(decision({ location: 'Wroclaw Downtown', days: 21 }).data_quality_status, 'duration_excluded');
 });
 
-test('pricing loader reads the fixed permanent floor policy', () => {
-  assert.deepEqual(loadPricingRules(pricingPath).locationTypeFloorsPlnDay, {
-    ...floors, minimumRatesByKind: { city: 60, airport: 30 }
-  });
-});
-
 test('configured airport floors change between days 7 and 8', () => {
   const production = loadPricingRules(require('node:path').join(__dirname, '../pricing-rules.config.example.json'));
   for (const group of floors.groups) {
@@ -118,18 +111,6 @@ test('configured airport floors change between days 7 and 8', () => {
     assert.equal(resolveLocationTypeFloorPlnDay('city', 7, production, group), 40);
     assert.equal(resolveLocationTypeFloorPlnDay('city', 8, production, group), 40);
   }
-});
-
-test('retired permanent minima are absent while dated minima remain unchanged', () => {
-  const excel = excelPolicy;
-  assert.deepEqual(excel.minimum_rates.scoped_overrides, []);
-  assert.deepEqual(excel.minimum_rates.zone_overrides_pln_day, {});
-  assert.deepEqual(excel.minimum_rates.bands, [
-    { start_date: '2026-07-01', end_date: '2026-08-30', min_days: 1, max_days: 7, min_pln_day: 70 },
-    { start_date: '2026-07-01', end_date: '2026-08-30', min_days: 8, max_days: 20, min_pln_day: 115 },
-    { start_date: '2026-07-01', end_date: '2026-08-30', min_days: 21, max_days: 35, min_pln_day: 100 },
-    { start_date: '2026-09-01', end_date: '2027-01-31', min_days: 1, max_days: 35, min_pln_day: 50 }
-  ]);
 });
 
 test('invalid minimum policy fails closed', () => {

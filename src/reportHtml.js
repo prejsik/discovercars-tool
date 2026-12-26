@@ -193,31 +193,6 @@ function getMmClassName(offer, rankedOffers) {
   return "mm";
 }
 
-function buildProviderCell(offer, rankedOffers) {
-  const text = formatProviderName(offer);
-  if (!isMmCarsProvider(offer?.provider_name)) {
-    return `<td>${escapeHtml(text)}</td>`;
-  }
-
-  return `<td class="${getMmClassName(offer, rankedOffers)}">${escapeHtml(text)}</td>`;
-}
-
-function buildMmPriceCell(mmOffer, rankedOffers) {
-  if (!mmOffer) {
-    return "<td class=\"muted\">Brak oferty</td>";
-  }
-
-  return `<td class="${getMmClassName(mmOffer, rankedOffers)}">${escapeHtml(formatOfferPrice(mmOffer))}</td>`;
-}
-
-function buildTop1PriceCell(offer, signal) {
-  const classes = signal?.is_high_rate ? "top1-high" : "";
-  const title = signal?.is_high_rate
-    ? `Top1 powyżej ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/dzień.`
-    : "";
-  return `<td${classes ? ` class="${classes}"` : ""}${title ? ` title="${escapeHtml(title)}"` : ""}>${escapeHtml(formatOfferPrice(offer))}</td>`;
-}
-
 function scenarioLocations(rootPayload, scenarioPayload) {
   const rootLocations = Array.isArray(rootPayload.locations) ? rootPayload.locations : [];
   if (rootLocations.length) {
@@ -265,47 +240,6 @@ function isTop1High(view) {
   return Number.isFinite(total) && total / days > PRICING_RULES.top1HighRateThresholdPlnDay;
 }
 
-function statusTitleForClass(className) {
-  const classes = String(className || "").split(/\s+/);
-  if (classes.includes("mm-top1-gap-30")) {
-    return "MM Cars Rental jest Top1; kolejna firma jest droższa o co najmniej 30 PLN/d.";
-  }
-  if (classes.includes("mm-top1-gap-20")) {
-    return "MM Cars Rental jest Top1; kolejna firma jest droższa o 20-29,99 PLN/d.";
-  }
-  if (classes.includes("mm-top1-gap")) {
-    return "MM Cars Rental jest Top1; kolejna firma jest droższa o 10-19,99 PLN/d.";
-  }
-  if (classes.includes("mm-close")) {
-    return "MM Cars Rental jest do 10 PLN/d od wyższej pozycji.";
-  }
-  if (classes.includes("mm")) {
-    return "Oferta MM Cars Rental.";
-  }
-  return "";
-}
-
-function viewSpan(mode, content, className = "", title = "") {
-  const classes = [`offer-view`, `offer-view-${mode}`, className].filter(Boolean).join(" ");
-  const resolvedTitle = title || statusTitleForClass(className);
-  const titleAttributes = resolvedTitle
-    ? ` title="${escapeHtml(resolvedTitle)}" aria-label="${content}. ${escapeHtml(resolvedTitle)}"`
-    : "";
-  return `<span class="${classes}"${titleAttributes}>${content}</span>`;
-}
-
-function buildDualCell(automaticContent, allContent, automaticClass = "", allClass = "", automaticTitle = "", allTitle = "") {
-  return `<td class="view-cell">${viewSpan("automatic", automaticContent, automaticClass, automaticTitle)}${viewSpan("all", allContent, allClass, allTitle)}</td>`;
-}
-
-function providerContent(offer) {
-  return escapeHtml(formatProviderName(offer));
-}
-
-function priceContent(offer) {
-  return escapeHtml(formatOfferPrice(offer));
-}
-
 function mmRankLabel(view) {
   const rank = Number(view?.mm_provider_rank);
   if (Number.isFinite(rank) && rank > 0) {
@@ -326,40 +260,6 @@ function cheaperOffersLabel(view) {
 
 function isAirportLocation(location) {
   return /airport|lotnisko/i.test(String(location || ""));
-}
-
-function buildScenarioRows(rootPayload, scenarioPayload) {
-  const locations = scenarioLocations(rootPayload, scenarioPayload);
-
-  return locations
-    .map((location, index) => {
-      const automatic = getOfferView(scenarioPayload, location, "automatic");
-      const all = getOfferView(scenarioPayload, location, "all");
-      const automaticTop3 = Array.isArray(automatic?.top_3) ? automatic.top_3 : [];
-      const allTop3 = Array.isArray(all?.top_3) ? all.top_3 : [];
-      const automaticMm = automatic?.mm_cars_rental || null;
-      const allMm = all?.mm_cars_rental || null;
-      const rowClass = index % 2 === 0 ? "even" : "odd";
-      const automaticHigh = isTop1High(automatic);
-      const allHigh = isTop1High(all);
-      const automaticTop1Title = automaticHigh ? `Top1 powyżej ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/dzień.` : "";
-      const allTop1Title = allHigh ? `Top1 powyżej ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/dzień.` : "";
-
-      return `<tr class="${rowClass}" data-location="${escapeHtml(location)}" data-location-type="${isAirportLocation(location) ? "airport" : "branch"}" data-mm-state-automatic="${getMmState(automatic)}" data-mm-state-all="${getMmState(all)}" data-top1-high-automatic="${automaticHigh}" data-top1-high-all="${allHigh}">
-        <td class="index">${index + 1}</td>
-        <td class="location">${escapeHtml(location)}</td>
-        ${buildDualCell(providerContent(automaticTop3[0]), providerContent(allTop3[0]), isMmCarsProvider(automaticTop3[0]?.provider_name) ? getMmClassName(automaticTop3[0], automaticTop3) : "", isMmCarsProvider(allTop3[0]?.provider_name) ? getMmClassName(allTop3[0], allTop3) : "")}
-        ${buildDualCell(priceContent(automaticTop3[0]), priceContent(allTop3[0]), automaticHigh ? "top1-high" : "", allHigh ? "top1-high" : "", automaticTop1Title, allTop1Title)}
-        ${buildDualCell(providerContent(automaticTop3[1]), providerContent(allTop3[1]), isMmCarsProvider(automaticTop3[1]?.provider_name) ? getMmClassName(automaticTop3[1], automaticTop3) : "", isMmCarsProvider(allTop3[1]?.provider_name) ? getMmClassName(allTop3[1], allTop3) : "")}
-        ${buildDualCell(priceContent(automaticTop3[1]), priceContent(allTop3[1]))}
-        ${buildDualCell(providerContent(automaticTop3[2]), providerContent(allTop3[2]), isMmCarsProvider(automaticTop3[2]?.provider_name) ? getMmClassName(automaticTop3[2], automaticTop3) : "", isMmCarsProvider(allTop3[2]?.provider_name) ? getMmClassName(allTop3[2], allTop3) : "")}
-        ${buildDualCell(priceContent(automaticTop3[2]), priceContent(allTop3[2]))}
-        ${buildDualCell(priceContent(automaticMm), priceContent(allMm), automaticMm ? getMmClassName(automaticMm, automaticTop3) : "muted", allMm ? getMmClassName(allMm, allTop3) : "muted")}
-        ${buildDualCell(escapeHtml(mmRankLabel(automatic)), escapeHtml(mmRankLabel(all)), "rank-cell", "rank-cell")}
-        ${buildDualCell(escapeHtml(cheaperOffersLabel(automatic)), escapeHtml(cheaperOffersLabel(all)), "count-cell", "count-cell")}
-      </tr>`;
-    })
-    .join("\n");
 }
 
 function buildReportView(view) {
@@ -410,63 +310,6 @@ function buildReportData(payload) {
 
 function serializeInlineJson(value) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
-}
-
-function buildErrorsHtml(errors) {
-  if (!Array.isArray(errors) || !errors.length) {
-    return "";
-  }
-
-  const items = errors
-    .map((error) => `<li><strong>${escapeHtml(error.location || "Nieznana lokalizacja")}:</strong> ${escapeHtml(error.error || error.message || error)}</li>`)
-    .join("\n");
-
-  return `<details class="errors"><summary>Błędy (${errors.length})</summary><ul>${items}</ul></details>`;
-}
-
-function normalizeScenarios(payload) {
-  return Array.isArray(payload.scenarios) ? payload.scenarios : [payload];
-}
-
-function buildScenarioTable(rootPayload, scenarioPayload) {
-  const title = scenarioTitle(scenarioPayload);
-  return `<section class="scenario" data-date="${escapeHtml(scenarioPayload.start_date || "")}" data-duration="${escapeHtml(scenarioPayload.rental_days || "")}">
-    <h2>${escapeHtml(title)}</h2>
-    <table aria-label="Porównanie cen: ${escapeHtml(title)}">
-      <colgroup>
-        <col class="col-index">
-        <col class="col-location">
-        <col class="col-company">
-        <col class="col-rate">
-        <col class="col-company">
-        <col class="col-rate">
-        <col class="col-company">
-        <col class="col-rate">
-        <col class="col-mm-rate">
-        <col class="col-rank">
-        <col class="col-count">
-      </colgroup>
-      <thead>
-        <tr>
-          <th scope="col">#</th>
-          <th scope="col">Lokalizacja</th>
-          <th scope="col">Top 1 firma</th>
-          <th scope="col">Top 1 PLN/d</th>
-          <th scope="col">Top 2 firma</th>
-          <th scope="col">Top 2 PLN/d</th>
-          <th scope="col">Top 3 firma</th>
-          <th scope="col">Top 3 PLN/d</th>
-          <th scope="col">MM PLN/d</th>
-          <th scope="col" title="Pozycja MM Cars Rental w rankingu firm">Pozycja MM</th>
-          <th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${buildScenarioRows(rootPayload, scenarioPayload)}
-      </tbody>
-    </table>
-    ${buildErrorsHtml(scenarioPayload.errors)}
-  </section>`;
 }
 
 function buildQualityBanner(quality) {

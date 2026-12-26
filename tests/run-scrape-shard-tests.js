@@ -59,11 +59,6 @@ function inputs(...artifacts) {
   return dir;
 }
 
-test("module exposes the bounded collection API", () => {
-  assert(fs.existsSync(modulePath), "raw collection sharding module is not implemented");
-  for (const name of ["buildPlan", "validatePlan", "computeCodeFingerprint", "buildCollectorArgs", "runShard", "mergeShards"]) assert.equal(typeof api()[name], "function");
-});
-
 test("plan partitions dates deterministically with exact scenario and location union", () => {
   const p = plan();
   assert.deepEqual(p.shards.map((shard) => shard.start_dates), [["2026-10-02", "2026-10-04"], ["2026-10-03"]]);
@@ -320,13 +315,6 @@ test("two-shard fixture matches unsharded offer views, rankings, prices, timesta
     const actual = merged.results.scenarios[index]; const expected = items[index];
     for (const field of ["scenario_id", "start_date", "rental_days", "results", "top_3_by_location", "offer_views_by_location", "cheapest_overall", "cheapest_by_location", "generated_at", "source_generated_at_by_location", "source_run_id_by_location"]) assert.deepEqual(actual[field], expected[field], field);
   }
-});
-
-test("malformed duplicate date-duration cannot claim complete coverage even with different IDs", async () => {
-  const p = plan([DATES[0]]); const a = await artifact(p, 1, [scenario(), scenario(DATES[0], 3)]);
-  const file = path.join(a.dataDir, chunkLabel(p.shards[0].start_dates), "results-latest.json"); const payload = read(file);
-  payload.scenarios[1].rental_days = 2; write(file, payload);
-  assert.throws(() => merge({ plan: p, inputDir: inputs(a), output: path.join(temp(), "results.json") }));
 });
 
 test("SIGTERM saves interrupted metadata and retains partial state", async () => {

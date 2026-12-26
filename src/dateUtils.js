@@ -300,22 +300,11 @@ function computeNearestRentalWindow(options = {}) {
   };
 }
 
-function computeNearestWeekend(options = {}) {
-  return computeNearestRentalWindow({
-    ...options,
-    startDay: "friday",
-    rentalDays: 2
-  });
-}
-
 module.exports = {
   WARSAW_TIME_ZONE,
-  START_DAY_TO_WEEKDAY,
   addDaysToDateParts,
   computeNearestRentalWindow,
   computeRentalWindowFromPickupDate,
-  computeNearestWeekend,
-  getTimeZoneOffsetMinutes,
   getZonedDateParts,
   toIsoWithOffset,
   zonedLocalDateTimeToUtcDate

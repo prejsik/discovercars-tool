@@ -31,7 +31,6 @@ function setup() {
     },
     async getRevision(revision) { return records.get(revision); },
     async requestPreview() { requests++; return { queued: true }; },
-    async verifyPreview() { return true; },
     async publish(record) { published = { revision: 'b'.repeat(40), draftRevision: record.draft.revision }; return published; },
   };
   return { store, current, setPreview: value => { preview = value; },
@@ -41,10 +40,6 @@ function change(amount = 65) { return updateRule(createModel(snapshot.documents)
 function input(model = change(), expectedRevision = null) {
   return { sourceRevision: snapshot.source.revision, sourceHash: snapshot.source.policyHash, expectedRevision, model, reason: 'Zmiana minimum miejskiego' };
 }
-
-test('workspace service is an executable public interface', () => {
-  assert.equal(typeof workspace.WorkspaceService, 'function');
-});
 
 test('both airport amounts can be saved independently through the panel', async () => {
   const { service } = setup();

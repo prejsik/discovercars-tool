@@ -9,18 +9,6 @@ test('gap labels explain direction and never call price gaps lost revenue',()=>{
   assert.equal(review.gapLabel(0),'Taka sama cena');
   assert.equal(review.gapLabel(null),'Brak porównania cen');
 });
-test('overview separates unavailable from missing and prioritizes overpricing before headroom',()=>{
-  assert.equal(typeof review.compareAttention,'function');
-  const rows=[
-    {id:'headroom',signals:['gap30'],gap:40,date:'2026-11-04',duration:3},
-    {id:'outside',signals:['outside'],gap:-8,date:'2026-11-04',duration:3},
-    {id:'outsideLarge',signals:['outside'],gap:-20,date:'2026-11-05',duration:3},
-    {id:'missing',signals:['missing'],gap:null,date:'2026-11-04',duration:3},
-    {id:'unavailable',signals:['unavailable'],gap:null,date:'2026-11-04',duration:3},
-  ];
-  assert.deepEqual([...rows].sort((a,b)=>review.compareAttention(a,b,'priority')).map(r=>r.id),['unavailable','missing','outsideLarge','outside','headroom']);
-  assert.equal([...rows].sort((a,b)=>review.compareAttention(a,b,'above'))[0].id,'outsideLarge');
-});
 test('chart scale fits finite visible prices without treating missing values as zero',()=>{
   assert.equal(typeof review.priceScale,'function');
   const scale=review.priceScale([{mm:80,competitor:82},{mm:null,competitor:81}]);

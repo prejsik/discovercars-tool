@@ -183,7 +183,6 @@ def main():
         assert list(partial_book['Sheet1'].values)==partial_values, 'Incomplete long band preserves every base rate'
         partial_book.close()
         assert not incomplete and skipped, 'Missing required 8-14 evidence blocks the whole band'
-        target={**targets['WALO'][date(2026,11,3)][0],'group':'CDMV'}
         unsafe_decisions=[{**item,'data_quality_status':'invalid_currency'} if item['rental_days']==12 else item for item in long_decisions]
         unsafe_targets, skipped=build_targets(unsafe_decisions,columns,config)
         assert not unsafe_targets and skipped, 'Long-band evidence exception cannot bypass data quality checks'

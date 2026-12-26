@@ -303,9 +303,6 @@ function parseArgs(argv) {
 }
 
 function getModifiedTimeMs(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) {
-    return 0;
-  }
   try {
     return fs.statSync(filePath).mtimeMs;
   } catch {

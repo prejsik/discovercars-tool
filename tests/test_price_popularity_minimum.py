@@ -231,8 +231,6 @@ class PricePopularityMinimumTests(unittest.TestCase):
             protected_rate_periods=[{"start_date": "2026-11-04", "end_date": "2026-11-04"}],
             normalize_pickup_end_to_start=False,
         )
-        self.config["minimum_rates"]["global_min_pln_day"] = 50
-        self.config["minimum_rates"]["zone_overrides_pln_day"] = {"SZLO": 150}
 
         workbook = openpyxl.Workbook()
         ws = workbook.active

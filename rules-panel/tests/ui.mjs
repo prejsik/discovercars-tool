@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { chromium } from "../../node_modules/playwright/index.mjs";
 
 const origin = process.env.PANEL_URL ?? "http://127.0.0.1:4317";
@@ -10,9 +10,6 @@ const context = await browser.newContext({
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
-await mkdir(new URL("../.impeccable/review/", import.meta.url), {
-  recursive: true,
-});
 try {
   await context.route("**/api/workspace", route => route.fulfill({ status: 404, json: {} }));
   await page.goto(`${origin}/?view=rules`);
@@ -23,19 +20,6 @@ try {
   await page.evaluate(async () => {
     await document.fonts.ready;
     window.scrollTo(0, 0);
-  });
-  await page.screenshot({
-    path: new URL(
-      "../.impeccable/review/desktop-viewport.png",
-      import.meta.url,
-    ).pathname.replace(/^\/(.:)/, "$1"),
-  });
-  await page.screenshot({
-    path: new URL(
-      "../.impeccable/review/desktop.png",
-      import.meta.url,
-    ).pathname.replace(/^\/(.:)/, "$1"),
-    fullPage: true,
   });
   assert.equal(
     await page.evaluate(
@@ -148,20 +132,6 @@ try {
     .getByRole("button", { name: "Zasady cenowe", exact: true })
     .click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({
-    path: new URL(
-      "../.impeccable/review/mobile-viewport.png",
-      import.meta.url,
-    ).pathname.replace(/^\/(.:)/, "$1"),
-  });
-  await page.screenshot({
-    path: new URL(
-      "../.impeccable/review/mobile.png",
-      import.meta.url,
-    ).pathname.replace(/^\/(.:)/, "$1"),
-    fullPage: true,
-  });
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -172,14 +142,6 @@ try {
     .getByRole("tab", { name: "Sprawdź minimum i ochronę", exact: true })
     .click();
   await page.getByLabel("Stawka z bazy (PLN / dobę)").fill("30");
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({
-    path: new URL(
-      "../.impeccable/review/mobile-preview.png",
-      import.meta.url,
-    ).pathname.replace(/^\/(.:)/, "$1"),
-    fullPage: true,
-  });
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,

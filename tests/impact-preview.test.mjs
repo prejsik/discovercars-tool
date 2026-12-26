@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
 const { buildPricingRecommendations } = require("../src/pricingRecommendations.js");
-const adapter = await import("../rules-panel/server/impact-preview.mjs").catch(() => ({}));
+const adapter = await import("../rules-panel/server/impact-preview.mjs");
 const now = new Date();
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const clone = (value) => structuredClone(value);
@@ -60,10 +60,6 @@ async function fixture(t, count = 1) {
     runId: "preview-456", current: documents, proposed: clone(documents), artifacts };
   return { dir, request, artifacts, pin, results, final };
 }
-
-test("public preview API is available", () => {
-  assert.equal(typeof adapter.runImpactPreview, "function", "the real preview adapter must export runImpactPreview");
-});
 
 test("compares all 120 exported rate cells rather than truncated engine changes", async (t) => {
   const { request, dir } = await fixture(t, 120);

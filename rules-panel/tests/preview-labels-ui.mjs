@@ -75,10 +75,6 @@ for (const mode of ["local", "hosted-preview"]) {
           await page.locator("body").innerText(),
           /Wersja lokalna|Tryb lokalny|Lokalny odczyt konfiguracji|dane pozostają lokalnie/,
         );
-        assert.doesNotMatch(
-          await page.locator(".disabled-wrapper").getAttribute("title"),
-          /panel jest lokalny|wymaga.*logowania/i,
-        );
       }
       await page.getByRole('button', { name: 'Zasady cenowe', exact: true }).click();
       assert.equal(

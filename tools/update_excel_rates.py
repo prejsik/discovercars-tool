@@ -112,10 +112,6 @@ DEFAULT_CONFIG = {
         "increase": ["E2F0D9", "C6E0B4", "A9D18E", "70AD47", "00B050"],
         "decrease": ["F4CCCC", "F8B4B4", "EA9999", "E06666", "C00000"],
     },
-    "changed_rate_warning": {
-        "below_pln_day": None,
-        "color": "FFF2CC",
-    },
     "recommendation_colors": {
         "mandatory_zone_floor": "FCE4D6",
         "mandatory_group_floor": "FCE4D6",
@@ -1061,13 +1057,6 @@ def interpolate_color(light: Any, dark: Any, ratio: float) -> str:
 
 
 def get_delta_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFill:
-    warning = config.get("changed_rate_warning") or {}
-    warning_threshold = parse_number(warning.get("below_pln_day"))
-    new_rate = parse_number(change.get("new_rate"))
-    if warning_threshold is not None and new_rate is not None and new_rate < warning_threshold:
-        color = str(warning.get("color") or "FFF2CC").replace("#", "")
-        return PatternFill(fill_type="solid", fgColor=color)
-
     delta = parse_number(change.get("delta"))
     if delta is None or delta == 0:
         color = (config.get("colors") or {}).get("hold", "D9EAF7")
@@ -1419,8 +1408,6 @@ def get_minimum_rate(target: dict[str, Any], config: dict[str, Any]) -> tuple[fl
     rules = config.get("minimum_rates") or {}
     zone = normalize_code(target.get("zone"))
     group = normalize_code(target.get("group"))
-    duration_min = int(parse_number(target.get("duration_min_days")) or parse_number(target.get("rental_days")) or 0)
-    duration_max = int(parse_number(target.get("duration_max_days")) or duration_min)
     scoped_rates = []
     for override in rules.get("scoped_overrides") or []:
         if (
@@ -1446,8 +1433,6 @@ def get_minimum_rate(target: dict[str, Any], config: dict[str, Any]) -> tuple[fl
     reason = f"Minimum globalne: {format_rate_for_comment(minimum)} PLN brutto/dzien." if minimum else ""
 
     target_date = target.get("target_date")
-    duration_min = int(parse_number(target.get("duration_min_days")) or parse_number(target.get("rental_days")) or 0)
-    duration_max = int(parse_number(target.get("duration_max_days")) or duration_min)
     matching_bands: list[tuple[float, str]] = []
     for band in rules.get("bands") or []:
         band_start = parse_date_value(band.get("start_date"))
@@ -1792,7 +1777,6 @@ def enforce_mandatory_floors(
         missing_duration_days = sorted(required_days - set(duration_columns))
         if missing_duration_days:
             raise ValueError(f"Missing Excel duration columns for mandatory floor {group}/{zone}: {missing_duration_days}.")
-        pickup = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
         if not group or pickup is None:
             raise ValueError(f"Missing group or pickup date for mandatory zone floor: row {row}.")
         for col, (label, low, high) in bands_by_col.items():
@@ -1847,7 +1831,6 @@ def build_rate_comment(change: dict[str, Any]) -> Comment:
     ]
     site_target = parse_number(change.get("site_target_rate"))
     predicted_site_rate = parse_number(change.get("predicted_site_rate"))
-    broker_markup_percent = parse_number(change.get("broker_markup_percent"))
     if site_target is not None:
         lines.append(f"Cel na stronie: {format_rate_for_comment(site_target)} PLN")
     if predicted_site_rate is not None:
@@ -2498,16 +2481,6 @@ def write_changed_positions_sheet(
             "CFAV jak CDMV; FVMD/PDAH/PDAV/SWAV: dodatkowe 10 PLN/doba, bez znoszenia wykluczen klas. "
             "Narzut jest zalozeniem ostroznym, nie gwarancja prowizji. Bez automatycznych pomiarow i kalibracji; zmiana tylko na polecenie uzytkownika."))
     legend_items.append(("FFFFFF", "Kolory w Sheet1", "Zielony oznacza podwyzke, czerwony obnizke; im mocniejszy kolor, tym wieksza zmiana PLN/dzien. Komentarze sa tylko w kolumnie O tego arkusza."))
-    warning = config.get("changed_rate_warning") or {}
-    warning_threshold = parse_number(warning.get("below_pln_day"))
-    if warning_threshold is not None:
-        legend_items.append(
-            (
-                str(warning.get("color") or "FFF2CC").replace("#", ""),
-                f"Stawka ponizej {format_rate_for_comment(warning_threshold)} PLN",
-                f"Zmieniona stawka ponizej {format_rate_for_comment(warning_threshold)} PLN/dzien jest oznaczona tym kolorem.",
-            )
-        )
     legend_rows = len(legend_items) + 2
     header_start_row = legend_rows + 1
     changed_groups = group_changes_for_changed_positions(changes)
@@ -2745,7 +2718,6 @@ def build_validation_rows(
     duration_columns: dict[int, tuple[int, str, int, int]],
     changes: list[dict[str, Any]],
     skipped_targets: list[dict[str, Any]],
-    expansion_summary: dict[str, Any] | None = None,
     dry_run: bool = False,
 ) -> list[list[Any]]:
     columns = config["columns"]
@@ -2895,32 +2867,12 @@ def build_validation_rows(
         if get_required_missing_duration_days(change)
     })
 
-    expansion_summary = expansion_summary or {}
-    missing_groups_after_expansion = [
-        str(item)
-        for item in expansion_summary.get("missing_source_groups_after_expansion", [])
-        if str(item).strip()
-    ]
-    restored_group_zones = [
-        str(item)
-        for item in expansion_summary.get("restored_group_zones", [])
-        if str(item).strip()
-    ]
-    missing_group_zones_after_expansion = [
-        str(item)
-        for item in expansion_summary.get("missing_source_group_zones_after_expansion", [])
-        if str(item).strip()
-    ]
-
     return [
         ["Wiersze danych w Sheet1", "INFO", data_rows, ""],
         ["Zmienione komorki stawek", "INFO", len(changes), ""],
         ["Zmienione stawki w chronionych datach", get_validation_status(len(protected_changes)), len(protected_changes), first_items(protected_changes)],
         ["Klasy bez reguly - stawki zachowane", get_validation_status(len(unknown_groups), warning=True), len(unknown_groups), first_items(sorted(unknown_groups))],
         ["Zmienione klasy spoza listy dopuszczonej", get_validation_status(len(unauthorized_changed)), len(unauthorized_changed), first_items(unauthorized_changed)],
-        ["Brakujace grupy po ekspansji dat", get_validation_status(len(missing_groups_after_expansion)), len(missing_groups_after_expansion), first_items(missing_groups_after_expansion)],
-        ["Brakujace Group + Zone po ekspansji dat", get_validation_status(len(missing_group_zones_after_expansion)), len(missing_group_zones_after_expansion), first_items(missing_group_zones_after_expansion)],
-        ["Odtworzone Group + Zone po ekspansji dat", "INFO", len(restored_group_zones), first_items(restored_group_zones)],
         ["Pominiete rekomendacje", get_validation_status(len(skipped_targets), warning=True), len(skipped_targets), first_items([str(item.get("skip_reason", "")) for item in skipped_targets])],
         ["Booking end date = Pickup end date", get_validation_status(len(booking_mismatch)), len(booking_mismatch), first_items(booking_mismatch)],
         ["Poprawne przedzialy Pickup start/end date" if (config.get("pickup_date_expansion") or {}).get("mode") == "source_ranges"
@@ -3300,12 +3252,6 @@ def build_targets(
             "target_rank": aggregated_target_rank,
             "recommendation_type": aggregated_recommendation_type,
             **({"recommended_ranking": fallback_evidence} if has_minimum_fallback else {}),
-            "zone": zone,
-            "target_date": target_date,
-            "rate_col": representative["rate_col"],
-            "duration_band": representative["duration_band"],
-            "duration_min_days": representative["duration_min_days"],
-            "duration_max_days": representative["duration_max_days"],
             "suggested_rate_pln_day": aggregate_rate,
             "site_cap_rate_pln_day": controlling.get("site_cap_rate_pln_day"),
             "broker_markup_multiplier": controlling.get("broker_markup_multiplier"),
@@ -3518,15 +3464,11 @@ def find_evidence_blocked_targets(
                     break
             if key in blocked:
                 continue
-        api_refs = [item for item in original_target.get("constraint_items", [])
-                    if item.get("_api_only_constraint_validated")]
         for coordinate, group in direct_groups_by_cell.get(key, {}).items():
             group_target = target_for_group(original_target, group)
             api_caps = [money_to_grosze(item.get("constraint_import_rate_pln_day"))
                         for item in group_target.get("constraint_items", [])
                         if item.get("_api_only_constraint_validated")]
-            if not api_caps:
-                api_caps = [money_to_grosze(item.get("maximum_import_rate_pln_day")) for item in api_refs]
             rate = parse_number(final_rates.get(coordinate))
             if rate is None:
                 continue
@@ -3934,8 +3876,6 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
         "source_groups": sorted({group for group, _ in pairs}),
         "expanded_groups": sorted({group for group, _ in pairs}),
         "source_group_zones": sorted(f"{group}/{zone}" for group, zone in pairs),
-        "missing_source_groups_after_expansion": [], "missing_source_group_zones_after_expansion": [],
-        "restored_group_zone_count": 0, "restored_group_zones": [],
     }
 
 
@@ -4769,7 +4709,6 @@ def apply_updates(
         duration_columns,
         changes,
         skipped_targets,
-        expansion_summary,
         dry_run=dry_run,
     )
 

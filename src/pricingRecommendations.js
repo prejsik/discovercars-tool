@@ -22,7 +22,6 @@ const DEFAULT_OPTIONS = {
     enabled: false,
     defaultMultiplier: 1
   },
-  includeNoop: false
 };
 
 const API_ONLY_CONSTRAINT_RENTAL_DAYS = new Set([9, 11, 12]);
@@ -816,9 +815,6 @@ function buildPricingRecommendations(payload, rawOptions = {}) {
 
       if (recommendation.action === "hold") {
         skipped.push(recommendation);
-        if (options.includeNoop) {
-          recommendations.push(recommendation);
-        }
         continue;
       }
 
@@ -843,14 +839,9 @@ function parseArgs(argv) {
     outputPath: null,
     configPath: null,
     calibrationPath: null,
-    includeNoop: false
   };
 
   for (const arg of argv) {
-    if (arg === "--include-noop") {
-      args.includeNoop = true;
-      continue;
-    }
     if (arg.startsWith("--config=")) {
       args.configPath = arg.slice("--config=".length);
       continue;
@@ -883,7 +874,7 @@ function runCli(argv) {
   const args = parseArgs(argv);
   if (!args.inputPath || !args.outputPath) {
     process.stderr.write(
-      "Usage: node src/pricingRecommendations.js output/results-latest.json output/pricing-recommendations.json [--config=pricing-rules.json] [--calibration=broker-markup-calibration.json] [--include-noop]\n"
+      "Usage: node src/pricingRecommendations.js output/results-latest.json output/pricing-recommendations.json [--config=pricing-rules.json] [--calibration=broker-markup-calibration.json]\n"
     );
     process.exitCode = 1;
     return;
@@ -904,7 +895,6 @@ function runCli(argv) {
     ...configPricing,
     currentBaseline: args.baselineIndexPath ? loadJson(args.baselineIndexPath) : undefined,
     brokerMarkupCalibration: mergeBrokerMarkupCalibration(configPricing.brokerMarkupCalibration, learnedCalibration),
-    includeNoop: args.includeNoop || Boolean(config.includeNoop)
   });
   const outputPath = path.resolve(args.outputPath);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -922,9 +912,7 @@ module.exports = {
   buildPricingRecommendations,
   hasApiOnlyConstraintRepairMarker,
   isCanonicalApiOnlyConstraintRepairPending,
-  isApiOnlyConstraintRepairEligible,
   isMmCarsProvider,
   isRecommendedDateInScope,
   priceTop1Target,
-  toDailyRate
 };

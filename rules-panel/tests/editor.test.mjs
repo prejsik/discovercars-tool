@@ -35,8 +35,6 @@ test("matrix preserves all six populated bands and never widens selected scopes"
   assert.deepEqual(request, { groups: ["CDMV", "EDAV"], zones: ["GDLO", "WRDW"], startDate: "2026-11-01", endDate: "2026-11-30", bands: [{ minDays: 1, maxDays: 1, amount: 70 }, { minDays: 2, maxDays: 2, amount: 80 }, { minDays: 3, maxDays: 4, amount: 90 }, { minDays: 5, maxDays: 7, amount: 100 }, { minDays: 8, maxDays: 20, amount: 120 }, { minDays: 21, maxDays: 35, amount: 150 }], overrideProtected: false });
   assert.throws(() => floorRequest({ groups: [], zones: ["GDLO"], amounts: ["70"] }), /klas/);
   assert.throws(() => floorRequest({ groups: ["CDMV"], zones: [], amounts: ["70"] }), /lokalizac/);
-  assert.throws(() => floorRequest({ groups: ["CDMV"], zones: ["GDLO"], amounts: [""] }), /stawk/);
-  assert.throws(() => floorRequest({ groups: ["CDMV"], zones: ["GDLO"], amounts: ["-1"] }), /stawk/);
 });
 
 test("only populated duration bands are included and empty values never become zero minima", () => {

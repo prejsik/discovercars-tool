@@ -5,11 +5,10 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const YAML = require("yaml");
-const source = await readFile(new URL("../.github/workflows/rules-panel-preview.yml", import.meta.url), "utf8").catch(() => "");
+const source = await readFile(new URL("../.github/workflows/rules-panel-preview.yml", import.meta.url), "utf8");
 const workflow = YAML.parse(source);
 
 test("preview workflow has a read-only token and no plaintext dispatch fields", () => {
-  assert.ok(workflow, "an isolated encrypted preview workflow is required");
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ["preview_id", "request"]);
@@ -17,7 +16,6 @@ test("preview workflow has a read-only token and no plaintext dispatch fields", 
 });
 
 test("only an encrypted fixed-name file is uploaded and checkout cannot push", () => {
-  assert.ok(workflow);
   const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
   const uploads = steps.filter((step) => step.uses?.startsWith("actions/upload-artifact@"));
   assert.equal(uploads.length, 1);

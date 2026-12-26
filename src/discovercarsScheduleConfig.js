@@ -10,7 +10,6 @@ const SLOTS = {
     fallbackMinutes: [18 * 60 + 12, 18 * 60 + 32]
   }
 };
-const LEGACY_CRONS = ['17 20 * * *', '47 20 * * *', '17 21 * * *', '0 9 * * *', '30 9 * * *', '0 10 * * *', '30 10 * * *'];
 const WARSAW_FORMAT = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -41,7 +40,6 @@ function dueSchedule(now, windowMinutes = 25) {
 }
 
 function resolveCronSchedule(cron, createdAt) {
-  if (LEGACY_CRONS.includes(cron)) return null;
   const entry = Object.entries(SLOTS).find(([, config]) => config.crons.includes(cron));
   if (!entry) throw new Error(`Unknown schedule: ${cron}`);
   const created = new Date(createdAt);

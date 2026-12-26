@@ -79,7 +79,6 @@ def _expansion_mode(config: dict[str, Any]) -> str:
 
 def _item_targets(
     item: dict[str, Any],
-    index: int,
     config: dict[str, Any],
     duration_columns: dict[int, tuple[int, str, int, int]],
     protected_periods: list[tuple[date, date]],
@@ -133,7 +132,6 @@ def _item_targets(
             "duration_max_days": max_days,
         }
         targets.append({
-            "index": index,
             "zone": zone,
             "date": target_date,
             "key": (zone, target_date, col),
@@ -339,7 +337,7 @@ def plan_recommendations(
     for index, item in enumerate(items):
         if not isinstance(item, dict) or item.get("action") not in {"increase", "decrease"}:
             continue
-        targets, reason = _item_targets(item, index, config, duration_columns, protected_periods)
+        targets, reason = _item_targets(item, config, duration_columns, protected_periods)
         if reason:
             if reason == "missing_suggested_rate":
                 conservative_reason_by_index[index] = reason

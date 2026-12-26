@@ -19,12 +19,3 @@ export function priceScale(rows) {
   const margin=Math.max(5,(high-low)*.1);
   return {min:Math.max(0,Math.floor(low-margin)),max:Math.ceil(high+margin)};
 }
-const over=row=>finite(row.gap)?-row.gap:-Infinity;
-const priority=row=>row.signals.includes('unavailable')?0:row.signals.includes('missing')?1:row.signals.includes('outside')?2:row.signals.some(s=>s==='gap30'||s==='gap20')?3:4;
-export function compareAttention(a,b,sort) {
-  const date=a.date.localeCompare(b.date)||a.duration-b.duration||a.location?.localeCompare(b.location??'')||0;
-  if(sort==='date')return date;
-  if(sort==='above')return over(b)-over(a)||date;
-  if(sort==='gap')return (b.gap??-Infinity)-(a.gap??-Infinity)||date;
-  return priority(a)-priority(b)||(priority(a)===2?over(b)-over(a):priority(a)===3?(b.gap??0)-(a.gap??0):0)||date;
-}

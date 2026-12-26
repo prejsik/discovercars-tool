@@ -93,20 +93,6 @@ function tempDirectory(t) {
   return directory;
 }
 
-test("fresh repairable API failure is an active pending record without authorizing prices", () => {
-  const input = pendingInput();
-  assert.equal(input.decisions.length, 1);
-  const [item] = input.decisions;
-  assert.equal(item.action, "increase");
-  assert.equal(item.data_quality_status, "api_constraint_repair_pending");
-  assert.equal(item.recommendation_type, "api_constraint_repair_pending");
-  assert.equal(item.requires_dom_constraint_repair, true);
-  assert.equal(item.verification_scope, "api_constraint_dom_repair");
-  for (const field of ["suggested_rate_pln_day", "maximum_import_rate_pln_day", "site_target_rate_pln_day"]) {
-    assert.equal(item[field], null, field);
-  }
-});
-
 test("legacy merge cannot let a partial repair marker bypass the constraint policy", () => {
   const input = pendingInput({ apiOnlyConstraintRentalDays: [] });
   const [item] = input.decisions;

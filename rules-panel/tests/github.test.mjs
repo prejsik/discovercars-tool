@@ -14,7 +14,6 @@ test('fetch is invoked without the repository as its receiver', async () => {
   assert.deepEqual(await repository.request('/git/ref/heads/main'), { ok: true });
 });
 test('GitHub adapter publishes only two policy documents and an anonymous receipt atomically', async () => {
-  assert.equal(typeof github.GitHubRepository, 'function');
   const calls = [];
   const api = async (path, options = {}) => {
     calls.push({ path, ...options });
@@ -38,18 +37,6 @@ test('GitHub adapter publishes only two policy documents and an anonymous receip
   assert.deepEqual(calls.find(call => call.path === '/git/commits').body.parents, [snapshot.source.revision]);
   assert.ok(!JSON.stringify(calls).includes('private@example.com'));
   assert.ok(!JSON.stringify(calls).includes('PRIVATE REASON'));
-});
-
-test('preview verification rejects another workflow, SHA or incomplete run', async () => {
-  const run = { status: 'completed', conclusion: 'success', head_sha: 'a'.repeat(40),
-    path: '.github/workflows/rules-panel-preview.yml', display_title: 'Rules preview preview-id', event: 'workflow_dispatch' };
-  const repository = new github.GitHubRepository({}, { api: async () => run });
-  const preview = { runId: '123', previewId: 'preview-id', sourceRevision: 'a'.repeat(40) };
-  assert.equal(await repository.verifyPreview(preview), true);
-  for (const field of ['path', 'head_sha', 'conclusion', 'event', 'display_title']) {
-    const old = run[field]; run[field] = 'wrong';
-    assert.equal(await repository.verifyPreview(preview), false); run[field] = old;
-  }
 });
 
 test('bounded reader rejects large upstream bodies', async () => {

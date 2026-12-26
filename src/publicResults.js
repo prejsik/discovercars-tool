@@ -133,7 +133,4 @@ if (require.main === module) {
 
 module.exports = {
   buildPublicResultsPayload,
-  compactOffer,
-  compactView,
-  writePublicResults
 };

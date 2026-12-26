@@ -102,7 +102,6 @@ export class PrivateWorkspaceStore {
     }
   }
 
-  verifyPreview(preview) { return this.repository.verifyPreview(preview); }
   async publish(record) {
     const approvalId = crypto.randomUUID();
     const entry = { revision: record.draft.revision, at: record.approvedAt, actor: record.actor,

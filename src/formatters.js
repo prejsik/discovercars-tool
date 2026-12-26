@@ -1,5 +1,3 @@
-const fs = require("fs");
-const path = require("path");
 const util = require("util");
 const { loadPricingRules } = require("./pricingRules");
 
@@ -73,39 +71,6 @@ function formatProviderName(offerOrName, fallbackRating = null) {
   const formattedRating = formatProviderRating(rating);
 
   return formattedRating ? `${normalizedProvider} (${formattedRating})` : normalizedProvider;
-}
-
-function toPrintableRow(result) {
-  return {
-    location: result.location,
-    provider_name: formatProviderName(result),
-    daily_rate: Number(getDailyRate(result).toFixed(2)),
-    currency: result.currency,
-    rental_days: result.rental_days,
-    pickup_date: result.pickup_date,
-    dropoff_date: result.dropoff_date,
-    car_name: result.car_name || "",
-    source_url: result.source_url
-  };
-}
-
-function printResultsTable(results) {
-  if (!results.length) {
-    console.log("No successful offers found.");
-    return;
-  }
-
-  const rows = results.map(toPrintableRow);
-  console.table(rows);
-}
-
-function printErrorsTable(errors) {
-  if (!errors.length) {
-    console.log("No location-level errors.");
-    return;
-  }
-
-  console.table(errors);
 }
 
 function buildCheapestByLocation(results, locations) {
@@ -226,20 +191,6 @@ function buildOutputPayload({ results, errors, locationBreakdown, locations, wee
     top_3_plus_mm_by_location: top3PlusMmByLocation,
     offer_views_by_location: offerViewsByLocation
   };
-}
-
-function printCheapestSummary(payload) {
-  console.log("Cheapest by location:");
-  for (const [location, offer] of Object.entries(payload.cheapest_by_location)) {
-    console.log(`${location}: ${stringifyOffer(offer)}`);
-  }
-
-  console.log("Cheapest overall:");
-  console.log(stringifyOffer(payload.cheapest_overall));
-
-  printTopThreePlusMmByLocation(payload.top_3_by_location, payload.mm_cars_rental_by_location);
-  printTopThreeByLocation(payload.top_3_by_location);
-  printMmCarsByLocation(payload.mm_cars_rental_by_location);
 }
 
 function formatOfferPrice(offer) {
@@ -391,92 +342,7 @@ function printCompactScenarioTable(payload, locations) {
   console.table(rows);
 }
 
-function printTopThreePlusMmByLocation(top3ByLocation, mmCarsByLocation) {
-  const locationKeys = new Set([
-    ...Object.keys(top3ByLocation || {}),
-    ...Object.keys(mmCarsByLocation || {})
-  ]);
-
-  const rows = [...locationKeys].sort((a, b) => a.localeCompare(b)).map((location) => {
-    const topOffers = Array.isArray(top3ByLocation?.[location]) ? top3ByLocation[location] : [];
-    const mmOffer = mmCarsByLocation?.[location] || null;
-    const mmHighlightVariant = getMmHighlightVariant(mmOffer, topOffers);
-
-    return {
-      location,
-      top1_company: formatMmProviderCell(topOffers[0], formatProviderName(topOffers[0]), topOffers),
-      top1_daily_rate: formatOfferPrice(topOffers[0]),
-      top2_company: formatMmProviderCell(topOffers[1], formatProviderName(topOffers[1]), topOffers),
-      top2_daily_rate: formatOfferPrice(topOffers[1]),
-      top3_company: formatMmProviderCell(topOffers[2], formatProviderName(topOffers[2]), topOffers),
-      top3_daily_rate: formatOfferPrice(topOffers[2]),
-      mm_cars_rental_daily_rate: mmOffer
-        ? colorMmText(formatOfferPrice(mmOffer), mmHighlightVariant)
-        : formatOfferPrice(mmOffer)
-    };
-  });
-
-  console.log("Top 3 companies + MM Cars Rental by location:");
-  console.table(rows);
-}
-
-function printTopThreeByLocation(top3ByLocation) {
-  const rows = [];
-
-  for (const [location, offers] of Object.entries(top3ByLocation || {})) {
-    const safeOffers = Array.isArray(offers) ? offers : [];
-    for (let index = 0; index < 3; index += 1) {
-      const offer = safeOffers[index] || null;
-      rows.push({
-        location,
-        rank: index + 1,
-        provider_name: formatProviderName(offer),
-        daily_rate: offer ? Number(getDailyRate(offer).toFixed(2)) : null,
-        currency: offer?.currency || "",
-        car_name: offer?.car_name || ""
-      });
-    }
-  }
-
-  console.log("Top 3 cheapest companies by location:");
-  console.table(rows);
-}
-
-function printMmCarsByLocation(mmCarsByLocation) {
-  const rows = Object.entries(mmCarsByLocation || {}).map(([location, offer]) => ({
-    location,
-    found: Boolean(offer),
-    provider_name: formatProviderName(offer),
-    daily_rate: offer ? Number(getDailyRate(offer).toFixed(2)) : null,
-    currency: offer?.currency || "",
-    car_name: offer?.car_name || ""
-  }));
-
-  console.log("MM Cars Rental by location:");
-  console.table(rows);
-}
-
-function stringifyOffer(offer) {
-  if (!offer) {
-    return "Not available";
-  }
-
-  return `${offer.location} | ${formatProviderName(offer)} | ${formatOfferPrice(offer)} | ${
-    offer.car_name || "n/a"
-  }`;
-}
-
-function savePayloadToFile(payload, filePath) {
-  const target = path.resolve(filePath);
-  fs.writeFileSync(target, JSON.stringify(payload, null, 2), "utf8");
-  return target;
-}
-
 module.exports = {
   buildOutputPayload,
   printCompactScenarioTable,
-  printCheapestSummary,
-  printErrorsTable,
-  printResultsTable,
-  savePayloadToFile
 };

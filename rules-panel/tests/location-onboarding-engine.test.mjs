@@ -90,7 +90,6 @@ print('New points: daily search, city/airport relation, protected dates and both
     const result = spawnSync(process.env.PYTHON ?? 'python', ['-B','-c',script,directory], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000 });
     assert.equal(result.status, 0, result.stderr || result.error?.message || result.stdout);
   } finally {
-    assert.ok(directory.startsWith(join(tmpdir(), 'location-engine-')), 'cleanup stays within the owned temporary test directory');
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -12,11 +12,10 @@ const money=value=>typeof value==='number'&&Number.isFinite(value)?value.toLocal
 const bandLabel=days=>{const band=DURATION_BANDS.find(([low,high])=>low<=days&&days<=high);return band?band[0]===band[1]?String(band[0]):band.join('–'):'Brak danych';};
 const list=value=>Array.isArray(value)?value.length?value.join(', '):'Brak':'Brak danych';
 
-export function PricesView({model,workspace,service,selection,onSelectionChange,sharedFilters=false,zones=[],active=true}) {
+export function PricesView({model,workspace,service,selection,onSelectionChange,zones=[],active=true}) {
   const groups=useMemo(()=>knownGroups(model),[model]);
   const {zone,duration,transmission,from,to}=selection;
   const setZone=zone=>onSelectionChange({zone});const setDuration=duration=>onSelectionChange({duration});
-  const setTransmission=transmission=>onSelectionChange({transmission});const setFrom=from=>onSelectionChange({from});const setTo=to=>onSelectionChange({to});
   const [localGroup,setLocalGroup]=useState(groups.includes('CDMV')?'CDMV':groups[0]??'');
   const group=selection.group??localGroup;
   const setGroup=value=>{setLocalGroup(value);onSelectionChange({group:value});};
@@ -51,7 +50,6 @@ export function PricesView({model,workspace,service,selection,onSelectionChange,
       {zones.length>1&&<div><span className="filter-label">Kod w tabeli</span><div className="segmented zone-segments" role="group" aria-label="Kod w tabeli">{zones.map(code=><button type="button" key={code} className="code" aria-pressed={zone===code} onClick={()=>setZone(code)}>{code}</button>)}</div></div>}
       <label>Klasa w Excelu<select value={group} onChange={e=>setGroup(e.target.value)}>{groups.map(item=><option key={item}>{item}</option>)}</select></label>
       <DurationChips values={[duration]} onChange={values=>setDuration(values[0])} single includeOne ariaLabel="Długość najmu w Excelu" labelFor={d=>d===1?'1 dzień':<>{d} dni<span className="band-hint"> · Excel {bandLabel(d)}</span></>}/>
-      {!sharedFilters&&<label>Skrzynia<select value={transmission} onChange={e=>setTransmission(e.target.value)}><option value="all">Wszystkie auta</option><option value="automatic">Tylko automaty</option></select></label>}
       <button className="button" disabled={busy||!report||!excel||!zone||!group}><RotateCcw size={17}/>{busy?'Odczytywanie plików…':'Odśwież'}</button>
     </form>
     {!report||!excel?<p className="freshness-warning">Do porównania potrzebny jest potwierdzony raport i poprawny Excel. Sprawdź Pulpit.</p>:null}
@@ -63,7 +61,6 @@ export function PricesView({model,workspace,service,selection,onSelectionChange,
       {data.report.runId!==data.excel.runId&&<div className="alert">Raport cen i Excel pochodzą z różnych uruchomień. Ceny rynku nie są dowodem decyzji tego Excela.</div>}
       {Date.now()-Date.parse(data.report.sourceStartedAt)>86400000&&<p className="freshness-warning">Raport zawiera dane sprzed ponad 24 godzin.</p>}
       {data.warnings.map((text,i)=><p className="freshness-warning" key={i}>{text}</p>)}
-      {!sharedFilters&&<div className="price-date-filters"><label>Start od<input type="date" value={from} onChange={e=>{setFrom(e.target.value);setLimit(20);}}/></label><label>Start do<input type="date" value={to} onChange={e=>{setTo(e.target.value);setLimit(20);}}/></label><span>{rows.length} dat startu</span></div>}
       {noPredictions&&<p className="evidence-note">Brak zapisanej prognozy dla klasy</p>}
       <div className="comparison-scroll"><table className="prices-table"><thead><tr><th>Start najmu</th><th>MM na stronie</th><th>Konkurent</th><th>MM − konk.</th><th>Pozycja MM</th><th>Firma</th><th>Baza</th><th>Do importu</th><th>Import − baza</th><th>Prognoza / decyzja</th></tr></thead><tbody>
         {rows.slice(0,limit).map(row=><React.Fragment key={row.date}><tr className={selected===row.date?'selected-price':''}>
