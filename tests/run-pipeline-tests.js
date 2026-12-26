@@ -355,7 +355,7 @@ try {
 
 let publicationCases = 0;
 function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '500', candidateMissing, invalidDigest,
-  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, runType = 'full', remoteFiles = {}, verify }) {
+  qualityStatus = 'success', candidateStatus = qualityStatus, previousStaging = false, runType = 'full', remoteFiles = {}, outputFiles = {}, verify }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-publish-'));
   const write = (file, value) => {
     const target = path.join(directory, file);
@@ -370,6 +370,7 @@ function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '5
       if (file !== candidateMissing) write(`output/${file}`, 'new');
     }
     for (const file of ['results-latest.json', 'quality-alerts.json', 'final-pricing-recommendations.json']) write(`output/${file}`, {});
+    for (const [file, value] of Object.entries(outputFiles)) write(`output/${file}`, value);
     if (reportTime) {
       write('remote/latest-full/run-manifest.json', { source_started_at: reportTime });
       write('remote/latest-full/report.html', 'existing-report');
@@ -384,17 +385,19 @@ function checkPublication({ reportTime, excelTime, failedPath, failedStatus = '5
       write('remote/latest-excel/rates-updated.xlsx', 'existing-review');
     }
     const fakeCurl = `curl() {
-      local destination url rel
+      local destination url rel fail=0
       while (( $# )); do
         case "$1" in
           --output) destination="$2"; shift 2 ;;
           --write-out|--header|--retry|--retry-delay|--retry-max-time|--max-time) shift 2 ;;
           https:*) url="$1"; shift ;;
+          --fail) fail=1; shift ;;
           *) shift ;;
         esac
       done
       rel="\${url#https://example.test/}"
       rel="\${rel%%\\?*}"
+      if (( fail )) && [[ "$rel" == "$FAILED_PATH" || ! -f "remote/$rel" ]]; then printf 'part' > "$destination"; return 22; fi
       if [[ "$rel" == "$FAILED_PATH" ]]; then printf 'error' > "$destination"; printf '%s' "$FAILED_STATUS"; return 0; fi
       if [[ -f "remote/$rel" ]]; then cp "remote/$rel" "$destination"; printf '200';
       else printf '' > "$destination"; printf '404'; fi
@@ -515,4 +518,30 @@ checkPublication({
     assert.doesNotMatch(read('actions-output'), /excel_url=/);
   }
 });
+// The panel's branch rates are optional: they follow their workbooks and can never stop the publication.
+const zoneRates = 'panel-zone-rates.zip';
+const publishedZoneRates = `pages/latest-excel/${zoneRates}`;
+for (const [label, options, expected] of [
+  ['new run with the file', { excelTime: '2026-10-01T06:00:00Z', outputFiles: { [zoneRates]: 'new-zones' } }, 'new-zones'],
+  ['new run without the file never keeps the old one', { excelTime: '2026-10-01T06:00:00Z' }, null],
+  ['kept workbooks keep their file', { excelTime: '2026-10-01T08:00:00Z', outputFiles: { [zoneRates]: 'new-zones' } }, 'old-zones'],
+  ['kept workbooks, file cannot be read', { excelTime: '2026-10-01T08:00:00Z', failedPath: `latest-excel/${zoneRates}`, failedStatus: '503' }, null]
+]) checkPublication({ ...options, remoteFiles: { [`latest-excel/${zoneRates}`]: 'old-zones' }, verify({ result, read, exists }) {
+  assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+  assert.equal(exists(publishedZoneRates) ? read(publishedZoneRates) : null, expected, label);
+  assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), options.excelTime.includes('T06') ? 'new' : 'existing-import', label);
+} });
+checkPublication({ outputFiles: { [zoneRates]: 'new-zones' }, runType: 'smoke', verify({ result, exists }) {
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(exists(publishedZoneRates), false, 'no file without its manifest');
+} });
+{
+  const steps = pipeline.jobs.assemble.steps;
+  const index = steps.findIndex(step => step.run?.includes('rules-panel/server/zone-rates.mjs'));
+  assert.equal(steps[index]['continue-on-error'], true, 'branch rates must never fail the run');
+  assert.ok(steps[index]['timeout-minutes'] <= 1);
+  assert.ok(index > steps.findIndex(step => step.run === 'node src/reportEvidenceManifest.js output'));
+  assert.ok(index < steps.findIndex(step => step.id === 'upload'));
+  assert.ok(steps.find(step => step.id === 'upload').with.path.includes(`output/${zoneRates}`));
+}
 console.log('PASS: publication freshness and isolated production pipeline contracts.');

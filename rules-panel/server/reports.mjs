@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from 'fflate';
 import { readLimited } from './http.mjs';
 import { PanelError } from './workspace-service.mjs';
 import { describeIncident } from './incident.mjs';
@@ -5,13 +6,15 @@ import { describeIncident } from './incident.mjs';
 const PAGE = 'https://prejsik.github.io/discovercars-tool';
 const RUN = 'https://github.com/prejsik/discovercars-tool/actions/runs/';
 const FILES = { import: 'rates-import-ready.xlsx', recommendations: 'rates-updated.xlsx' };
+export const ZONE_RATES_FILE = 'panel-zone-rates.zip';
+export const ZONE_RATES_VERSION = 1;
 const sha = value => /^[a-f0-9]{64}$/.test(value ?? '');
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const signature = value => JSON.stringify([value.run_id, value.generated_at, value.git_sha, value.excel_files, value.report_html_sha256, value.excel_summary_sha256, value.baseline?.workbook_sha256]);
 
-async function published(name, fetcher, maximum = 4 * 1024 * 1024) {
+async function published(name, fetcher, maximum = 4 * 1024 * 1024, timeout = 20000) {
   // Workers supports manual/follow only; reject redirects via the status check below.
-  const response = await fetcher(`${PAGE}/${name}`, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(20000), redirect: 'manual' });
+  const response = await fetcher(`${PAGE}/${name}`, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(timeout), redirect: 'manual' });
   if (!response.ok) throw new PanelError(502, `Nie mozna odczytac opublikowanego pliku (HTTP ${response.status}).`);
   return readLimited(response, maximum);
 }
@@ -106,6 +109,28 @@ export function workbookInput(file) {
   return { filename: file.filename, content };
 }
 
+// Rows of one zone from the optional archive of this run. Every doubt gives null, and
+// then the browser reads both workbooks, as for a run without the archive.
+async function loadZoneRates(manifest, zone, fetcher, archives) {
+  const entry = manifest.panel_zone_rates;
+  if (entry?.version !== ZONE_RATES_VERSION || !sha(entry.sha256) || !sha(entry.workbook_sha256) || !sha(entry.baseline_sha256)
+    || entry.workbook_sha256 !== manifest.excel_files?.[FILES.recommendations] || entry.baseline_sha256 !== manifest.baseline?.workbook_sha256) return null;
+  try {
+    let archive = archives?.get(entry.sha256);
+    if (!archive) {
+      archive = await published(`latest-excel/${ZONE_RATES_FILE}`, fetcher, 4 * 1024 * 1024, 5000);
+      const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', archive))].map(value => value.toString(16).padStart(2, '0')).join('');
+      if (digest !== entry.sha256) throw new Error('checksum mismatch');
+      archives?.clear(); archives?.set(entry.sha256, archive); // only the current run
+    }
+    const name = `${zone}.json`;
+    return JSON.parse(strFromU8(unzipSync(archive, { filter: file => file.name === name })[name]));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'zone_rates_unavailable', zone, reason: error.message }));
+    return null;
+  }
+}
+
 export async function loadPriceContext(input, repository, fetcher = (...args) => fetch(...args)) {
   if(input.mode==='market') {
     if(!/^\d{1,20}$/.test(input.reportRunId??'')) throw new PanelError(422,'Nieprawidłowy raport cen.');
@@ -125,8 +150,9 @@ export async function loadPriceContext(input, repository, fetcher = (...args) =>
   const locations=await repository.json('locations.config.json',excel.revision);
   const location=locations?.locations?.find(row=>row.zones?.includes(input.zone));
   if(!location) throw new PanelError(422,'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
+  const zoneRates=input.rates==='zone'?await loadZoneRates(excelManifest,input.zone,fetcher,repository.zoneArchives):null;
   return {query:input,report,excel,location:location.scraper_label,summarySha256:excelManifest.excel_summary_sha256,
-    signature:signature(reportManifest)+signature(excelManifest)};
+    signature:signature(reportManifest)+signature(excelManifest),...(zoneRates?{zoneRates}:{})};
 }
 
 // Binary sources only: parsing large XLSX files belongs in the browser worker,
