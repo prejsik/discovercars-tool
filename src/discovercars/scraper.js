@@ -56,46 +56,76 @@ const SHARED_API_DOM_DRIFT_STATE = {
   by_location: {}
 };
 
-// Request interception turns the browser cache off, so every fresh context would download the site's versioned JS and CSS again.
-// Only files the site itself marks as unchanged for a year are kept; a new site version has new addresses and is downloaded normally.
-function createStaticAssetStore(maxBytes = 32 * 1024 * 1024) {
+// Next.js names these files after their content, so a changed file always has a new address.
+const VERSIONED_SITE_FILE = /^\/_next\/static\/chunks\/(?:turbopack-)?[0-9a-z_~.-]{13}\.(?:js|css)$/;
+
+// Request interception turns the browser cache off, so every price page would download the same site files again.
+// A file is reused only after the page that downloaded it gave a confirmed read; everything else goes to the network.
+function createSiteFileMemory({ maxBytes = 16 * 1024 * 1024, maxFailures = 3 } = {}) {
   const files = new Map();
-  // Files answered from memory also "finish"; without this a file could return right after clear().
-  const reused = new WeakSet();
   let storedBytes = 0;
+  // Unconfirmed reads in a row among pages that used this memory; at the limit it stays off until the end of the run.
+  let failures = 0;
 
   return {
-    // Call on "requestfinished": unlike "response", it never fires for a download that broke off.
-    async remember(request, baseUrl) {
-      try {
-        const url = new URL(request.url());
-        if (request.method() !== "GET" || url.origin !== new URL(baseUrl).origin || !/^\/_next\/static\/.+\.(?:js|css)$/.test(url.pathname)
-          || files.has(url.href) || reused.has(request)) return;
-        const response = await request.response();
-        if (response?.status() !== 200) return;
-        const { "content-encoding": _encoding, "content-length": length, "transfer-encoding": chunked, ...headers } = await response.allHeaders();
-        const maxAge = Number(/max-age=(\d+)/.exec(headers["cache-control"])?.[1] || 0);
-        if (maxAge < 31_536_000 || headers["set-cookie"] || !/javascript|text\/css/.test(headers["content-type"])) return;
-        // Without a declared end, HTTP/1 cannot tell a complete file from a cut one.
-        if (!length && !chunked && /^http\/1/i.test(await response.httpVersion())) return;
-        const body = await response.body();
-        if (!body.length || files.has(url.href) || storedBytes + body.length > maxBytes) return;
-        files.set(url.href, { status: 200, headers, body });
-        storedBytes += body.length;
-      } catch {
-        // The page closed before the file was read; the next page downloads it.
-      }
-    },
-    async reuse(route) {
-      const request = route.request();
-      const file = request.method() === "GET" && files.get(request.url());
-      if (!file) return false;
-      reused.add(request);
-      return await route.fulfill(file).then(() => true, () => false);
-    },
-    clear() {
-      files.clear();
-      storedBytes = 0;
+    openPage(context, baseUrl) {
+      if (failures >= maxFailures) return null;
+      const { origin } = new URL(baseUrl);
+      const downloaded = new Map();
+      const answered = new WeakSet();
+      let usedMemory = false;
+
+      // Unlike "response", "requestfinished" never fires for a download that broke off.
+      context.on("requestfinished", async (request) => {
+        try {
+          const url = new URL(request.url());
+          if (request.method() !== "GET" || url.origin !== origin || url.search || !VERSIONED_SITE_FILE.test(url.pathname)
+            || answered.has(request) || files.has(url.href)) return;
+          const response = await request.response();
+          const { "content-encoding": _encoding, "content-length": length, "transfer-encoding": chunked, ...headers } = await response.allHeaders();
+          const [, maxAge] = /^(?:public, *)?max-age=(\d+)(?:, *immutable)?$/.exec(headers["cache-control"]) || [];
+          if (response.status() !== 200 || !(Number(maxAge) >= 31_536_000) || headers["set-cookie"]
+            || !/^(?:accept-encoding)?$/i.test(headers.vary || "") || !/^(?:application|text)\/(?:javascript|css)\b/.test(headers["content-type"])) return;
+          // Without a declared end, HTTP/1 cannot tell a complete file from a cut one.
+          if (!length && !chunked && /^http\/1/i.test(await response.httpVersion())) return;
+          const body = await response.body();
+          if (body.length) downloaded.set(url.href, { status: 200, headers, body });
+        } catch {
+          // The page closed before the file was read; the next page downloads it.
+        }
+      });
+
+      return {
+        // False means: ask the network as usual.
+        async answer(route) {
+          try {
+            const request = route.request();
+            const file = request.method() === "GET" && files.get(request.url());
+            if (!file) return false;
+            usedMemory = true;
+            answered.add(request);
+            await route.fulfill(file);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        finish(readConfirmed) {
+          if (!readConfirmed) {
+            files.clear();
+            storedBytes = 0;
+            if (usedMemory) failures += 1;
+            return;
+          }
+          if (failures >= maxFailures) return;
+          if (usedMemory) failures = 0;
+          for (const [address, file] of downloaded) {
+            if (files.has(address) || storedBytes + file.body.length > maxBytes) continue;
+            files.set(address, file);
+            storedBytes += file.body.length;
+          }
+        }
+      };
     }
   };
 }
@@ -103,7 +133,6 @@ function createStaticAssetStore(maxBytes = 32 * 1024 * 1024) {
 function createSharedBrowserProvider(launchBrowser = (options) => chromium.launch(options)) {
   let browserPromise = null;
   const provider = {
-    staticAssets: createStaticAssetStore(),
     async getBrowser(launchOptions = {}) {
       if (!browserPromise) {
         browserPromise = Promise.resolve()
@@ -445,6 +474,7 @@ class DiscoverCarsScraper {
     const readOptions = { domOnly, requiredProviders, domEvidence, domReadBudget: {} };
     let context = null;
     let page = null;
+    let siteFiles = null;
     let readConfirmed = false;
 
     try {
@@ -452,7 +482,7 @@ class DiscoverCarsScraper {
         viewport: { width: 1440, height: clampPositiveInteger(this.config.viewportHeight, 1200, 600, 6000) },
         locale: "en-US"
       });
-      await this.configureContext(context);
+      siteFiles = await this.configureContext(context);
 
       page = await context.newPage();
       page.setDefaultTimeout(this.config.timeoutMs);
@@ -587,8 +617,7 @@ class DiscoverCarsScraper {
       }
       return { ok: false, error, domEvidence };
     } finally {
-      // A damaged file must not spoil later pages: after an unconfirmed read they download everything again.
-      if (!readConfirmed) this.config.browserProvider?.staticAssets?.clear();
+      siteFiles?.finish(readConfirmed);
       if (context) {
         const closing = context.close().catch(() => {});
         if (readOptions.domReadBudget.abandoned) {
@@ -940,14 +969,13 @@ class DiscoverCarsScraper {
     }
 
     if (!this.isFastMode()) {
-      return;
+      return null;
     }
 
-    const staticAssets = this.config.browserProvider?.staticAssets;
-    if (staticAssets) context.on("requestfinished", (request) => staticAssets.remember(request, this.config.baseUrl));
+    const siteFiles = this.config.siteFileMemory?.openPage(context, this.config.baseUrl);
 
     await context.route("**/*", async (route) => {
-      if (await staticAssets?.reuse(route)) return;
+      if (await siteFiles?.answer(route)) return;
       const resourceType = route.request().resourceType();
       const supplierLogo = /(?:supplier|partner|logo)/i.test(route.request().url());
       if ((resourceType === "image" && !supplierLogo) || resourceType === "font" || resourceType === "media") {
@@ -957,6 +985,7 @@ class DiscoverCarsScraper {
 
       await route.continue().catch(() => {});
     });
+    return siteFiles;
   }
 
   async tryDirectSearchFlow(page, location, collector, options = {}) {
@@ -3532,7 +3561,7 @@ function normalizeCountryCode(value) {
 module.exports = {
   buildGeoSearchPayload,
   createSharedBrowserProvider,
-  createStaticAssetStore,
+  createSiteFileMemory,
   DiscoverCarsScraper,
   extractOffersFromSearchApiPayload,
   normalizeProviderForComparison,
