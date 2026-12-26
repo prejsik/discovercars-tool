@@ -72,7 +72,6 @@ function createSiteFileMemory({ maxBytes = 16 * 1024 * 1024, maxFailures = 3 } =
       if (failures >= maxFailures) return null;
       const { origin } = new URL(baseUrl);
       const downloaded = new Map();
-      const answered = new WeakSet();
       let usedMemory = false;
 
       // Unlike "response", "requestfinished" never fires for a download that broke off.
@@ -80,7 +79,7 @@ function createSiteFileMemory({ maxBytes = 16 * 1024 * 1024, maxFailures = 3 } =
         try {
           const url = new URL(request.url());
           if (request.method() !== "GET" || url.origin !== origin || url.search || !VERSIONED_SITE_FILE.test(url.pathname)
-            || answered.has(request) || files.has(url.href)) return;
+            || files.has(url.href)) return;
           const response = await request.response();
           const { "content-encoding": _encoding, "content-length": length, "transfer-encoding": chunked, ...headers } = await response.allHeaders();
           const [, maxAge] = /^(?:public, *)?max-age=(\d+)(?:, *immutable)?$/.exec(headers["cache-control"]) || [];
@@ -103,7 +102,6 @@ function createSiteFileMemory({ maxBytes = 16 * 1024 * 1024, maxFailures = 3 } =
             const file = request.method() === "GET" && files.get(request.url());
             if (!file) return false;
             usedMemory = true;
-            answered.add(request);
             await route.fulfill(file);
             return true;
           } catch {

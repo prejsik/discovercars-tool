@@ -462,8 +462,9 @@ const SITE_FILE = "/_next/static/chunks/0a1b2c3d4e5f6.js";
 async function withSite(answer, run) {
   const downloads = {};
   const server = http.createServer((request, response) => {
-    downloads[request.url] = (downloads[request.url] || 0) + 1;
-    answer(request.url, response, request.socket, downloads[request.url]);
+    const path = `${request.method === "GET" ? "" : `${request.method} `}${request.url}`;
+    downloads[path] = (downloads[path] || 0) + 1;
+    answer(path, response, request.socket, downloads[path]);
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -516,14 +517,17 @@ test("only versioned JS and CSS files of the site are reused between fresh conte
     [chunk("moved-0a1b2c3.js")]: [{ ...JS, location: chunk("after-0a1b2c3.js") }, 302],
     [chunk("after-0a1b2c3.js")]: [JS]
   };
-  const broken = { [chunk("gone-0a1b2c3d.js")]: [JS, 404], [chunk("page-0a1b2c3d.js")]: [{ ...LONG_LIVED, "content-type": "text/html" }] };
+  const posted = chunk("posted-0a1b2c.js");
+  const broken = { [chunk("empty-0a1b2c3.js")]: [JS], [chunk("gone-0a1b2c3d.js")]: [JS, 404], [chunk("page-0a1b2c3d.js")]: [{ ...LONG_LIVED, "content-type": "text/html" }] };
   await withSite((path, response) => {
     const reply = (headers, body, status = 200) => { response.writeHead(status, headers); response.end(body); };
     const packed = zlib.gzipSync(app());
     if (path === chunk(`${version}.js`)) return reply({ ...JS, vary: "Accept-Encoding", "content-encoding": "gzip", "content-length": packed.length }, packed);
     if (path === chunk(`turbopack-${version}.css`)) return reply({ ...LONG_LIVED, "content-type": "text/css" }, "body { color: rgb(1, 2, 3); }");
     const [headers, status] = neverReused[path] || broken[path] || [];
-    if (headers) return reply(headers, broken[path] ? "<p>error page</p>" : script, status);
+    if (headers) return reply(headers, path.includes("empty-") ? "" : broken[path] ? "<p>error page</p>" : script, status);
+    if (path === `POST ${posted}`) return reply(JS, "an answer to other data");
+    if (path === posted) return reply(JS, script);
     if (path === chunk("other-0a1b2c3.js")) return reply(JS, script);
     if (path === "/api/v2/search") return reply({ ...LONG_LIVED, "content-type": "application/json" }, "{}");
     const integrity = `sha256-${crypto.createHash("sha256").update(app()).digest("base64")}`;
@@ -531,14 +535,15 @@ test("only versioned JS and CSS files of the site are reused between fresh conte
       `http://localhost:${response.socket.localPort}${chunk("other-0a1b2c3.js")}`];
     return reply({ ...LONG_LIVED, "content-type": "text/html" }, `<link rel="stylesheet" href="${chunk(`turbopack-${version}.css`)}">
       <script crossorigin integrity="${integrity}" src="${chunk(`${version}.js`)}"></script>
-      ${pageScripts.map((src) => `<script src="${src}"></script>`).join("")}<script>fetch("/api/v2/search")</script>`);
+      ${pageScripts.map((src) => `<script src="${src}"></script>`).join("")}<script src="${posted}"></script><script>fetch("${posted}", { method: "POST" }); fetch("/api/v2/search")</script>`);
   }, async ({ downloads, visit }) => {
     const read = () => [window.app, getComputedStyle(document.body).color, document.cookie.includes("seen=1"), window.ran];
-    const expected = () => [`zażółć ${version}`, "rgb(1, 2, 3)", true, 12];
+    const expected = () => [`zażółć ${version}`, "rgb(1, 2, 3)", true, 13];
     for (let index = 0; index < 3; index += 1) assert.deepEqual(await visit(read), expected());
     const { [chunk(`${version}.js`)]: js, [chunk(`turbopack-${version}.css`)]: css, "/favicon.ico": _icon, ...others } = downloads;
-    assert.deepEqual([js, css], [1, 1]);
-    assert.deepEqual(others, Object.fromEntries([...Object.keys(neverReused), ...Object.keys(broken), chunk("other-0a1b2c3.js"), "/api/v2/search", "/"]
+    assert.deepEqual([js, css, downloads[posted]], [1, 1, 1]);
+    delete others[posted];
+    assert.deepEqual(others, Object.fromEntries([...Object.keys(neverReused), ...Object.keys(broken), chunk("other-0a1b2c3.js"), `POST ${posted}`, "/api/v2/search", "/"]
       .map((name) => [name, 3])), "everything else is downloaded for every page");
 
     // The site publishes a new version in the middle of the run.
@@ -634,15 +639,15 @@ test("a site file is reused only after a confirmed read of the page that downloa
     assert.equal(await sentFor(true), 1, "an unconfirmed page leaves nothing behind");
     assert.equal(await sentFor(true), 0);
 
-    // An emptied memory must not get its old file back from a page that was answered from it.
-    await visit(ran, { meanwhile: async () => assert.equal(await sentFor(false), 0) });
-    assert.equal(await sentFor(true), 1);
-
     scraper.config.siteFileMemory = createSiteFileMemory();
     const sent = [];
     for (const confirmed of [true, false, true, false, true, true, false, true, false, true, false, true, true, true]) sent.push(await sentFor(confirmed));
     // Two failures, a success that starts the count again, then three failures in a row: off for good.
     assert.deepEqual(sent, [1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1]);
+
+    scraper.config.siteFileMemory = createSiteFileMemory();
+    for (let index = 0; index < 4; index += 1) assert.equal(await sentFor(false), 1);
+    assert.deepEqual([await sentFor(true), await sentFor(true)], [1, 0], "pages that failed without the memory do not switch it off");
   });
 });
 
