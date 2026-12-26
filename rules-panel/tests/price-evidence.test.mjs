@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { zipSync, strToU8 } from 'fflate';
+import { SaxesParser } from 'saxes';
 import { workbookRows, selectRates, readMarket, readMarketRows, combineEvidence } from '../src/price-evidence.mjs';
+import { loadPriceEvidence } from '../src/price-loader.mjs';
+import { PriceEvidenceReader } from '../server/price-evidence-reader.mjs';
 import { priceFixture } from './price-fixture.mjs';
 const {buildReportData}=createRequire(import.meta.url)('../../src/reportHtml.js');
 
@@ -80,4 +85,137 @@ test('group-specific saved explanation wins, null prices stay null, no recalibra
 test('reject XML entity declarations and missing workbook metadata',()=>{
   assert.throws(()=>workbookRows(zip('<!DOCTYPE x><worksheet/>'),'Sheet1'));
   assert.throws(()=>workbookRows(zipSync({}),'Sheet1'));
+});
+
+// The fast path may only take cells that the XML parser would read the same way.
+// `reference` is the reader without the fast path: the parser sees every cell.
+const book=(sheet,meta='')=>zipSync(Object.fromEntries(Object.entries({
+  'xl/workbook.xml':`<workbook xmlns:r="urn:r">${meta}<sheets><sheet r:id="r1" name="Sheet1"/></sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Target="worksheets/sheet1.xml" Id="r1"/></Relationships>',
+  'xl/sharedStrings.xml':'<x:sst xmlns:x="urn:m"><x:si><x:t>zero</x:t></x:si><x:si><x:r><x:t>Krak</x:t></x:r><x:r><x:t>ów &amp; ok</x:t></x:r></x:si></x:sst>',
+  'xl/worksheets/sheet1.xml':sheet,
+}).map(([key,value])=>[key,strToU8(value)])),{level:0});
+const sheetOf=(rows,p='')=>`<${p}worksheet xmlns${p&&':'+p.slice(0,-1)}="urn:m" xmlns:q="urn:q"><${p}sheetData>${rows}</${p}sheetData></${p}worksheet>`;
+function parsed(xml) {
+  const strings=['zero','Kraków & ok'],rows=[];let row={},ref,type,value='',formula=false,capture=false;
+  const parser=new SaxesParser({xmlns:true});
+  parser.on('doctype',()=>{throw new Error('doctype');});
+  parser.on('text',text=>{if(capture)value+=text;});
+  parser.on('opentag',({local,attributes})=>{
+    if(local==='row')row={};
+    if(local==='c'){ref=attributes.r?.value.replace(/\d/g,'');type=attributes.t?.value;value='';formula=false;}
+    if(local==='f')formula=true;
+    if(local==='v'||local==='t')capture=true;
+  });
+  parser.on('closetag',({local})=>{
+    if(local==='v'||local==='t')capture=false;
+    if(local==='c'&&ref)row[ref]=formula?null:type==='s'?strings[Number(value)]:['inlineStr','str','d'].includes(type)?value:value===''?null:Number(value);
+    if(local==='row')rows.push(row);
+  });
+  parser.write(xml.replace(/^\ufeff/,'')).close();
+  return rows;
+}
+const reference=xml=>{try{return parsed(xml).map(Object.entries);}catch{return 'refused';}};
+const outcome=xml=>{try{return [...workbookRows(book(xml),'Sheet1')].map(Object.entries);}catch{return 'refused';}};
+const plainRows=p=>`<${p}row r="5" spans="1:4" s="3"><${p}c r="A5" s="4" t="s"><${p}v>1</${p}v></${p}c><${p}c r="B5"><${p}v>1.5</${p}v></${p}c><${p}c r="C5" t="n" /></${p}row><${p}row r="6"><${p}c r="D6" t="inlineStr"><${p}is><${p}t xml:space="preserve"> żółć 🚗</${p}t></${p}is></${p}c><${p}c r="E6"></${p}c><${p}c r="AF6" t="b"><${p}v>1</${p}v></${p}c></${p}row><${p}row r="7"/>`;
+test('plain cells keep their exact values for every supported layout and namespace prefix',()=>{
+  const expected=[[['A','Kraków & ok'],['B',1.5],['C',null]],[['D',' żółć 🚗'],['E',null],['AF',1]],[]];
+  for(const p of ['','x:','a.b:']){
+    assert.deepEqual(outcome(sheetOf(plainRows(p),p)),expected,p);
+    assert.deepEqual(reference(sheetOf(plainRows(p),p)),expected,p);
+  }
+  for(const [meta,date1904] of [['',false],['<workbookPr date1904="1"/>',true],["<workbookPr codeName='a' date1904='true'/>",true],['<workbookPr date1904="0"/>',false]])
+    assert.equal(workbookRows(book(sheetOf(plainRows('')),meta),'Sheet1').date1904,date1904);
+});
+test('unusual but valid cells between plain ones are read by the XML parser',()=>{
+  const v=(cell,before='',after='')=>outcome(sheetOf(`<row r="1"><c r="A1"><v>1</v></c>${before}${cell}${after}<c r="C1"><v>3</v></c></row><row r="2"><c r="A2"><v>4</v></c></row>`));
+  const reads=(cell,value,...rest)=>assert.deepEqual(v(cell,...rest),[[['A',1],...(value===undefined?[]:[['B',value]]),['C',3]],[['A',4]]],cell);
+  const inline=text=>`<c r="B1" t="inlineStr"><is>${text}</is></c>`;
+  reads(inline('<t>a &lt; b &amp; &#65;&#x1F697;</t>'),'a < b & A🚗');
+  reads(inline('<r><rPr><b/></rPr><t>rich</t></r><r><t> text</t></r>'),'rich text');
+  reads(inline('<t>a\r\nb\rc</t>'),'a\nb\nc');
+  reads(inline('<t>a > b</t>'),'a > b');
+  reads(inline('<t>a<!-- <c r="Z1"><v>9</v></c> -->b</t>'),'ab');
+  reads(inline('<t>a<![CDATA[</c>]]>b</t>'),'ab'); // CDATA was never captured; unchanged
+  reads('<c r="B1"><f>A1+1</f><v>2</v></c>',null);
+  reads('<c r="B1" t="e"><v>#N/A</v></c>',NaN);
+  reads("<c t='s' s='2' r='B1'><v>1</v></c>",'Kraków & ok');
+  reads('<c r="B1" q:note="a>b" t="str"><v>x</v></c>','x');
+  reads('<c><v>7</v></c>',undefined);
+  reads('<c r="B1"><v>2</v></c>',2,'<!-- <row r="8"> </c> -->\r\n','<?note <row> </c>?>');
+  assert.deepEqual(outcome('\ufeff<?xml version="1.0"?>'+sheetOf('<row r="1" ht="15" customHeight="1"><c r="A1"><v>1</v></c></row>')),[[['A',1]]]);
+  // Legal XML that no spreadsheet program writes: rows and cells in odd places.
+  const same=(xml,expected)=>{assert.deepEqual(outcome(xml),reference(xml),xml);if(expected)assert.deepEqual(outcome(xml),expected,xml);};
+  same(sheetOf('<row><c r="A1"><row><c r="B1"><v>1</v></c></row><v>2</v></c></row>'));
+  same(sheetOf('<row><c r="A1"><v>5<row><c r="B1"><v>1</v></c></row>7</v></c></row>'));
+  same(sheetOf('<row r="1"><c r="A1"><v>1</v></c ><!-- </c><c r="B1"><v>9</v></c> --></row>'),[[['A',1]]]);
+  same(sheetOf('<row r="1"><is><c r="A1" q:n="1"></c></row><row r="2"></is></row>'),'refused');
+  for(const end of ['\u0085','\u2028'])
+    same('<?xml version="1.1"?>'+sheetOf(`<row r="1"><c r="A1" t="str"><v>a${end}b</v></c></row>`),[[['A','a\nb']]]);
+});
+test('damage inside a run of plain cells is refused, never skipped',()=>{
+  const good=sheetOf(plainRows('x:'),'x:');
+  const damaged=(from,to)=>{assert.ok(good.includes(from),from);return good.replace(from,to);};
+  for(const [from,to] of [['1.5</x:v>','1.5'],['1.5','1&5'],['1.5','1&nbsp;5'],['1.5','1\u00015'],['1.5','1\uffff5'],['1.5','1]]>5'],['1.5','1<5'],
+    ['</x:c><x:c r="C5"','<x:c r="C5"'],['</x:c><x:c r="C5"','</x:v><x:c r="C5"'],['</x:row><x:row r="6">','</x:row></x:row><x:row r="6">'],['<x:c r="E6">','<x:c r="E6" r="F6">'],
+    ['<x:c r="E6">','<x:c r="E6"s="1">'],['<x:c r="E6">','<x:c r="E6" u:s="1">'],['<x:c r="E6"></x:c>','<x:c r="E6"></c>'],['<x:c r="E6"></x:c>','<c r="E6"></x:c>'],['<x:c r="E6">','<!DOCTYPE x><x:c r="E6">']])
+    assert.equal(outcome(damaged(from,to)),'refused',to);
+  assert.equal(outcome(sheetOf('<zz:row r="1"><zz:c r="A1"><zz:v>1</zz:v></zz:c></zz:row>')),'refused');
+  assert.equal(outcome(sheetOf('<y:row xmlns:y="urn:m" r="1"><y:c r="A1"><y:v>1</y:v></y:c></y:row><y:row r="2"></y:row>')),'refused');
+  assert.equal(outcome(sheetOf(plainRows('a.b:'),'a.b:').replace('<a.b:c r="E6"></a.b:c>','<aXb:c r="E6"></aXb:c>')),'refused');
+  for(let end=good.indexOf('<x:row');end<good.length;end++)assert.equal(outcome(good.slice(0,end)),'refused',`cut at ${end}`);
+});
+test('every inserted fragment gives the same result with and without the fast path',()=>{
+  const good=sheetOf(plainRows('x:').replace(' żółć 🚗','ż'),'x:');
+  for(const token of ['<','>','"','&','&#65;',']]>','\r','\u0001','\u0085','é','x:','</x:c>','</x:row>','<x:row r="9">','<x:row xmlns:x="urn:o">','<x:f>1</x:f>','<![CDATA[7]]>',' r="Z9"',' t="str"'])
+    for(let at=good.indexOf('<x:row');at<=good.length;at+=1){
+      const sheet=good.slice(0,at)+token+good.slice(at);
+      assert.deepEqual(outcome(sheet),reference(sheet),`${JSON.stringify(token)} at ${at}`);
+    }
+});
+test('multi-byte text and rows across read blocks, and one very long cell, stay intact',()=>{
+  const cells=Array.from({length:9000},(_,i)=>`<row r="${i+1}"><c r="A${i+1}" t="inlineStr"><is><t>ż🚗${i}</t></is></c>${i%700?'':`<c r="B${i+1}" t="str"><v>&amp;${i}</v></c>`}</row>`).join('');
+  const rows=workbookRows(book(sheetOf(cells)),'Sheet1');
+  assert.equal(rows.length,9000);
+  rows.forEach((row,i)=>assert.deepEqual(row,i%700?{A:`ż🚗${i}`}:{A:`ż🚗${i}`,B:`&${i}`}));
+  const long='ż'.repeat(3_000_000);
+  assert.equal(workbookRows(book(sheetOf(`<row r="1"><c r="A1" t="str"><v>${long}</v></c></row>`)),'Sheet1')[0].A===long,true);
+});
+test('oversized archives are refused before the sheet is unpacked',()=>{
+  const many=zipSync(Object.fromEntries(Array.from({length:1001},(_,i)=>[`f${i}`,new Uint8Array(1)])),{level:0});
+  assert.throws(()=>workbookRows(many,'Sheet1'),/zbyt duży/);
+  // A small archive that declares 96 MB + 1 byte in its directory.
+  const big=Buffer.from(book(sheetOf('')));
+  big.writeUInt32LE(96*1024*1024+1,big.lastIndexOf(Buffer.from('PK\x01\x02'))+24);
+  assert.throws(()=>workbookRows(big,'Sheet1'),/zbyt duży/);
+});
+test('report and summary travel as compressible text, workbooks as binary, and hashes match after gzip in transit',async()=>{
+  const digest=async bytes=>Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
+  const rate=value=>book(sheetOf(`<row r="5">${cell('A5','CDMV')}${cell('D5','KRLO')}${cell('G5','2026-11-04')}${cell('H5','2026-12-31')}<c r="K5"><v>${value}</v></c></row>`));
+  const values=['Flex','','74,00 PLN/d','','','MM Cars Rental','','80,00 PLN/d','','','Brak oferty','80,00 PLN/d','','Top 2'];
+  const baseline=rate(65);
+  const files={'rates-updated.xlsx':rate(63),'report.html':strToU8(`<!doctype html><p>Zażółć</p><script type="application/json" id="report-data">${JSON.stringify({scenarios:[{date:'2026-11-04',duration:'3',rows:[['Krakow Airport (KRK)','airport',values,values]]}]})}</script>`)};
+  files['excel-rate-update-summary.json']=strToU8(JSON.stringify({input_workbook_sha256:await digest(baseline),changes:[]}));
+  const manifest={run_id:'123',git_sha:'a'.repeat(40),generated_at:'2026-11-03T12:00:00Z',source_started_at:'2026-11-03T09:00:00Z',start_dates:['2026-11-04'],durations:[3],status:'success',
+    baseline:{workbook_sha256:await digest(baseline)},excel_files:{'rates-updated.xlsx':await digest(files['rates-updated.xlsx'])},report_html_sha256:await digest(files['report.html']),excel_summary_sha256:await digest(files['excel-rate-update-summary.json'])};
+  const upstream=async url=>{const name=new URL(url).pathname.split('/').at(-1);return name==='run-manifest.json'?Response.json(manifest):new Response(files[name]);};
+  const reader=new PriceEvidenceReader(()=>({json:async()=>({locations:[{zones:['KRLO'],scraper_label:'Krakow Airport (KRK)'}]}),baselineBytes:async()=>baseline}),upstream);
+  const types={};
+  // Stands in for Cloudflare: gzips text and JSON on the way out.
+  const server=createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://panel');const input={...Object.fromEntries(url.searchParams),duration:Number(url.searchParams.get('duration'))};
+    const response=await reader.read(input,url.pathname.endsWith('/price-source'));const body=Buffer.from(await response.arrayBuffer());
+    const type=response.headers.get('content-type');const zip=/^(text\/plain|application\/json)/.test(type);
+    if(input.kind)types[input.kind]=[type,response.headers.get('cache-control')];
+    res.writeHead(response.status,{'Content-Type':type,...(zip?{'Content-Encoding':'gzip'}:{})}).end(zip?gzipSync(body):body);
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const result=await loadPriceEvidence({...query,transmission:'automatic',reportRunId:'123',excelRunId:'123'},(url,options)=>fetch(`http://127.0.0.1:${server.address().port}${url}`,options));
+    assert.deepEqual(result.warnings,[]);
+    assert.deepEqual([result.rows[0].baseline,result.rows[0].importRate,result.rows[0].competitor],[65,63,74]);
+  }finally{server.closeAllConnections();server.close();}
+  const cache='private, no-store';
+  assert.deepEqual(types,{workbook:['application/octet-stream',cache],baseline:['application/octet-stream',cache],
+    market:['text/plain; charset=utf-8',cache],summary:['application/json; charset=utf-8',cache]});
 });

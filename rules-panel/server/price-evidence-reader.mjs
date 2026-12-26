@@ -25,7 +25,10 @@ export class PriceEvidenceReader {
    const pinned={json:(path,revision)=>this.locations(repository,path,revision),
     baselineBytes:revision=>repository.baselineBytes(revision),reportHtml:record=>repository.reportHtml(record)};
    const headers={'Cache-Control':'private, no-store'};
-   if(source)return new Response(await loadPriceSource(input,pinned,this.fetcher),{headers:{...headers,'Content-Type':'application/octet-stream'}});
+   // Cloudflare compresses text and JSON on the way to the browser, never octet-stream:
+   // developers.cloudflare.com/speed/optimization/content/compression
+   const type={market:'text/plain; charset=utf-8',summary:'application/json; charset=utf-8'}[input.kind]??'application/octet-stream';
+   if(source)return new Response(await loadPriceSource(input,pinned,this.fetcher),{headers:{...headers,'Content-Type':type}});
    return Response.json(await loadPriceContext(input,pinned,this.fetcher),{headers});
   }catch(error){
    return Response.json({error:error.status?error.message:'Nie można odczytać cen. Odśwież panel lub otwórz Excel.'},{status:error.status??502,headers:{'Cache-Control':'private, no-store'}});

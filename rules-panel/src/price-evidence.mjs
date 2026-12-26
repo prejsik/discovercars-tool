@@ -10,7 +10,7 @@ export const rateBand = duration => bands.find(([low,high])=>duration>=low && du
 // and OpenXML write them. Entities, control characters and line ends that XML
 // normalises do not match on purpose: the parser reads those cells.
 const plainCells = prefix => {
-  const p=prefix&&`${prefix}:`;const text=String.raw`([^<>&\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\ufffe\uffff]*)`;
+  const p=prefix&&`${prefix.replaceAll('.','\\.')}:`;const text=String.raw`([^<>&\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\ufffe\uffff]*)`;
   return new RegExp(String.raw`<${p}c r="([A-Z]+)\d+"(?: s="\d+")?(?: t="(\w+)")? ?(?:/>|>(?:<${p}v>${text}</${p}v>|<${p}is><${p}t(?: xml:space="preserve")?>${text}</${p}t></${p}is>)?</${p}c>)`
     +String.raw`|</${p}row><${p}row(?: r="\d+")?(?: spans="[\d:]+")?(?: s="\d+")?>`,'y');
 };
