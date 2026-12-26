@@ -135,7 +135,8 @@ Stale linki:
 
 - `https://prejsik.github.io/discovercars-tool/latest-full/report.html` - ostatni pelny raport,
 - `https://prejsik.github.io/discovercars-tool/latest-excel/rates-import-ready.xlsx` - najnowszy Excel gotowy do importu,
-- `https://prejsik.github.io/discovercars-tool/latest-excel/rates-updated.xlsx` - pelny raport Excel z arkuszami kontrolnymi.
+- `https://prejsik.github.io/discovercars-tool/latest-excel/rates-updated.xlsx` - pelny raport Excel z arkuszami kontrolnymi,
+- `https://prejsik.github.io/discovercars-tool/latest-excel/panel-zone-rates.zip` - te same wiersze stawek podzielone na oddzialy (`rules-panel/server/zone-rates.mjs`), zeby panel zasad nie pobieral calych Exceli; plik jest opcjonalny, bez niego panel czyta Excele.
 
 Jesli Pages nie byly jeszcze wlaczone, wejdz w `Settings` -> `Pages` i ustaw `Build and deployment` -> `Source` na `GitHub Actions`. Po kolejnym udanym pelnym runie strona glowna pokaze pelny `report.html`.
 

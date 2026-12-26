@@ -922,6 +922,15 @@ jobs:
       - name: Bind report and Excel summary to the publication manifest
         run: node src/reportEvidenceManifest.js output
 
+      # Optional shortcut for the rules panel. Without it the panel reads the workbooks as before.
+      - name: Prepare branch rates for the rules panel
+        if: steps.quality.outputs.status == 'success' || steps.quality.outputs.status == 'degraded'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          npm ci --prefix rules-panel --omit=dev --ignore-scripts --no-audit --no-fund
+          node rules-panel/server/zone-rates.mjs output input/mm-cars-rental-rates-inclusive-fp.xlsx
+
       - name: Upload scraper results
         id: upload
         if: needs.scrape.outputs.should_run == 'true' && always()
@@ -945,6 +954,7 @@ jobs:
             output/quality-alerts.json
             output/scrape-quality.json
             output/run-manifest.json
+            output/panel-zone-rates.zip
             output/report.html
             output/run-log.txt
             output/state.json

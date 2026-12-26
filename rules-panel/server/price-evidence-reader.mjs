@@ -4,7 +4,7 @@ import {PanelError} from './workspace-service.mjs';
 // This reader runs in the existing private Durable Object, not the HTTP CPU budget.
 export class PriceEvidenceReader {
  constructor(createRepository,fetcher=(...args)=>fetch(...args)){
-  this.createRepository=createRepository;this.fetcher=fetcher;this.configs=new Map();
+  this.createRepository=createRepository;this.fetcher=fetcher;this.configs=new Map();this.zoneArchives=new Map();
  }
  async locations(repository,path,revision){
   if(path!=='locations.config.json'||!/^[a-f0-9]{40}$/.test(revision??''))throw new PanelError(502,'Nieprawidłowa wersja konfiguracji lokalizacji.');
@@ -22,7 +22,7 @@ export class PriceEvidenceReader {
  async read(input,source){
   try{
    const repository=this.createRepository();
-   const pinned={json:(path,revision)=>this.locations(repository,path,revision),
+   const pinned={zoneArchives:this.zoneArchives,json:(path,revision)=>this.locations(repository,path,revision),
     baselineBytes:revision=>repository.baselineBytes(revision),reportHtml:record=>repository.reportHtml(record)};
    const headers={'Cache-Control':'private, no-store'};
    // Cloudflare compresses text and JSON on the way to the browser, never octet-stream:
