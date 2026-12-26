@@ -3,6 +3,7 @@ const path = require("path");
 const { loadPricingRules } = require("./pricingRules");
 const { buildPublicResultsPayload } = require("./publicResults");
 const { buildCompletionMessages } = require("./workflowQualityAlerts");
+const { escapeHtml, polishPlural, tableHeader, buildScenarioBody } = require("./reportView");
 
 const MM_CLOSE_PRICE_PER_DAY_THRESHOLD_PLN = 10;
 const PRICING_RULES = loadPricingRules();
@@ -17,6 +18,7 @@ const DAILY_RATE_FORMATTER = new Intl.NumberFormat("pl-PL", {
   maximumFractionDigits: 2
 });
 const DATE_TIME_FORMATTERS = new Map();
+const REPORT_VIEW_SOURCE = fs.readFileSync(path.join(__dirname, "reportView.js"), "utf8").trim();
 const LOGO_DATA_URI = `data:image/svg+xml;base64,${fs.readFileSync(path.join(__dirname, "assets", "mm-cars-rental.svg")).toString("base64")}`;
 
 function normalizeProviderName(value) {
@@ -28,14 +30,6 @@ function normalizeProviderName(value) {
 
 function isMmCarsProvider(value) {
   return normalizeProviderName(value).includes("mm cars rental");
-}
-
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function formatProviderRating(rating) {
@@ -66,18 +60,6 @@ function formatOfferPrice(offer) {
   const divisor = Number.isFinite(rentalDays) && rentalDays > 0 ? rentalDays : 1;
   const dailyRate = DAILY_RATE_FORMATTER.format(Number(offer.total_price) / divisor);
   return `${dailyRate} ${offer.currency || ""}/d`.trim();
-}
-
-function polishPlural(value, one, few, many) {
-  const number = Math.abs(Number(value));
-  if (number === 1) {
-    return one;
-  }
-  const lastDigit = number % 10;
-  const lastTwoDigits = number % 100;
-  return lastDigit >= 2 && lastDigit <= 4 && !(lastTwoDigits >= 12 && lastTwoDigits <= 14)
-    ? few
-    : many;
 }
 
 function formatDaysLabel(value) {
@@ -541,10 +523,20 @@ function buildHtmlReport(payload, options = {}) {
   const maxStartDate = scenarioDates[scenarioDates.length - 1] || "";
   const locations = [...reportData.locations].sort();
   const durations = [...new Set(scenarios.map((scenario) => Number(scenario.duration)).filter(Number.isFinite))].sort((a, b) => a - b);
-  const locationChecks = scenarios.reduce((sum, scenario) => sum + scenario.rows.length, 0);
-  const missingMm = scenarios.reduce((sum, scenario) => sum + scenario.rows.filter((row) => row[2][15] === "missing").length, 0);
+  // The view the page opens with: all cars, airports only. It is written into the file, so it is
+  // readable before the full data arrives, and the page script keeps it instead of rendering it again.
+  const defaultView = scenarios
+    .map((scenario) => ({ scenario, rows: scenario.rows.filter((row) => row[1] === "airport") }))
+    .filter(({ rows }) => rows.length > 0);
+  const firstTables = defaultView.slice(0, INITIAL_SCENARIO_LIMIT);
+  const defaultRows = defaultView.flatMap(({ rows }) => rows);
+  const locationChecks = defaultRows.length;
+  const missingMm = defaultRows.filter((row) => row[3][15] === "missing").length;
+  const defaultStatus = defaultView.length
+    ? `Scenariusze: ${firstTables.length}/${defaultView.length} · pasujące wiersze: ${locationChecks}`
+    : "";
   const errorCount = scenarios.reduce((sum, scenario) => sum + (scenario.errors || []).length, 0);
-  const highTop1Count = scenarios.reduce((sum, scenario) => sum + scenario.rows.filter((row) => row[2][16]).length, 0);
+  const highTop1Count = defaultRows.filter((row) => row[3][16]).length;
   const locationOptions = locations.map((location) => ({ value: location, label: location }));
   const durationOptions = durations.map((duration) => ({ value: String(duration), label: formatDaysLabel(duration) }));
   const mmStateOptions = [
@@ -857,6 +849,7 @@ function buildHtmlReport(payload, options = {}) {
     .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
     .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
 
+    body[data-pending-view] :is(.summary, #report-results) { visibility:hidden; }
     .scenario-heading th { text-align:left; background:#f1f2f2; padding:6px; border-top:1px solid var(--line); }
     .scenario:first-of-type .scenario-heading th { border-top:0; }
     .scenario-heading h2 { display:flex; align-items:baseline; gap:10px; margin:0; font-size:13px; font-weight:400; color:var(--muted); }
@@ -1083,8 +1076,8 @@ function buildHtmlReport(payload, options = {}) {
   ${buildQualityBanner(options.quality)}
   <div class="summary" role="region" aria-label="Podsumowanie bieżącego widoku">
     <span class="summary-label" id="summary-view">Wszystkie auta · Lotniska</span>
-    <span><strong id="summary-scenarios">${scenarios.length}</strong> <span id="summary-scenarios-label">scenariuszy</span></span>
-    <span><strong id="summary-checks">${locationChecks}</strong> <span id="summary-checks-label">sprawdzeń lokalizacji</span></span>
+    <span><strong id="summary-scenarios">${defaultView.length}</strong> <span id="summary-scenarios-label">${polishPlural(defaultView.length, "scenariusz", "scenariusze", "scenariuszy")}</span></span>
+    <span><strong id="summary-checks">${locationChecks}</strong> <span id="summary-checks-label">${polishPlural(locationChecks, "sprawdzenie", "sprawdzenia", "sprawdzeń")} lokalizacji</span></span>
     <span><strong id="summary-missing">${missingMm}</strong> bez MM Cars Rental</span>
     <span><strong>${errorCount}</strong> ${polishPlural(errorCount, "błąd", "błędy", "błędów")} w całym raporcie</span>
     <span><strong id="summary-high">${highTop1Count}</strong> ze stawką Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</span>
@@ -1108,7 +1101,7 @@ function buildHtmlReport(payload, options = {}) {
   <div class="view-feedback t-toast" id="view-feedback" role="status" aria-live="polite"></div>
   <div class="copy-fallback" id="copy-fallback" hidden><label>Link do widoku<input id="view-link" type="url" readonly></label></div>
   <div class="results-bar">
-  <div class="results-status" id="results-status" role="status" aria-live="polite"></div>
+  <div class="results-status" id="results-status" role="status" aria-live="polite">${defaultStatus}</div>
   <details class="legend-panel" id="legend">
     <summary>Legenda oznaczeń</summary>
     <ul class="legend" aria-label="Znaczenie oznaczeń">
@@ -1120,13 +1113,24 @@ function buildHtmlReport(payload, options = {}) {
       <li title="Stawka Top1 przekracza ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d"><b class="top1-high">Top1 &gt; ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/d</b></li>
     </ul>
   </details>
+  <script>
+    // Settle the layout before the first tables are painted. A link with filters waits for its own view.
+    document.getElementById("legend").open = !matchMedia("(max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px)").matches;
+    document.getElementById("report-filters").hidden = !document.getElementById("legend").open;
+    if (location.search) {
+      document.body.dataset.pendingView = "";
+      document.getElementById("results-status").textContent = "";
+    }
+  </script>
   </div>
   <div class="empty-state" id="empty-state" hidden role="region" aria-label="Wyniki filtrowania"><p id="empty-message">Brak wyników dla wybranych filtrów.</p><button type="button" id="empty-reset">Wyczyść filtry</button></div>
-  <main id="report-results"></main>
+  <main id="report-results">${firstTables.length ? `${tableHeader}${firstTables.map((item) => buildScenarioBody(item, "all")).join("")}</table>` : ""}</main>
   <div class="report-actions"><button id="load-more" type="button" hidden>Pokaż kolejne</button></div>
-  <script type="application/json" id="report-data">${serializeInlineJson(reportData)}</script>
   <script>
-    const reportData = JSON.parse(document.getElementById("report-data").textContent);
+    ${REPORT_VIEW_SOURCE}
+
+    // This script stands before the data, so the controls respond while the data still loads.
+    let reportData = null;
     const transmissionControl = document.getElementById("filter-transmission");
     const locationTypeControl = document.getElementById("filter-location-type");
     const dateFromControl = document.getElementById("filter-date-from");
@@ -1160,117 +1164,9 @@ function buildHtmlReport(payload, options = {}) {
     let matchingScenariosCache = [];
     let matchingRowsCache = 0;
     let renderedScenarioCount = 0;
+    let firstTablesUntouched = reportResults.childElementCount > 0;
+    if (firstTablesUntouched) headerObserver?.observe(reportResults.querySelector("thead"));
     let feedbackTimer;
-
-    function polishPlural(value, one, few, many) {
-      const number = Math.abs(Number(value));
-      if (number === 1) return one;
-      const lastDigit = number % 10;
-      const lastTwoDigits = number % 100;
-      return lastDigit >= 2 && lastDigit <= 4 && !(lastTwoDigits >= 12 && lastTwoDigits <= 14) ? few : many;
-    }
-
-    function escapeHtml(value) {
-      return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function statusTitleForClass(className) {
-      const classes = String(className || "").split(/\\s+/);
-      if (classes.includes("mm-top1-gap-30")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o co najmniej 30 PLN/d.";
-      if (classes.includes("mm-top1-gap-20")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o 20-29,99 PLN/d.";
-      if (classes.includes("mm-top1-gap")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o 10-19,99 PLN/d.";
-      if (classes.includes("mm-close")) return "MM Cars Rental jest do 10 PLN/d od wyższej pozycji.";
-      if (classes.includes("mm")) return "Oferta MM Cars Rental.";
-      return "";
-    }
-
-    function viewSpan(mode, content, className = "", title = "") {
-      const classes = ["offer-view", "offer-view-" + mode, className].filter(Boolean).join(" ");
-      const resolvedTitle = title || statusTitleForClass(className);
-      const safeContent = escapeHtml(content);
-      const titleAttributes = resolvedTitle
-        ? ' title="' + escapeHtml(resolvedTitle) + '" aria-label="' + safeContent + ". " + escapeHtml(resolvedTitle) + '"'
-        : "";
-      // Column headers already name the unit; other currencies stay visible.
-      const visibleContent = safeContent.replace(/ PLN\\/d$/, '<span class="unit"> PLN/d</span>');
-      return '<span class="' + classes + '"' + titleAttributes + ">" + visibleContent + "</span>";
-    }
-
-    function viewCell(mode, content, className = "", title = "", cellClass = "") {
-      return '<td class="view-cell ' + cellClass + '">'
-        + viewSpan(mode, content, className, title)
-        + "</td>";
-    }
-
-    // Compare the displayed daily PLN amounts in grosze. Other currencies
-    // and missing quotes are not comparable. The embedded report stays unchanged.
-    function gapCell(view) {
-      function grosze(text) {
-        const match = String(text).replace(/\\s/g, "").match(/^(\\d+),(\\d{2})PLN\\/d$/);
-        return match ? Number(match[1] + match[2]) : null;
-      }
-      const mm = grosze(view[11]);
-      // buildReportView already marks MM in the class field after each name.
-      const others = [0,5,8]
-        .filter(name => view[name] && !view[name + 1])
-        .map(name => grosze(view[name + 2])).filter(value => value > 0);
-      if (!(mm > 0) || !others.length) return '<td class="gap muted">—</td>';
-      const gap = mm - Math.min(...others);
-      // Same thresholds as the rules panel: +/-5 PLN stays neutral, stronger from 20 and 40 PLN.
-      const size = Math.abs(gap) <= 500 ? 0 : Math.abs(gap) < 2000 ? 1 : Math.abs(gap) < 4000 ? 2 : 3;
-      const tone = size ? (gap > 0 ? "positive-gap" : "negative-gap") + " gap-" + size : "";
-      const value = (gap / 100).toLocaleString("pl-PL", {signDisplay:"exceptZero",minimumFractionDigits:2,maximumFractionDigits:2});
-      return '<td class="gap ' + tone + '"><span class="' + tone + '">' + value + '</span></td>';
-    }
-
-    function buildRow(row, index) {
-      const automatic = row[2];
-      const all = row[3];
-      const mode = transmissionControl.value;
-      const view = mode === "all" ? all : automatic;
-      return '<tr class="' + (index % 2 === 0 ? "even" : "odd")
-        + '" data-location="' + escapeHtml(row[0])
-        + '" data-location-type="' + row[1]
-        + '" data-mm-state-automatic="' + automatic[15]
-        + '" data-mm-state-all="' + all[15]
-        + '" data-top1-high-automatic="' + automatic[16]
-        + '" data-top1-high-all="' + all[16] + '">'
-        + '<td class="location">' + escapeHtml(row[0]) + "</td>"
-        + viewCell(mode, view[11], view[12], "", view[12])
-        + viewCell(mode, view[13], view[15] === "missing" ? "muted" : "rank-cell")
-        + viewCell(mode, view[14], view[15] === "missing" ? "muted" : "count-cell")
-        + gapCell(view)
-        + viewCell(mode, view[0], view[1])
-        + viewCell(mode, view[2], view[3], view[4])
-        + viewCell(mode, view[5], view[6] || (view[5] === "Brak oferty" ? "muted" : ""))
-        + viewCell(mode, view[7], view[7] === "Brak oferty" ? "muted" : "")
-        + viewCell(mode, view[8], view[9] || (view[8] === "Brak oferty" ? "muted" : ""))
-        + viewCell(mode, view[10], view[10] === "Brak oferty" ? "muted" : "")
-        + "</tr>";
-    }
-
-    function buildErrors(errors) {
-      if (!Array.isArray(errors) || !errors.length) return "";
-      const items = errors.map((error) => '<li><strong>' + escapeHtml(error.location || "Nieznana lokalizacja") + ":</strong> " + escapeHtml(error.error || error.message || error) + "</li>").join("");
-      return '<details class="errors"><summary>Błędy (' + errors.length + ")</summary><ul>" + items + "</ul></details>";
-    }
-
-    const tableHeader = '<table aria-label="Porównanie cen: wszystkie wybrane scenariusze"><colgroup><col class="col-location"><col class="col-mm-rate"><col class="col-rank"><col class="col-count"><col class="col-gap"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"><col class="col-company"><col class="col-rate"></colgroup>'
-        + '<thead><tr><th scope="col">Lokalizacja</th><th scope="col">MM PLN/d</th><th scope="col">Pozycja MM</th><th scope="col" title="Liczba pojedynczych ofert tańszych od oferty MM Cars Rental">Tańsze oferty</th><th scope="col" title="MM minus najtańszy konkurent w PLN za dobę. Bez tła: różnica do 5 PLN; mocniejszy kolor od 20 i 40 PLN.">MM − konk.</th><th scope="col">Top 1 firma</th><th scope="col">Top 1 PLN/d</th><th scope="col">Top 2 firma</th><th scope="col">Top 2 PLN/d</th><th scope="col">Top 3 firma</th><th scope="col">Top 3 PLN/d</th></tr></thead>';
-
-    function buildScenarioBody(scenario, rows) {
-      const [period, days = ""] = scenario.title.split(" · ");
-      const errors = buildErrors(scenario.errors);
-      return '<tbody class="scenario" style="--scenario-row-count: ' + rows.length + '" data-date="' + escapeHtml(scenario.date) + '" data-duration="' + escapeHtml(scenario.duration) + '">'
-        + '<tr class="scenario-heading"><th scope="rowgroup" colspan="11"><h2>' + (days ? "<strong>" + escapeHtml(days) + "</strong> " : "") + "<span>" + escapeHtml(period) + "</span></h2></th></tr>"
-        + rows.map(buildRow).join("")
-        + (errors ? '<tr class="scenario-errors"><td colspan="11">' + errors + '</td></tr>' : '')
-        + '</tbody>';
-    }
 
     function activeFilterSuffix() {
       const count = Number(transmissionControl.value !== "all")
@@ -1279,6 +1175,10 @@ function buildHtmlReport(payload, options = {}) {
       if (!count) return "";
       const noun = count === 1 ? "filtr" : count < 5 ? "filtry" : "filtrów";
       return " · " + count + " " + noun;
+    }
+
+    function isDefaultView() {
+      return locationTypeControl.value === "airport" && !activeFilterSuffix();
     }
 
     function updateCompactFilterToggle(collapsed = toolbar.hidden) {
@@ -1353,16 +1253,17 @@ function buildHtmlReport(payload, options = {}) {
       const startIndex = append ? renderedScenarioCount : 0;
       const html = matchingScenariosCache
         .slice(startIndex, shownSections)
-        .map(({ scenario, rows }) => buildScenarioBody(scenario, rows))
+        .map((item) => buildScenarioBody(item, transmissionControl.value))
         .join("");
       if (append) {
         reportResults.querySelector("table").insertAdjacentHTML("beforeend", html);
-      } else {
+      } else if (!firstTablesUntouched || !isDefaultView()) {
         const previousHead = reportResults.querySelector("thead");
         if (previousHead) headerObserver?.unobserve(previousHead);
         reportResults.innerHTML = html ? tableHeader + html + "</table>" : "";
         if (html) headerObserver?.observe(reportResults.querySelector("thead"));
       }
+      firstTablesUntouched = false;
       renderedScenarioCount = shownSections;
       emptyState.hidden = matchingScenariosCache.length > 0;
       document.getElementById("empty-message").textContent = dateError.hidden
@@ -1393,9 +1294,15 @@ function buildHtmlReport(payload, options = {}) {
       return !message;
     }
 
-    function applyFilters(resetLimit = true) {
+    function applyFilters(resetLimit = true, keepFeedback = false) {
       if (resetLimit) {
         visibleScenarioLimit = scenarioPageSize;
+      }
+      if (!keepFeedback) {
+        copyFallback.hidden = true;
+        viewFeedback.textContent = "";
+        clearTimeout(feedbackTimer);
+        viewFeedback.classList.remove("is-open");
       }
       const offerView = transmissionControl.value;
       const locationType = locationTypeControl.value;
@@ -1408,6 +1315,14 @@ function buildHtmlReport(payload, options = {}) {
       const selectedStates = selectedValues(multiControls[2]);
       const selectedTop1States = selectedValues(multiControls[3]);
       multiControls.forEach(updateMultiSummary);
+      document.body.toggleAttribute("data-pending-view", !reportData && !isDefaultView());
+      if (!reportData) {
+        resultsStatus.textContent = isDefaultView() ? ${JSON.stringify(defaultStatus)}
+          : "Filtry zadziałają, gdy raport wczyta się do końca.";
+        updateCompactFilterToggle(toolbar.hidden);
+        updateShareableUrl();
+        return;
+      }
 
       const matchingScenarios = [];
       let matchingRows = 0;
@@ -1450,10 +1365,6 @@ function buildHtmlReport(payload, options = {}) {
       document.getElementById("summary-checks-label").textContent = polishPlural(matchingRows, "sprawdzenie", "sprawdzenia", "sprawdzeń") + " lokalizacji";
       document.getElementById("summary-missing").textContent = missingCount;
       document.getElementById("summary-high").textContent = highCount;
-      copyFallback.hidden = true;
-      viewFeedback.textContent = "";
-      clearTimeout(feedbackTimer);
-      viewFeedback.classList.remove("is-open");
       renderedScenarioCount = 0;
       renderScenarioPage(false);
       updateCompactFilterToggle(toolbar.hidden);
@@ -1562,7 +1473,12 @@ function buildHtmlReport(payload, options = {}) {
     compactViewport.addEventListener("change", syncCompactLayout);
     restoreFiltersFromUrl();
     syncCompactLayout();
+    document.addEventListener("DOMContentLoaded", () => {
+      reportData = JSON.parse(document.getElementById("report-data").textContent);
+      applyFilters(false, true);
+    });
   </script>
+  <script type="application/json" id="report-data">${serializeInlineJson(reportData)}</script>
 </body>
 </html>`;
 }

@@ -2,9 +2,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const http = require("node:http");
 const { pathToFileURL } = require("node:url");
 const { chromium } = require("playwright");
-const { buildHtmlReport } = require("../src/reportHtml");
+const { buildHtmlReport, buildReportData } = require("../src/reportHtml");
 
 function addDays(isoDate, days) {
   const date = new Date(`${isoDate}T09:00:00.000Z`);
@@ -54,11 +55,171 @@ function buildFixture() {
   };
 }
 
+const DATA_TAG = '<script type="application/json" id="report-data">';
+const resultsHtml = (page) => page.locator("#report-results").evaluate((element) => element.innerHTML);
+const resultsVisible = (page) => page.locator("#report-results").evaluate((element) => getComputedStyle(element).visibility === "visible");
+
+// Sends the page up to the middle of the embedded data and holds the rest until finish() or drop().
+async function openHalfLoaded(browser, html, query = "", options = {}) {
+  const bytes = Buffer.from(html);
+  const half = bytes.indexOf(DATA_TAG) + 2000;
+  let response;
+  const server = http.createServer((request, reply) => {
+    response = reply;
+    reply.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": bytes.length });
+    reply.write(bytes.subarray(0, half));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...options });
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/report.html${query}`, { waitUntil: "commit" });
+  await page.waitForFunction(() => document.getElementById("report-data"));
+  const settled = () => page.waitForFunction(() => document.readyState !== "loading");
+  return {
+    page,
+    finish: async () => { response.end(bytes.subarray(half)); await settled(); },
+    drop: () => new Promise((resolve) => { page.once("requestfailed", resolve); response.socket.destroy(); }),
+    close: async () => { await page.close(); server.closeAllConnections(); server.close(); }
+  };
+}
+
+async function testFirstTables(browser) {
+  const html = buildHtmlReport(buildFixture());
+  const transmission = "#filter-transmission";
+
+  // The rows written by Node are exactly what the browser renders, whatever its language and time zone.
+  for (const options of [{ locale: "pl-PL", timezoneId: "Europe/Warsaw" }, { locale: "en-US", timezoneId: "America/Los_Angeles" }]) {
+    const wide = buildFixture();
+    wide.scenarios.forEach((scenario, index) => {
+      // Differences from -20 000 to +20 000 PLN: thousands separators, signs and zero.
+      const offers = scenario.offer_views_by_location[wide.locations[0]].all.top_3;
+      offers[0].total_price = (20000 + [0, 1, 999.99, 1000, 9999.99, 10000, 20000][index % 7] * (index % 2 ? 1 : -1)) * scenario.rental_days || 1;
+      scenario.offer_views_by_location[wide.locations[0]].all.mm_cars_rental = { ...offers[2], total_price: 20000 * scenario.rental_days };
+      offers.length = 1;
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...options });
+    await page.setContent(buildHtmlReport(wide));
+    const written = await resultsHtml(page);
+    assert.ok(new Set(await page.locator("td.gap").allTextContents()).size > 5);
+    await page.selectOption(transmission, "automatic");
+    await page.selectOption(transmission, "all");
+    assert.equal(await resultsHtml(page), written, `Different first tables in ${options.locale}`);
+    await page.close();
+  }
+
+  // Default view: readable before the data arrives, and the page script leaves it alone.
+  let half = await openHalfLoaded(browser, html);
+  assert.equal(await half.page.locator(".scenario").count(), 20);
+  assert.equal(await resultsVisible(half.page), true);
+  const before = await half.page.locator("body").evaluate((body) => {
+    window.firstScenario = document.querySelector(".scenario");
+    scrollTo(0, 300);
+    document.querySelector("#filter-duration > summary").focus();
+    return [document.querySelector(".summary").innerText, document.getElementById("results-status").innerText, scrollY];
+  });
+  await half.finish();
+  assert.equal(await half.page.locator("#load-more").isVisible(), true);
+  assert.deepEqual(await half.page.evaluate(() => [document.querySelector(".summary").innerText, document.getElementById("results-status").innerText, scrollY]), before);
+  assert.equal(await half.page.evaluate(() => window.firstScenario === document.querySelector(".scenario")), true, "First tables were rendered again");
+  assert.equal(await half.page.evaluate(() => document.activeElement === document.querySelector("#filter-duration > summary")), true);
+  assert.deepEqual(half.page.errors, []);
+  await half.close();
+
+  // A filter used too early is kept, never shown over the wrong tables, and applied when the data arrives.
+  half = await openHalfLoaded(browser, html);
+  await half.page.locator("#filter-duration > summary").click();
+  await half.page.locator("#filter-duration input[value='5']").check();
+  assert.equal(await resultsVisible(half.page), false);
+  assert.match(await half.page.locator("#results-status").innerText(), /gdy raport wczyta się do końca/);
+  await half.page.locator("#filter-duration input[value='5']").uncheck();
+  assert.equal(await resultsVisible(half.page), true);
+  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 20\/30/);
+  await half.page.locator("#filter-duration input[value='5']").check();
+  await half.finish();
+  assert.equal(await resultsVisible(half.page), true);
+  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 10\/10/);
+  assert.deepEqual(await half.page.locator(".scenario").evaluateAll((items) => [...new Set(items.map((item) => item.dataset.duration))]), ["5"]);
+  assert.equal(await half.page.evaluate(() => document.activeElement.value), "5");
+  assert.deepEqual(half.page.errors, []);
+  await half.close();
+
+  // A link with filters never shows the default view; a link without report filters does.
+  half = await openHalfLoaded(browser, html, "?view=automatic&days=5");
+  assert.equal(await resultsVisible(half.page), false);
+  assert.equal(await half.page.locator(transmission).inputValue(), "automatic");
+  await half.finish();
+  assert.equal(await resultsVisible(half.page), true);
+  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 10\/10/);
+  assert.equal(await half.page.locator(".offer-view-all").count(), 0);
+  await half.close();
+  half = await openHalfLoaded(browser, html, "?runId=1");
+  assert.equal(await resultsVisible(half.page), true);
+  await half.close();
+
+  // Connection lost: the first tables stay, and a filter says what it waits for until it is cleared.
+  half = await openHalfLoaded(browser, html);
+  await half.drop();
+  assert.equal(await resultsVisible(half.page), true);
+  assert.equal(await half.page.locator(".scenario").count(), 20);
+  await half.page.selectOption(transmission, "automatic");
+  assert.equal(await resultsVisible(half.page), false);
+  assert.match(await half.page.locator("#results-status").innerText(), /gdy raport wczyta się do końca/);
+  await half.page.locator("#reset-filters").click();
+  assert.equal(await resultsVisible(half.page), true);
+  assert.deepEqual(half.page.errors, []);
+  await half.close();
+
+  // Without JavaScript the first tables are readable too.
+  const plain = await browser.newPage({ javaScriptEnabled: false });
+  await plain.goto(`data:text/html;base64,${Buffer.from(html).toString("base64")}`);
+  assert.match(await plain.locator("#report-results").innerText(), /Manual Competitor/);
+  await plain.close();
+
+  // Names come from a third party: they are text in the first tables, as in tables rendered later.
+  const hostileName = `</script><img src=x onerror="window.hacked=1"> 'A' & "B" <!--`;
+  const hostile = buildFixture();
+  const hostileLocation = `${hostileName} Airport (WAW)`;
+  hostile.locations[0] = hostileLocation;
+  for (const scenario of hostile.scenarios) {
+    for (const key of ["offer_views_by_location", "top_3_plus_mm_by_location"]) {
+      scenario[key] = Object.fromEntries(Object.entries(scenario[key]).map(([name, value], index) => [index ? name : hostileLocation, value]));
+    }
+    scenario.offer_views_by_location[hostileLocation].all.top_3[0].provider_name = hostileName;
+    scenario.errors = [{ location: hostileLocation, error: hostileName }];
+  }
+  const hostileHtml = buildHtmlReport(hostile);
+  assert.deepEqual(JSON.parse(hostileHtml.split(DATA_TAG)[1].split("</script>")[0]), buildReportData(hostile));
+  const page = await browser.newPage();
+  await page.setContent(hostileHtml);
+  const written = await resultsHtml(page);
+  assert.match(written, /&lt;\/script&gt;&lt;img/);
+  assert.equal(await page.locator("img:not(h1 img)").count(), 0);
+  assert.ok((await page.locator("tr[data-location]").first().textContent()).includes(hostileName));
+  assert.equal(await page.locator("tr[data-location]").first().getAttribute("data-location"), hostileLocation);
+  await page.selectOption(transmission, "automatic");
+  await page.selectOption(transmission, "all");
+  assert.equal(await resultsHtml(page), written);
+  assert.equal(await page.evaluate(() => window.hacked), undefined);
+  await page.close();
+
+  // The rules panel rewrites these exact lines so that filters live in its own address.
+  const { protectedReportHtml } = await import("../rules-panel/server/report-viewer.mjs");
+  const panel = await openHalfLoaded(browser, Buffer.from(protectedReportHtml(Buffer.from(html))).toString(), "?runId=1#view=automatic");
+  assert.equal(await resultsVisible(panel.page), false);
+  await panel.finish();
+  assert.match(panel.page.url(), /\?runId=1#view=automatic$/);
+  assert.equal(await panel.page.locator(".offer-view-all").count(), 0);
+  await panel.page.selectOption("#filter-location-type", "all");
+  assert.match(panel.page.url(), /\?runId=1#view=automatic&branches=all$/);
+  await panel.close();
+}
+
 async function run() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-report-ui-"));
   const reportPath = path.join(tempDir, "report.html");
   const html = buildHtmlReport(buildFixture());
-  assert.match(html, /<main id="report-results"><\/main>/);
   assert.match(html, /<script type="application\/json" id="report-data">/);
   assert.doesNotMatch(html, /technical-source|source_url/);
   const withoutMm = buildFixture();
@@ -77,6 +238,7 @@ async function run() {
   });
 
   try {
+    await testFirstTables(browser);
     await page.goto(pathToFileURL(reportPath).href);
 
     assert.equal(await page.locator(".scenario:visible").count(), 20);
