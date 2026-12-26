@@ -266,6 +266,25 @@ def test_preserved_source_ranges():
         }, "floor audit includes the entire corrected interval")
         assert len(holiday_output) < 10, "holiday rules split only their boundaries"
 
+        def run_all_classes(name: str, *bands: dict) -> tuple:
+            pricing.write_text(json.dumps({"pricing": {"mandatoryGroupFloorsPlnDay": {"*": list(bands)}}}), encoding="utf-8")
+            return (*run([], name), get_floor_legend_text(config))
+
+        # The rules panel saves a floor for every class ("*") without dates; the workbook must still be created.
+        undated = {"minDays": 1, "maxDays": 35, "minimumRatePlnDay": 210}
+        _, all_classes_output, legend = run_all_classes("all-classes", undated)
+        for day, expected in ((date(2026, 12, 14), 210), (date(2026, 12, 20), 150), (date(2027, 2, 1), 210)):
+            matching = [row for row in all_classes_output if parse_date_value(row[6]) <= day <= parse_date_value(row[7])]
+            assert_equal([row[9] for row in matching], [expected], f"undated floor for every class on {day}")
+        assert "bezterminowo, najem 1-35 dni: 210 PLN/dobe. Takze klasy wykluczone; chronione daty bez zmian" in legend, legend
+        dated = {**undated, "start_date": "2026-12-15", "end_date": "2027-01-05", "override_protected_dates": True}
+        legend = run_all_classes("all-classes-dated", dated)[2]
+        assert ("2026-12-15-2027-01-05 (daty wlacznie), najem 1-35 dni: 210 PLN/dobe. "
+                "Takze klasy wykluczone i chronione daty; podnosimy tylko nizsze stawki.") in legend, legend
+        legend = run_all_classes("all-classes-mixed", {**dated, "maxDays": 7}, {**undated, "minDays": 8})[2]
+        assert "najem 1-7 dni: 210 PLN/dobe (takze chronione daty), bezterminowo, najem 8-35 dni" in legend, legend
+        assert "pozostale chronione daty bez zmian" in legend, legend
+
         pricing.write_text(json.dumps({"pricing": {}}), encoding="utf-8")
         config["protected_rate_periods"] = [{"start_date": "2026-10-31", "end_date": "2026-11-01"}]
         rows[:] = [["CDMV", None, None, "WALO", "01-01-26", "03-11-26", "25-10-26", "03-11-26", *([150] * 6)]]

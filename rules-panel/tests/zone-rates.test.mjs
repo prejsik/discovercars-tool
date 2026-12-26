@@ -17,7 +17,7 @@ const book=(rates,reviews)=>zipSync(Object.fromEntries(Object.entries({
   'xl/workbook.xml':`<workbook xmlns:r="urn:r"><sheets><sheet name="Sheet1" r:id="r1"/>${reviews?'<sheet name="Recommendations Review" r:id="r2"/>':''}</sheets></workbook>`,
   'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Target="worksheets/sheet2.xml"/></Relationships>',
   'xl/worksheets/sheet1.xml':sheet(rates),...(reviews?{'xl/worksheets/sheet2.xml':sheet(reviews)}:{}),
-}).map(([name,text])=>[name,strToU8(text)])));
+}).map(([name,text])=>[name,strToU8(text)])),{mtime:new Date('2000-01-01T00:00:00Z')}); // same bytes in every setup, whatever the clock says
 const rate=(group,zone,start,end,value)=>({A:group,D:zone,G:start,H:end,J:value,K:value+1,L:value+2,M:value+3,N:value+4});
 const tariff=(shift)=>[{A:'Klasa',D:'Zone'},
   rate('CDMV','KRLO','2026-11-04','2026-11-04',60+shift),rate('CDMV','WALO','2026-11-04','2026-11-05',70+shift),

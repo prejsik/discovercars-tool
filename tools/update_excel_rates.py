@@ -2035,10 +2035,17 @@ def get_floor_legend_text(config: dict[str, Any]) -> str:
         )
     for group, bands in get_mandatory_group_floors(config).items():
         if group == "*":
+            overrides = {bool(band.get("override_protected_dates")) for band in bands}
             parts.append("Obowiazkowe minimum dla wszystkich klas i lokalizacji: " + ", ".join(
-                f"{band['start_date']}-{band['end_date']} (daty wlacznie), najem {band['minDays']}-{band['maxDays']} dni: "
-                f"{format_rate_for_comment(band['minimumRatePlnDay'])} PLN/dobe" for band in bands)
-                + ". Takze klasy wykluczone i chronione daty; podnosimy tylko nizsze stawki. "
+                (f"{band['start_date']}-{band['end_date']} (daty wlacznie)" if band.get("start_date") else "bezterminowo")
+                + f", najem {band['minDays']}-{band['maxDays']} dni: "
+                f"{format_rate_for_comment(band['minimumRatePlnDay'])} PLN/dobe"
+                + (" (takze chronione daty)" if len(overrides) > 1 and band.get("override_protected_dates") else "")
+                for band in bands)
+                + (". Takze klasy wykluczone i chronione daty; " if overrides == {True}
+                   else ". Takze klasy wykluczone; pozostale chronione daty bez zmian; " if True in overrides
+                   else ". Takze klasy wykluczone; chronione daty bez zmian; ")
+                + "podnosimy tylko nizsze stawki. "
                 "Wyzsze stawki i wyzsze aktywne minima pozostaja bez zmian.")
             continue
         amounts = ", ".join(f"{band['minDays']}-{band['maxDays']}: {format_rate_for_comment(band['minimumRatePlnDay'])} PLN"
