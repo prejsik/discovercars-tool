@@ -5,7 +5,7 @@ Ten plik czytają oba narzędzia; `CLAUDE.md` tylko go importuje. Repozytorium j
 ## Folder i zakres
 
 - Jedyny folder roboczy tego repo to `discovercars-tool`. Folder `Scrapper` obok to stara kopia z sierpnia 2026 z niezapisanymi resztkami: kod rozwijaj i commituj tylko tutaj.
-- `src/rentcars/`, `RENTCARS_README.md` i workflow „RentCars manual run” to kopia RentCars z czerwca 2026. Aktualny RentCars jest w repo `prejsik/MMSL-Scrapper-Rentcars`.
+- RentCars jest w repo `prejsik/MMSL-Scrapper-Rentcars`. Starą kopię z czerwca 2026 usunięto stąd 26.12.2026 (zostaje w historii Git).
 - Działanie i polityka cen: `README.md` i `DISCOVERCARS_README.md`. Panel zasad (Cloudflare Worker): `rules-panel/`.
 
 ## Pliki importowe DiscoverCars
