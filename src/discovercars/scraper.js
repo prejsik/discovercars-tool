@@ -56,6 +56,78 @@ const SHARED_API_DOM_DRIFT_STATE = {
   by_location: {}
 };
 
+// Next.js names these files after their content, so a changed file always has a new address.
+const VERSIONED_SITE_FILE = /^\/_next\/static\/chunks\/(?:turbopack-)?[0-9a-z_~.-]{13}\.(?:js|css)$/;
+
+// Request interception turns the browser cache off, so every price page would download the same site files again.
+// A file is reused only after the page that downloaded it gave a confirmed read; everything else goes to the network.
+function createSiteFileMemory({ maxBytes = 16 * 1024 * 1024, maxFailures = 3 } = {}) {
+  const files = new Map();
+  let storedBytes = 0;
+  // Unconfirmed reads in a row among pages that used this memory; at the limit it stays off until the end of the run.
+  let failures = 0;
+
+  return {
+    openPage(context, baseUrl) {
+      if (failures >= maxFailures) return null;
+      const { origin } = new URL(baseUrl);
+      const downloaded = new Map();
+      let usedMemory = false;
+
+      // Unlike "response", "requestfinished" never fires for a download that broke off.
+      context.on("requestfinished", async (request) => {
+        try {
+          const url = new URL(request.url());
+          if (request.method() !== "GET" || url.origin !== origin || url.search || !VERSIONED_SITE_FILE.test(url.pathname)
+            || files.has(url.href)) return;
+          const response = await request.response();
+          const { "content-encoding": _encoding, "content-length": length, "transfer-encoding": chunked, ...headers } = await response.allHeaders();
+          const [, maxAge] = /^(?:public, *)?max-age=(\d+)(?:, *immutable)?$/.exec(headers["cache-control"]) || [];
+          if (response.status() !== 200 || !(Number(maxAge) >= 31_536_000) || headers["set-cookie"]
+            || !/^(?:accept-encoding)?$/i.test(headers.vary || "") || !/^(?:application|text)\/(?:javascript|css)\b/.test(headers["content-type"])) return;
+          // Without a declared end, HTTP/1 cannot tell a complete file from a cut one.
+          if (!length && !chunked && /^http\/1/i.test(await response.httpVersion())) return;
+          const body = await response.body();
+          if (body.length) downloaded.set(url.href, { status: 200, headers, body });
+        } catch {
+          // The page closed before the file was read; the next page downloads it.
+        }
+      });
+
+      return {
+        // False means: ask the network as usual.
+        async answer(route) {
+          try {
+            const request = route.request();
+            const file = request.method() === "GET" && files.get(request.url());
+            if (!file) return false;
+            usedMemory = true;
+            await route.fulfill(file);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        finish(readConfirmed) {
+          if (!readConfirmed) {
+            files.clear();
+            storedBytes = 0;
+            if (usedMemory) failures += 1;
+            return;
+          }
+          if (failures >= maxFailures) return;
+          if (usedMemory) failures = 0;
+          for (const [address, file] of downloaded) {
+            if (files.has(address) || storedBytes + file.body.length > maxBytes) continue;
+            files.set(address, file);
+            storedBytes += file.body.length;
+          }
+        }
+      };
+    }
+  };
+}
+
 function createSharedBrowserProvider(launchBrowser = (options) => chromium.launch(options)) {
   let browserPromise = null;
   const provider = {
@@ -400,13 +472,15 @@ class DiscoverCarsScraper {
     const readOptions = { domOnly, requiredProviders, domEvidence, domReadBudget: {} };
     let context = null;
     let page = null;
+    let siteFiles = null;
+    let readConfirmed = false;
 
     try {
       context = await browser.newContext({
         viewport: { width: 1440, height: clampPositiveInteger(this.config.viewportHeight, 1200, 600, 6000) },
         locale: "en-US"
       });
-      await this.configureContext(context);
+      siteFiles = await this.configureContext(context);
 
       page = await context.newPage();
       page.setDefaultTimeout(this.config.timeoutMs);
@@ -522,6 +596,7 @@ class DiscoverCarsScraper {
       if (!domEvidence.listing_complete && requiredProviders.some((provider) => !domProviders.has(normalizeProviderForComparison(provider)))) {
         incompleteReasons.push("dom_required_provider_missing");
       }
+      readConfirmed = domEvidence.ranking_complete && recommendedRanking?.status !== "failed";
       return {
         ok: true,
         cheapest,
@@ -540,6 +615,7 @@ class DiscoverCarsScraper {
       }
       return { ok: false, error, domEvidence };
     } finally {
+      siteFiles?.finish(readConfirmed);
       if (context) {
         const closing = context.close().catch(() => {});
         if (readOptions.domReadBudget.abandoned) {
@@ -891,10 +967,13 @@ class DiscoverCarsScraper {
     }
 
     if (!this.isFastMode()) {
-      return;
+      return null;
     }
 
+    const siteFiles = this.config.siteFileMemory?.openPage(context, this.config.baseUrl);
+
     await context.route("**/*", async (route) => {
+      if (await siteFiles?.answer(route)) return;
       const resourceType = route.request().resourceType();
       const supplierLogo = /(?:supplier|partner|logo)/i.test(route.request().url());
       if ((resourceType === "image" && !supplierLogo) || resourceType === "font" || resourceType === "media") {
@@ -904,6 +983,7 @@ class DiscoverCarsScraper {
 
       await route.continue().catch(() => {});
     });
+    return siteFiles;
   }
 
   async tryDirectSearchFlow(page, location, collector, options = {}) {
@@ -3479,6 +3559,7 @@ function normalizeCountryCode(value) {
 module.exports = {
   buildGeoSearchPayload,
   createSharedBrowserProvider,
+  createSiteFileMemory,
   DiscoverCarsScraper,
   extractOffersFromSearchApiPayload,
   normalizeProviderForComparison,

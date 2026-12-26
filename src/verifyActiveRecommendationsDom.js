@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { DiscoverCarsScraper, createSharedBrowserProvider, normalizeProviderForComparison } = require("./discovercars/scraper");
+const { DiscoverCarsScraper, createSharedBrowserProvider, createSiteFileMemory, normalizeProviderForComparison } = require("./discovercars/scraper");
 const { buildPricingRecommendations, hasApiOnlyConstraintRepairMarker: hasPricingRepairMarker,
   isCanonicalApiOnlyConstraintRepairPending, isMmCarsProvider, priceTop1Target, isRecommendedDateInScope } = require("./pricingRecommendations");
 const { resolveBrokerMarkupCalibration } = require('./brokerMarkupCalibration');
@@ -390,6 +390,7 @@ async function verifyGroup(group, options) {
     apiFirst: false,
     domOnly: true,
     browserProvider: options.browserProvider,
+    siteFileMemory: options.siteFileMemory,
     requireCompleteDomListing: options.requireCompleteDomListing,
     domRankingGoal: priceTop1Only ? 'price_top1' : undefined,
     requiredDomProvidersByLocation: Object.fromEntries(locations.map((location) => [location,
@@ -579,6 +580,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
   let preCallBudgetBlockedCount = 0;
   const workerCount = Math.max(1, Math.min(Number(options.concurrency) || 2, groupItems.length || 1));
   const browserProvider = createSharedBrowserProvider();
+  const siteFileMemory = createSiteFileMemory();
   try {
     const workers = await Promise.allSettled(Array.from({ length: workerCount }, async () => {
       while (next < groupItems.length) {
@@ -635,7 +637,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
         }
         let output;
         try {
-          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, pricingOptions: payload.options, verificationDeadline });
+          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, siteFileMemory, pricingOptions: payload.options, verificationDeadline });
         } catch (error) {
           output = liveGroup.map(({ item }) => blockRecommendation(item, "dom_recommendation_failed", [error.message || String(error)]));
         }

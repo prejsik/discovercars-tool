@@ -1,8 +1,14 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
+const zlib = require("node:zlib");
 const { chromium } = require("playwright");
-const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { createSiteFileMemory, DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { verifyActiveRecommendations } = require("../src/verifyActiveRecommendationsDom");
 
 const location = "Gdansk Airport (GDN)";
 
@@ -445,4 +451,247 @@ test("a total for another rental length is never read as a price for the request
 
   assert.deepEqual(offers, []);
   assert.equal(domEvidence.ranking_complete, false);
+});
+
+const LONG_LIVED = { "cache-control": "max-age=315360000" };
+const JS = { ...LONG_LIVED, "content-type": "application/javascript; charset=UTF-8" };
+const HTML = { "content-type": "text/html" };
+const SITE_FILE = "/_next/static/chunks/0a1b2c3d4e5f6.js";
+
+// A local site: `answer(path, response, socket, visitOfThisPath)` replies, `visit()` opens it in a fresh context like one price read.
+async function withSite(answer, run) {
+  const downloads = {};
+  const server = http.createServer((request, response) => {
+    const path = `${request.method === "GET" ? "" : `${request.method} `}${request.url}`;
+    downloads[path] = (downloads[path] || 0) + 1;
+    answer(path, response, request.socket, downloads[path]);
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const scraper = new DiscoverCarsScraper(scraperConfig(browser, { baseUrl, domOnly: true, siteFileMemory: createSiteFileMemory() }));
+  const visit = async (read, { confirmed = true, prepare = async () => {}, meanwhile = async () => {} } = {}) => {
+    const context = await browser.newContext();
+    try {
+      const siteFiles = await scraper.configureContext(context);
+      await prepare(context);
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: "load" });
+      const result = await settled(page, read);
+      await meanwhile();
+      siteFiles?.finish(confirmed);
+      return result;
+    } finally {
+      await context.close();
+    }
+  };
+  try {
+    await run({ baseUrl, downloads, scraper, visit });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+// Extra round trips to the browser let the bodies of finished downloads arrive, as they do long before a real read ends.
+async function settled(page, read) {
+  for (let index = 0; index < 10; index += 1) await page.evaluate(() => 0);
+  return await page.evaluate(read);
+}
+
+test("only versioned JS and CSS files of the site are reused between fresh contexts", async () => {
+  let version = "0a1b2c3d4e5f6";
+  const app = () => `window.app = "zażółć ${version}";`;
+  const chunk = (name) => `/_next/static/chunks/${name}`;
+  const script = "window.ran = (window.ran || 0) + 1;";
+  const neverReused = {
+    [chunk("cookie-0a1b2c.js")]: [{ ...JS, "set-cookie": "seen=1; Path=/" }],
+    [chunk("varies-0a1b2c.js")]: [{ ...JS, vary: "Accept-Encoding, Cookie" }],
+    [chunk("private-0a1b2.js")]: [{ ...JS, "cache-control": "private, max-age=315360000" }],
+    [chunk("short-0a1b2c3.js")]: [{ ...JS, "cache-control": "max-age=60" }],
+    [chunk("nolife-0a1b2c.js")]: [{ "content-type": JS["content-type"] }],
+    [chunk("status-0a1b2c.js")]: [JS, 203],
+    [chunk("query-0a1b2c3.js?currency=PLN")]: [JS],
+    [chunk("main.js")]: [JS],
+    "/_next/static/0a1b2c3d4e5f6.js": [JS],
+    "/plain.js": [JS],
+    [chunk("moved-0a1b2c3.js")]: [{ ...JS, location: chunk("after-0a1b2c3.js") }, 302],
+    [chunk("after-0a1b2c3.js")]: [JS]
+  };
+  const posted = chunk("posted-0a1b2c.js");
+  const broken = { [chunk("empty-0a1b2c3.js")]: [JS], [chunk("gone-0a1b2c3d.js")]: [JS, 404], [chunk("page-0a1b2c3d.js")]: [{ ...LONG_LIVED, "content-type": "text/html" }] };
+  await withSite((path, response) => {
+    const reply = (headers, body, status = 200) => { response.writeHead(status, headers); response.end(body); };
+    const packed = zlib.gzipSync(app());
+    if (path === chunk(`${version}.js`)) return reply({ ...JS, vary: "Accept-Encoding", "content-encoding": "gzip", "content-length": packed.length }, packed);
+    if (path === chunk(`turbopack-${version}.css`)) return reply({ ...LONG_LIVED, "content-type": "text/css" }, "body { color: rgb(1, 2, 3); }");
+    const [headers, status] = neverReused[path] || broken[path] || [];
+    if (headers) return reply(headers, path.includes("empty-") ? "" : broken[path] ? "<p>error page</p>" : script, status);
+    if (path === `POST ${posted}`) return reply(JS, "an answer to other data");
+    if (path === posted) return reply(JS, script);
+    if (path === chunk("other-0a1b2c3.js")) return reply(JS, script);
+    if (path === "/api/v2/search") return reply({ ...LONG_LIVED, "content-type": "application/json" }, "{}");
+    const integrity = `sha256-${crypto.createHash("sha256").update(app()).digest("base64")}`;
+    const pageScripts = [...Object.keys(neverReused).filter((name) => !name.includes("after-")), ...Object.keys(broken),
+      `http://localhost:${response.socket.localPort}${chunk("other-0a1b2c3.js")}`];
+    return reply({ ...LONG_LIVED, "content-type": "text/html" }, `<link rel="stylesheet" href="${chunk(`turbopack-${version}.css`)}">
+      <script crossorigin integrity="${integrity}" src="${chunk(`${version}.js`)}"></script>
+      ${pageScripts.map((src) => `<script src="${src}"></script>`).join("")}<script src="${posted}"></script><script>fetch("${posted}", { method: "POST" }); fetch("/api/v2/search")</script>`);
+  }, async ({ downloads, visit }) => {
+    const read = () => [window.app, getComputedStyle(document.body).color, document.cookie.includes("seen=1"), window.ran];
+    const expected = () => [`zażółć ${version}`, "rgb(1, 2, 3)", true, 13];
+    for (let index = 0; index < 3; index += 1) assert.deepEqual(await visit(read), expected());
+    const { [chunk(`${version}.js`)]: js, [chunk(`turbopack-${version}.css`)]: css, "/favicon.ico": _icon, ...others } = downloads;
+    assert.deepEqual([js, css, downloads[posted]], [1, 1, 1]);
+    delete others[posted];
+    assert.deepEqual(others, Object.fromEntries([...Object.keys(neverReused), ...Object.keys(broken), chunk("other-0a1b2c3.js"), `POST ${posted}`, "/api/v2/search", "/"]
+      .map((name) => [name, 3])), "everything else is downloaded for every page");
+
+    // The site publishes a new version in the middle of the run.
+    version = "9z8y7x6w5v4u3";
+    assert.deepEqual(await visit(read), expected());
+    assert.deepEqual(await visit(read), expected());
+    assert.equal(downloads[chunk(`${version}.js`)], 1);
+  });
+});
+
+test("a site file cut off while downloading is never reused, even after a confirmed read", async () => {
+  const body = `/*${"x".repeat(60_000)}*/window.ran = true;`;
+  const cuts = {
+    "with a declared length": (response, socket) => {
+      response.writeHead(200, { ...JS, "content-length": body.length });
+      response.write(body.slice(0, 30_000), () => setTimeout(() => socket.destroy(), 20));
+    },
+    "sent in chunks": (response, socket) => {
+      response.writeHead(200, JS);
+      response.write(body.slice(0, 30_000), () => setTimeout(() => socket.destroy(), 20));
+    },
+    "without a declared end": (_response, socket) => {
+      const head = Object.entries({ ...JS, connection: "close" }).map(([name, value]) => `${name}: ${value}`).join("\r\n");
+      socket.end(`HTTP/1.1 200 OK\r\n${head}\r\n\r\n${body.slice(0, 30_000)}`);
+    }
+  };
+  for (const [kind, cut] of Object.entries(cuts)) {
+    await withSite((path, response, socket, attempt) => {
+      if (path === SITE_FILE && attempt === 1) return cut(response, socket);
+      response.writeHead(200, path === SITE_FILE ? JS : HTML);
+      return response.end(path === SITE_FILE ? body : `<script src="${SITE_FILE}"></script>`);
+    }, async ({ downloads, visit }) => {
+      const ran = [];
+      for (let index = 0; index < 3; index += 1) ran.push(await visit(() => window.ran === true));
+      assert.deepEqual(ran, [false, true, true], kind);
+      assert.equal(downloads[SITE_FILE], 2, kind);
+    });
+  }
+});
+
+test("a page asks the network when there is no memory, it is full, reuse is refused or the previous page closed mid-download", async () => {
+  await withSite((path, response, _socket, attempt) => {
+    response.writeHead(200, path === SITE_FILE ? JS : HTML);
+    setTimeout(() => response.end(path === SITE_FILE ? "window.ran = true;" : `<script src="${SITE_FILE}"></script>`),
+      path === SITE_FILE && attempt === 1 ? 300 : 0);
+  }, async ({ baseUrl, downloads, scraper, visit }) => {
+    const ran = () => window.ran === true;
+    const memory = scraper.config.siteFileMemory;
+    const closing = await browser.newContext();
+    const siteFiles = await scraper.configureContext(closing);
+    const page = await closing.newPage();
+    const started = page.waitForResponse((response) => response.url().endsWith(SITE_FILE));
+    await page.goto(baseUrl, { waitUntil: "commit" });
+    await started;
+    siteFiles.finish(true);
+    await closing.close();
+
+    scraper.config.siteFileMemory = undefined;
+    assert.deepEqual([await visit(ran), await visit(ran)], [true, true]);
+    assert.equal(downloads[SITE_FILE], 3, "price collection has no memory and works as before");
+    scraper.config.siteFileMemory = createSiteFileMemory({ maxBytes: 5 });
+    assert.deepEqual([await visit(ran), await visit(ran)], [true, true]);
+    assert.equal(downloads[SITE_FILE], 5, "nothing above the memory limit is kept");
+
+    scraper.config.siteFileMemory = memory;
+    assert.equal(await visit(ran), true);
+    assert.equal(downloads[SITE_FILE], 6, "the interrupted download was not kept");
+    const refuse = (context) => context.route("**/*.js", (route) => {
+      route.fulfill = async () => { throw new Error("refused"); };
+      return route.fallback();
+    });
+    assert.equal(await visit(ran, { prepare: refuse }), true);
+    assert.equal(downloads[SITE_FILE], 7, "a refused reuse falls back to a normal download");
+    assert.equal(await visit(ran), true);
+    assert.equal(downloads[SITE_FILE], 7);
+  });
+});
+
+test("a site file is reused only after a confirmed read of the page that downloaded it", async () => {
+  await withSite((path, response) => {
+    response.writeHead(200, path === SITE_FILE ? JS : HTML);
+    response.end(path === SITE_FILE ? "window.ran = true;" : `<script src="${SITE_FILE}"></script>`);
+  }, async ({ downloads, scraper, visit }) => {
+    const ran = () => window.ran === true;
+    const sentFor = async (confirmed) => {
+      const before = downloads[SITE_FILE] || 0;
+      assert.equal(await visit(ran, { confirmed }), true);
+      return downloads[SITE_FILE] - before;
+    };
+    await visit(ran, { meanwhile: async () => assert.equal(await sentFor(false), 1, "a page still being read shares nothing") });
+    assert.deepEqual([await sentFor(true), await sentFor(false)], [0, 0]);
+    assert.equal(await sentFor(false), 1, "an unconfirmed read empties the memory");
+    assert.equal(await sentFor(true), 1, "an unconfirmed page leaves nothing behind");
+    assert.equal(await sentFor(true), 0);
+
+    scraper.config.siteFileMemory = createSiteFileMemory();
+    const sent = [];
+    for (const confirmed of [true, false, true, false, true, true, false, true, false, true, false, true, true, true]) sent.push(await sentFor(confirmed));
+    // Two failures, a success that starts the count again, then three failures in a row: off for good.
+    assert.deepEqual(sent, [1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1]);
+
+    scraper.config.siteFileMemory = createSiteFileMemory();
+    for (let index = 0; index < 4; index += 1) assert.equal(await sentFor(false), 1);
+    assert.deepEqual([await sentFor(true), await sentFor(true)], [1, 0], "pages that failed without the memory do not switch it off");
+  });
+});
+
+test("a damaged site file cannot spoil the next price reads and only price verification reuses files", async () => {
+  await withSite((path, response, _socket, attempt) => {
+    response.writeHead(200, path === SITE_FILE ? JS : HTML);
+    // The first copy is damaged although the server reports it as complete.
+    response.end(path === SITE_FILE ? (attempt === 1 ? "window.ran = tr" : "window.ran = true;") : `<script src="${SITE_FILE}"></script>`);
+  }, async ({ baseUrl, downloads, scraper }) => {
+    scraper.captureFailureArtifacts = async () => {};
+    scraper.fillSearchForm = async () => { throw new Error("no search form"); };
+    scraper.tryDirectSearchFlow = async (page, requestedLocation, _collector, { domEvidence }) => {
+      await page.goto(baseUrl, { waitUntil: "load" });
+      if (!await settled(page, () => window.ran === true)) return [];
+      Object.assign(domEvidence, { automatic_filter_confirmed: true, price_sort_confirmed: true, ranking_complete: true, listing_complete: true });
+      return [{ provider: "Budget", location: requestedLocation, totalPrice: 90, currency: "PLN", transmission: "automatic", source: "dom" }];
+    };
+    const read = async () => (await scraper.runSingleLocation(location, async () => browser)).ok;
+    assert.deepEqual([await read(), await read(), await read()], [false, true, true]);
+    assert.equal(downloads[SITE_FILE], 3, "the damaged copy, the form fallback of the same page and one good copy");
+
+    scraper.config.recommendedRankingLocations = [location];
+    scraper.captureRecommendedRankingFromDom = async () => ({ status: "failed", reason: "test" });
+    assert.equal(await read(), true);
+    assert.equal(downloads[SITE_FILE], 3);
+    assert.equal(await read(), true);
+    assert.equal(downloads[SITE_FILE], 4, "a failed Recommended view is an unconfirmed read");
+  });
+
+  const originalRun = DiscoverCarsScraper.prototype.run;
+  const memories = [];
+  DiscoverCarsScraper.prototype.run = async function run() {
+    memories.push(this.config.siteFileMemory);
+    return { results: [], failures: [] };
+  };
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "site-files-"));
+  try {
+    const row = (start_date) => ({ action: "decrease", location, start_date, rental_days: 3, currency: "PLN" });
+    await verifyActiveRecommendations({ source_generated_at: new Date().toISOString(), decisions: [row("2027-03-01"), row("2027-03-05")] }, { workDir, concurrency: 1 });
+  } finally {
+    DiscoverCarsScraper.prototype.run = originalRun;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+  assert.equal(memories.length, 2);
+  assert.equal(typeof memories[0].openPage, "function");
+  assert.equal(memories[0], memories[1], "one memory serves the whole run");
 });
