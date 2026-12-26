@@ -53,7 +53,6 @@ try {
   assert.equal(await page.locator('.prices-table').count(),0,'Filter change cannot display a previous class result');
   await page.locator('.shared-market-filters').getByLabel('Start od',{exact:true}).fill('2026-11-04');
   await page.locator('.prices-table tbody tr').first().waitFor();
-  assert.equal(await page.getByRole('button',{name:'Pokaż ceny',exact:true}).count(),0);
   await page.getByRole('button',{name:'Zasady cenowe',exact:true}).click();
   await page.getByRole('button',{name:'Kalendarz',exact:true}).click();
   await ruleMonth(page,'2026-12');

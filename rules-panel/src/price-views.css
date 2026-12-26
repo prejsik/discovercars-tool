@@ -4,7 +4,6 @@
 .price-filters label{flex:1 1 155px}
 .price-filters select,.price-date-filters input,.calendar-month input{max-width:100%;width:100%;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink)}
 .price-context,.price-date-filters{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted)}
-.price-date-filters{justify-content:start;align-items:end}
 .evidence-note{font-size:13px;color:var(--muted);margin:0;overflow-wrap:anywhere}
 .prices-table{border-collapse:collapse;table-layout:fixed;width:100%;font-variant-numeric:tabular-nums}
 .prices-table th,.prices-table td{text-align:left;padding:12px 9px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}

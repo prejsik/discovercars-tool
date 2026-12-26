@@ -137,7 +137,6 @@ function selectLocationCandidates(location, candidates, pinnedLocationIds = {}) 
 }
 
 module.exports = {
-  DEFAULT_LOCATION_REGISTRY_PATH,
   buildGeoLocationOverrides,
   buildLocationZones,
   buildMmStationsByLocation,
@@ -147,5 +146,4 @@ module.exports = {
   loadLocationRegistry,
   normalizeStationName,
   selectLocationCandidates,
-  validateLocationRegistry
 };

@@ -70,7 +70,7 @@ export function localWorkspaceMiddleware({ directory = fileURLToPath(new URL('..
       const response=await fetch(`https://raw.githubusercontent.com/prejsik/discovercars-tool/${revision}/${path}`,{signal:AbortSignal.timeout(20000)});
       if(!response.ok)throw new PanelError(502,'Nie można odczytać lokalizacji raportu.');return response.json();
     },
-    snapshot: () => readSnapshot(), publication: async () => null, verifyPreview: async () => false,
+    snapshot: () => readSnapshot(), publication: async () => null,
     publish: async () => { throw new PanelError(503, 'Lokalny serwer nigdy nie publikuje zasad.'); },
     pollPreview: pending => storage.get('preview').then(value => value ?? pending),
     requestPreview: async (draft, previewId) => {

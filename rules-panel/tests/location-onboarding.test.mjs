@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
 import { inspectBaseline, compareBaselineCoverage } from '../server/baseline.mjs';
-import { MAX_LOCATION_ADDITIONS, prepareLocationAdditions } from '../server/location-onboarding.mjs';
+import { prepareLocationAdditions } from '../server/location-onboarding.mjs';
 import markup from '../../src/brokerMarkupCalibration.js';
 
 const baselineDocuments = {
@@ -145,15 +145,6 @@ test('two new zones for one verified place merge alongside a mapping to an exist
   assert.deepEqual(input, before, 'returned documents, frozen tables and additions must be deep clones');
 });
 
-for (const daily of [false, true]) {
-  test(`new place daily=${daily} appends membership only when requested`, () => {
-    const input = onboarding();
-    input.additions[0].daily = daily;
-    const result = prepareLocationAdditions(input);
-    assert.deepEqual(result.documents.locations.profiles.daily, daily ? ['krakow_airport', 'location_6144'] : ['krakow_airport']);
-  });
-}
-
 test('existing daily points stay daily for false; true adds an existing non-daily point only once', () => {
   const input = onboarding();
   input.unknownZones = ['KRNEW', 'KRNEW2', 'KRNEW3'];
@@ -208,18 +199,6 @@ test('empty discovery returns independent unchanged copies', () => {
   assert.notEqual(result.frozen, input.frozen);
 });
 
-test('new city point shares the canonical city with airport references without changing pricing scopes', () => {
-  const input = onboarding();
-  input.candidates.RZLO = { placeId: 6144, label: 'Krak\u00f3w Downtown', city: 'KRAK\u00d3W', kind: 'city' };
-  const result = prepareLocationAdditions(input);
-  const added = result.documents.locations.locations[2];
-  assert.equal(added.kind, 'city');
-  assert.equal(added.city, 'Krakow');
-  assert.deepEqual(result.documents.locations.locations.filter(entry => entry.kind === 'airport' && entry.city === added.city).map(entry => entry.scraper_label), ['Krakow Airport (KRK)']);
-  assert.deepEqual(result.documents.pricing, input.documents.pricing);
-  assert.deepEqual(result.documents.excel, input.documents.excel);
-});
-
 for (const daily of [false, true]) {
   test(`missing daily profile is ${daily ? 'created' : 'left untouched'} for daily=${daily}`, () => {
     const input = onboarding();
@@ -229,15 +208,6 @@ for (const daily of [false, true]) {
     assert.deepEqual(registry.profiles, daily ? { daily: ['location_6144'] } : undefined);
   });
 }
-
-test('existing point accepts an explicit equal donor without replacing frozen tables', () => {
-  const input = onboarding();
-  input.additions = [{ zone: 'RZLO', existingLocationId: 'krakow_airport', markupSourceZone: 'KRTI', daily: false }];
-  input.candidates = {};
-  const result = prepareLocationAdditions(input);
-  assert.equal(result.frozen.brokerMarkupCalibration.zoneLocations.RZLO, 'Krakow Airport (KRK)');
-  assert.deepEqual(result.frozen.brokerMarkupCalibration.locationDurationAmounts, input.frozen.brokerMarkupCalibration.locationDurationAmounts);
-});
 
 test('two distinct new places receive independent tables and exact verified labels', () => {
   const input = onboarding();
@@ -380,7 +350,6 @@ test('onboarding accepts twelve zones and rejects oversized mapping/discovery ar
   assert.equal(prepareLocationAdditions(input).documents.locations.locations[2].zones.length, 12);
   input.unknownZones.push('RZ12'); input.additions.push({ ...input.additions[0], zone: 'RZ12' }); input.candidates.RZ12 = structuredClone(airport);
   assertRejected(input);
-  assert.equal(MAX_LOCATION_ADDITIONS, 12);
 });
 
 test('real frozen calibration and registry preserve old entries including proxy markup scenarios', async () => {

@@ -5,7 +5,6 @@ import { createModel,validateModel } from '../src/policy.mjs';
 import * as display from '../src/warning-presentation.mjs';
 const source=createModel((await readSnapshot()).documents);
 test('presentation removes duplicate warnings and omitted group-zone overlaps without altering validation',()=>{
-  assert.equal(typeof display.presentWarnings,'function');
   const model=structuredClone(source);const p=model.pricing.pricing;
   p.mandatoryGroupFloorsPlnDay={FVMD:[{minDays:1,maxDays:35,minimumRatePlnDay:500}],PDAH:[{minDays:21,maxDays:35,minimumRatePlnDay:170}]};
   p.mandatoryZoneFloorsPlnDay={SZLO:[{minDays:1,maxDays:20,minimumRatePlnDay:150},{minDays:21,maxDays:35,minimumRatePlnDay:90}]};
@@ -17,7 +16,6 @@ test('presentation removes duplicate warnings and omitted group-zone overlaps wi
   assert.deepEqual(validation,copy);
 });
 test('unchanged source overlaps are known rather than new warnings',()=>{
-  assert.equal(typeof display.warningChanges,'function');
   const result=display.warningChanges(source,source);
   assert.equal(result.added.length,0);assert.ok(result.known.length>0);
   assert.equal(new Set(result.known.map(w=>w.key)).size,result.known.length);

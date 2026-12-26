@@ -5,19 +5,12 @@
 .top-one-quotes small{flex:none}
 .top-one-quotes svg{flex:none}
 .attention-view{display:grid;gap:16px;min-width:0}.attention-view h2{font-size:18px;margin:0}
-.attention-view .market-filters .attention-sort{flex-basis:100%}
-.reason-filters{display:flex;gap:8px;flex-wrap:wrap}.reason-filters .button{min-height:44px;font-size:12px;white-space:normal}.reason-filters .button[aria-pressed=true]{background:#1f2933;color:#fff;border-color:#1f2933}
-.attention-table tr[aria-current=true]{background:#eaf0fd;box-shadow:inset 4px 0 #1a56db}
 .market-detail[open]{display:flex;flex-direction:column;gap:18px;position:fixed;inset:16px 16px auto auto;margin:0;width:390px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:22px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);z-index:50;overflow-y:auto;box-shadow:0 12px 35px #14243c26}
 .market-detail-header{display:flex;justify-content:space-between;align-items:start;gap:12px}.market-detail-header p{font-size:13px;color:var(--muted);margin-top:6px}.market-detail-header h2{font-size:18px}.market-detail-header h2:focus{outline:none}.detail-navigation{display:flex;justify-content:space-between;gap:10px}.gap-value{font-weight:600;font-size:17px}.gap-value small{display:block;font-size:13px;font-weight:400;margin-top:6px}.gap-value.above{color:#a12428}.gap-value.below{color:#1756a3}
 @media(min-width:1024px){.market-workspace.has-detail{padding-right:410px}}
 @media(max-width:1023px){.market-detail[open]{inset:auto 0 0;margin:0;width:100%;max-width:100%;max-height:85dvh;border-radius:8px 8px 0 0}.market-detail::backdrop{background:#14203166}.market-detail .event-actions>.button{width:100%}}
-.attention-group{min-width:0;border-bottom:1px solid var(--line);padding:12px 0}.attention-group>summary{cursor:pointer;overflow-wrap:anywhere;font-size:13px}.attention-group>summary strong{font-size:14px}.attention-group>summary span{display:block;margin:5px 0 0 18px;color:var(--muted)}.attention-group>p{font-size:12px;color:var(--muted)}
 .market-toolbar,.market-source,.chart-heading,.event-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .market-toolbar>.text-button{display:flex;align-items:center;gap:6px;white-space:normal}
-.market-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px}
-.market-tabs .button{background:transparent;border-color:transparent;padding:9px 10px;font-size:13px}
-.market-tabs .button[aria-pressed=true]{background:#edf3fe;border-color:#bacded;color:#16488c}
 .market-source{font-size:12px;color:var(--muted)}
 .market-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
 .market-filters label,.event-form label{display:grid;gap:6px;font-size:13px;color:var(--muted);min-width:0}
@@ -29,7 +22,6 @@
 .duration-select fieldset{position:absolute;z-index:3;top:100%;left:0;background:white;border:1px solid var(--line);border-radius:5px;width:100%;padding:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;box-shadow:0 5px 15px #00000015}
 .duration-select fieldset label{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink)}
 .duration-select input{width:auto}.duration-select legend{font-size:12px;background:#fff}
-.market-range{display:flex;gap:16px;flex-wrap:wrap}.market-range button{font-size:13px}
 .market-counts{display:flex;gap:20px;flex-wrap:wrap;border-block:1px solid var(--line);padding:14px 0;font-size:13px}
 .market-counts strong{font-variant-numeric:tabular-nums;font-weight:600}
 .market-chart{min-width:0;padding:4px 0 18px;border-bottom:1px solid var(--line)}
@@ -45,8 +37,6 @@
 .market-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
 .market-day{min-width:0;min-height:90px;display:grid;gap:7px;border:1px solid #cad3df;border-radius:5px;align-content:start;padding:8px 3px;color:#25343d;background:#f3f5f7;font-variant-numeric:tabular-nums}
 .market-day>span{font-size:12px;display:flex;align-items:center;justify-content:center;gap:3px}.market-day strong{font-size:15px;font-weight:600}.market-day small{font-size:12px}
-.market-day.below{background:#edf8f3;color:#176042;border-color:#bfdacb}.market-day.above{background:#fff0ef;color:#9b2426;border-color:#ebc6c3}
-.market-day.out-of-range{background:transparent;border-color:transparent;color:var(--muted);opacity:1;cursor:default}.market-day.equal{background:white}
 .market-day:hover{border-color:var(--blue)}.event-day-marker{color:#774100;flex-shrink:0}
 .calendar-day>span{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .attention-table{table-layout:fixed;border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
@@ -63,7 +53,6 @@
 /* Compact daily workbench; historical evidence remains separate from current rules. */
 .market-workspace{gap:12px}.attention-view,.band-workspace{display:grid;gap:10px;min-width:0}
 .attention-view p,.band-workspace p{margin:0}.market-filters{gap:8px}
-.band-workspace .market-filters label{flex:0 1 170px}
 .attention-view .attention-table td:not(:first-child){text-align:right}
 .attention-table thead th,.band-matrix>thead th{position:sticky;top:0;z-index:2;background:var(--surface,#f6f8fa)}
 .band-matrix{table-layout:fixed;border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
@@ -78,7 +67,6 @@
 @media(max-width:760px){
  .context-rule{align-items:start;flex-direction:column}.attention-view .attention-table td:not(:first-child){text-align:left}
 }
-@media(max-width:760px){.attention-view>.market-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.attention-view>.market-filters input,.attention-view>.market-filters select{font-size:12px;padding:9px 4px}.attention-view>.market-filters label{font-size:12px}}
 /* Branch filter: one alphabetical list for every market view (2026-12). */
 .branch-filter{position:relative;flex:0 1 240px;min-width:0}
 .branch-filter-button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;padding:8px 9px 8px 10px;border:1px solid var(--field-line);border-radius:var(--radius);background:var(--surface);color:var(--ink);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s}

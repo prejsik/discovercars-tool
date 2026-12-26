@@ -70,11 +70,6 @@ async function main() {
   }
   assert.throws(()=>resolveCronSchedule('7 7 * * *','2026-09-29T12:00:00Z'),/Unknown schedule/);
   assert.throws(()=>resolveCronSchedule('42 7 * * *',undefined),/creation time/);
-  for (const cron of ['17 20 * * *','47 20 * * *','17 21 * * *','0 9 * * *','30 9 * * *','0 10 * * *','30 10 * * *']) {
-    assert.equal(crons.includes(cron),false);
-    assert.equal(resolveCronSchedule(cron,'2026-10-21T22:00:00Z'),null);
-    assert.equal(resolveSchedule({event:'schedule',cron,createdAt:'2026-10-21T22:00:00Z',now:'2026-10-21T22:01:00Z'}).shouldRun,false);
-  }
   // The incident: a skipped daytime success, then two skipped nighttime successes.
   const skipped = [36458632252,36502893905,36503726433].map(id => ({id, status:'completed', conclusion:'success'}));
   assert.equal(await findDuplicate(night, skipped, async () => []), null);

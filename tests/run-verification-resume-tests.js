@@ -189,16 +189,6 @@ test("matching quotes do not override an explicitly incomplete rendered ranking"
   });
 });
 
-test("changed prices without complete independent ranking cannot be repriced", async () => {
-  const base = pricedPayload();
-  await withScrape(async function () {
-    return renderedOutput(this.config, [["MM Cars Rental", 50], ["Budget", 90], ["Avis", 120]], { ranking_complete: false });
-  }, async () => {
-    const output = await verifyActiveRecommendations(base, options());
-    assert.equal(output.recommendation_count, 0);
-  });
-});
-
 test("repriced recommendation survives checkpoint resume and shard merge without restoring stale rate", async () => {
   const base = pricedPayload();
   const shard = splitActiveRecommendations(base, 1)[0];

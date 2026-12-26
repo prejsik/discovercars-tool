@@ -55,10 +55,6 @@ foreach ($item in $itemsToCopy) {
     [void](New-Item -ItemType Directory -Path $targetPath -Force)
     Copy-Item -Path (Join-Path $sourcePath "*") -Destination $targetPath -Recurse -Force
   } else {
-    $targetParent = Split-Path -Parent $targetPath
-    if (-not (Test-Path $targetParent)) {
-      [void](New-Item -ItemType Directory -Path $targetParent -Force)
-    }
     Copy-Item -Path $sourcePath -Destination $targetPath -Force
   }
 }

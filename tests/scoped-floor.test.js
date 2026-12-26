@@ -17,7 +17,6 @@ const resolve = (patch = {}, { zone = 'WA1', group = 'CFAV', days = 2, pickup = 
   engine.resolveMandatoryScopedFloorPlnDay(zone, days, { mandatoryScopedFloorsPlnDay: [floor(patch)] }, group, pickup, excelPolicy.protected_rate_periods);
 
 test('JS public resolver honors scope, inclusive dates and explicit holiday protection', () => {
-  assert.equal(typeof engine.resolveMandatoryScopedFloorPlnDay, 'function');
   assert.equal(resolve(), 190);
   for (const query of [{ zone: 'WR1' }, { group: 'PDAH' }, { days: 3 }, { pickup: '2026-10-14' }, { pickup: '2026-11-03' }]) assert.equal(resolve({}, query), 0);
   assert.equal(resolve({}, { pickup: '2026-11-02' }), 190);
@@ -26,7 +25,6 @@ test('JS public resolver honors scope, inclusive dates and explicit holiday prot
 });
 
 test('JS schema rejects invalid scope, dates, bands, amounts, fields and protection context', () => {
-  assert.equal(typeof engine.validateMandatoryScopedFloorsPlnDay, 'function');
   for (const patch of [{ groups: [] }, { groups: ['*'] }, { zones: [] }, { zones: ['wa1'] },
     { startDate: '2026-02-30' }, { endDate: '2026-10-01' }, { maxDays: 3 },
     { minimumRatePlnDay: '190' }, { minimumRatePlnDay: Infinity }, { overrideProtected: 'false' }, { kind: 'city' }]) {

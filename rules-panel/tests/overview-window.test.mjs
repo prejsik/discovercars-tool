@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as review from '../src/market-review.mjs';
 test('dashboard and worklist share an exact 14-day current window, not old report fallback',()=>{
-  assert.equal(typeof review.overviewRows,'function');
   const data={rows:[
     {date:'2026-11-03',duration:2,transmission:'all'},
     {date:'2026-11-16',duration:14,transmission:'all'},

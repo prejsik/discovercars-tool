@@ -288,9 +288,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
       continue;
     }
     summaries.push(summary);
-    if (Number.isInteger(Number(shard?.dom_shard?.index))) {
-      completedShardIndexes.add(shard.dom_shard.index);
-    }
+    completedShardIndexes.add(shard.dom_shard.index);
     for (const item of listDecisions(shard)) {
       const itemKey = keyOf(item);
       if (!pendingByKey.has(itemKey)) continue;

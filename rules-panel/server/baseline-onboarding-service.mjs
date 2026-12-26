@@ -128,7 +128,6 @@ export async function processBaseline({ repository, storage, input, actor, publi
     removedPairs: removedBaselinePairs(summary, previous),
     ...(onboardingInfo ? { onboarding: onboardingInfo, onboardingHash } : {}) };
   const removedPairs = compareBaselineCoverage(summary, previous, input.acceptedRemovedPairs);
-  if (onboardingInfo && !onboardingInfo.ready) reject(422, 'Uzupelnij nowe lokalizacje. Dotychczasowa konfiguracja pozostaje aktywna.');
   const approvedAt = clock().toISOString();
   const receipt = await repository.publishBaseline({ input, summary, snapshot, approvedAt, onboarding, removedPairs });
   try {

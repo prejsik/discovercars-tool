@@ -584,10 +584,6 @@ class DiscoverCarsScraper {
     return deterministicSample(location, this.config.pickupDate, this.config.dropoffDate, sanityRate);
   }
 
-  shouldPreferBrowserOutcome(apiOffers, browserOffers) {
-    return this.compareApiAndBrowserOutcomes(apiOffers, browserOffers).preferBrowser;
-  }
-
   compareApiAndBrowserOutcomes(apiOffers, browserOffers) {
     const apiList = Array.isArray(apiOffers) ? apiOffers.filter(Boolean) : [];
     const browserList = Array.isArray(browserOffers) ? browserOffers.filter(Boolean) : [];
@@ -948,9 +944,6 @@ class DiscoverCarsScraper {
         if (transmissionFilter && !visibleFilteredOffers.length) {
           continue;
         }
-        return offers;
-      }
-      if (offers.length && !transmissionFilter) {
         return offers;
       }
     }
@@ -1682,17 +1675,7 @@ class DiscoverCarsScraper {
   }
 
   async waitForCollectorOffers(collector, timeoutMs) {
-    if (typeof collector.waitForOffers === "function") {
-      await collector.waitForOffers(timeoutMs);
-      return;
-    }
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (collector.getOffers().length > 0) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
+    await collector.waitForOffers(timeoutMs);
   }
 
   async ensureConfiguredSearchPeriod(page, location, { domOnly = false, deadline = null } = {}) {
@@ -3079,11 +3062,6 @@ function extractOffersFromSearchApiPayload(payload, fallbackLocation, sourceUrl 
 }
 
 async function fetchJson(url, timeoutMs, currency = "PLN", retries = 2, requestOptions = {}) {
-  if (typeof fetch !== "function") {
-    throw new Error("Node fetch API is unavailable.");
-  }
-
-  let lastError = null;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), clampPositiveInteger(timeoutMs, 45000, 5000, 180000));
@@ -3105,7 +3083,6 @@ async function fetchJson(url, timeoutMs, currency = "PLN", retries = 2, requestO
       }
       return await response.json();
     } catch (error) {
-      lastError = error;
       if (attempt >= retries || error?.retryable === false) {
         throw error;
       }
@@ -3114,7 +3091,6 @@ async function fetchJson(url, timeoutMs, currency = "PLN", retries = 2, requestO
       clearTimeout(timeout);
     }
   }
-  throw lastError;
 }
 
 function normalizeRatingValue(value) {
@@ -3344,25 +3320,6 @@ function selectBestOffersByProvider(offers, fallbackLocation, maxProviders, forc
   }
 
   return selected.sort((left, right) => left.totalPrice - right.totalPrice);
-}
-
-function normalizeCurrencyLegacy(value) {
-  if (!value) {
-    return "";
-  }
-  if (value === "ZŁ") {
-    return "PLN";
-  }
-  if (value === "$") {
-    return "USD";
-  }
-  if (value === "€") {
-    return "EUR";
-  }
-  if (value === "£") {
-    return "GBP";
-  }
-  return value;
 }
 
 function escapeRegExp(value) {

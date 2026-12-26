@@ -5,7 +5,6 @@ Ten plik zastępuje wcześniejsze zadanie „ui-redesign-2”.
 
 Makiety:
 - `zrzuty/*.png`: obraz docelowy;
-- `makiety-html/*.html`: statyczny HTML z dokładnymi kolorami, odstępami i tekstami;
 - `zrzuty/teraz/*.png`: jak panel wygląda dziś (punkt odniesienia).
 
 Liczby na makietach są przykładowe. W panelu mają pochodzić z danych.
@@ -125,7 +124,7 @@ Makieta: `2-do-sprawdzenia-mapa.png` (dziś: `teraz/2-przeglad-oddzialow.png`).
 
 ## Etap 3 – Widok oddziału: nowy wygląd istniejącej macierzy pasm
 
-Makieta: `4-widok-oddzialu-macierz.png` i `makiety-html/4-widok-oddzialu-macierz.html` (dziś: `teraz/5-widok-oddzialu-szczegoly.png`).
+Makieta: `4-widok-oddzialu-macierz.png` (dziś: `teraz/5-widok-oddzialu-szczegoly.png`).
 **Dane, źródła i liczby bez zmian.** Zmienia się układ i wygląd `BandMatrix` oraz panelu szczegółów.
 
 - **Nagłówek:** okruszek „Wszystkie oddziały ›”, strzałki poprzedni / następny oddział (kolejność jak w mapie), nazwa oddziału, „8 z 25 w przeglądzie”. Po prawej podsumowanie: „5 dni bez MM · 29 z 164 MM droższe >10 · 0 brak danych” (z `branchOverview` dla tego oddziału).

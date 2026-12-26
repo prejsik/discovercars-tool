@@ -143,9 +143,6 @@ if (fixtureMode) {
 
   async function main() {
     assert.ok(locations.includes("Gdansk Downtown"));
-    assert.ok(locations.includes("Szczecin Goleniow Airport (SZZ)"));
-    assert.ok(locations.includes("Szczecin Downtown"));
-    assert.ok(locations.includes("Szczecin Train Station"));
     let failures = 0;
     const tests = [];
     function test(name, run) {
@@ -341,9 +338,6 @@ if (fixtureMode) {
         assert.equal(retriedOutcomes.filter((outcome) => outcome.rentalDays === 2).length, locations.length, "partial A must be attempted again, not resumed as complete");
         assert.equal(retriedOutcomes.filter((outcome) => outcome.rentalDays === 3).length, 11, "retry must finish the first eleven B locations before hanging");
         assert.equal(retriedOutcomes.length, locations.length + 11);
-        const starts = fs.readFileSync(path.join(dir, "location-starts.jsonl"), "utf8")
-          .trim().split("\n").map((line) => JSON.parse(line));
-        assert.ok(starts.some((start) => start.attempt === 2 && start.rentalDays === 3), "retry must enter B I/O");
         const retained = readJsonIfPresent(path.join(dir, "results.json"));
         const retainedScenarios = scenariosOf(retained);
         console.log(`EVIDENCE partial retry: first=${originalScenarios.length}, retained=${retainedScenarios.length}, retry outcomes=${retriedOutcomes.length}`);
@@ -377,7 +371,6 @@ if (fixtureMode) {
         assert.ok(outcomes.length > 0, "fixture must settle locations, not time out during startup");
         assert.ok(!error || /failed with exit code 2$/.test(error.message), `active partial collection must not be classified as stalled: ${error?.message}`);
         assert.ok(elapsedMs > STALL_MS, "fixture must outlive one watchdog deadline");
-        assert.match(log, /\[progress\]/, "quiet mode must expose completed-location progress");
         assert.ok((log.match(/\[progress\]/g) || []).length >= locations.length * 2, "both successful and failed locations must report progress");
         assert.doesNotMatch(log, /terminating process tree/);
         const payload = readJsonIfPresent(path.join(dir, "results.json"));

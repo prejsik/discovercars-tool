@@ -202,7 +202,6 @@ try {
     await page.getByLabel('Źródło narzutów NCT1', { exact: true }).selectOption('KATC');
     await validate(page);
     handlers.publish = () => ({ status: 409, json: { error: 'Konfiguracja źródłowa zmieniła się.' } });
-    page.once('dialog', dialog => dialog.accept());
     await publishButton(page).click();
     await page.getByRole('alert').filter({ hasText: 'Konfiguracja źródłowa zmieniła się.' }).waitFor();
     await page.getByText('old-active.xlsx', { exact: true }).waitFor();
@@ -244,7 +243,6 @@ try {
     await page.getByRole('button', { name: 'Sprawdź plik', exact: true }).click();
     await publishButton(page).waitFor();
     assert.equal(await page.getByLabel('Ten plik jest już wgrany do DiscoverCars', { exact: true }).isChecked(), false);
-    page.once('dialog', dialog => dialog.accept());
     await publishButton(page).click();
     await page.getByRole('status').filter({ hasText: 'Nowa baza zapisana na GitHubie' }).waitFor();
     assert.equal(publications.length, 2);

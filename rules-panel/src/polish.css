@@ -279,8 +279,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .dashboard-metric > span:first-child { min-height: 0; font-weight: 500; color: var(--ink-2); }
 .dashboard-metric > strong { font-size: 30px; line-height: 1.15; font-weight: 600; }
-.dashboard-metric .metric-bars { margin-top: 8px; }
-.dashboard-metric .metric-bars i { border-radius: 1px 1px 0 0; }
 .dashboard-metric:hover { border-color: var(--ink); }
 
 /* 12. Mapa i macierz cen ------------------------------------------------------ */
@@ -369,5 +367,4 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .dashboard-status > div { padding-right: 12px; }
   .dashboard-status > div:nth-child(even) { padding-left: 12px; }
   .dashboard-metric > strong { font-size: 26px; }
-  .footnote, .rule-summary > span, .history-list li > div > span { font-size: 12px; }
 }

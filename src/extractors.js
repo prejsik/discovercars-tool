@@ -604,11 +604,6 @@ function sortOffersByPrice(offers) {
   return [...offers].sort((left, right) => left.total_price - right.total_price);
 }
 
-function chooseCheapestOffer(offers) {
-  const sorted = sortOffersByPrice(offers);
-  return sorted[0] || null;
-}
-
 function extractOffersFromPayload(payload, context) {
   const offers = [];
   const visited = new Set();
@@ -877,7 +872,6 @@ async function extractOffersFromDom(page, context) {
 }
 
 module.exports = {
-  chooseCheapestOffer,
   dedupeOffers,
   extractOffersFromDom,
   extractOffersFromPayload,

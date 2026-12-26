@@ -23,7 +23,6 @@ const preview = (model, extra = {}) => policy.previewPolicy(model, {
 });
 
 test('matrix helper is exported and creates six scoped rows without changing existing documents', () => {
-  assert.equal(typeof policy.addFloorMatrix, 'function');
   const fields = input();
   const model = policy.addFloorMatrix(original, fields);
   const document = policy.toDocuments(model);

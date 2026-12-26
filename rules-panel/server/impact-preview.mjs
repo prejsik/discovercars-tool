@@ -240,7 +240,6 @@ export async function runImpactPreview(input, { now = new Date() } = {}) {
       resultsKind: values.results ? "raw_and_final" : "final_recommendations", coverage,
       runId: request.runId, dataCollectedAt: new Date(Math.min(...times)).toISOString(), completedAt: now.toISOString(),
       provenance: { hashes, engineHashes, sourceRunId: manifest.run_id, sourceRunRevision: manifest.git_sha, sourceStatus: manifest.status },
-      freshness: { maximumAgeHours: 24, oldestAgeSeconds: Math.ceil((now.getTime() - Math.min(...times)) / 1000) },
       limits: { maxImportRows: request.proposed.excel.max_import_rows ?? null,
         pickupDateExpansion: request.proposed.excel.pickup_date_expansion ?? { enabled: false }, sampleLimit: 20 }, ...summary,
       limitations: ["To odtworzenie zapisanych danych, nie gwarancja przyszlej pozycji ani przychodu.",

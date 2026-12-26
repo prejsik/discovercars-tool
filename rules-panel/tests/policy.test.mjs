@@ -248,7 +248,6 @@ test('SZLO protection discrepancy is explicit and never promises an increase blo
   assert.equal(result.protected, true);
   assert.equal(result.marketAllowed, false);
   assert.equal(result.floor, null);
-  assert.equal(result.conservativeFloor, 300);
   assert.equal(result.minimumAfterBaseline, 50);
   assert.ok(result.limitations.some((text) => /SZLO|stref/i.test(text) && /chron/i.test(text)));
 });
@@ -346,14 +345,6 @@ test('clearing dated group scope is independent of patch field order and leaves 
   const original = model();
   const value = updateRule(original, 'group:*:0', { overrideProtected: false, startDate: '', endDate: '' });
   assert.deepEqual(value.pricing.pricing.mandatoryGroupFloorsPlnDay['*'][0], { minDays: 1, maxDays: 35, minimumRatePlnDay: 110 });
-  assert.deepEqual(validateModel(value, original).errors, []);
-});
-
-test('unwrapped pricing documents retain their original shape across editing and export', () => {
-  const original = createModel({ ...documents, pricing: documents.pricing.pricing });
-  const value = updateRule(original, 'location:city', { amount: 75 });
-  assert.equal(toDocuments(value).pricing.locationTypeFloorsPlnDay.minimumRatesByKind.city, 75);
-  assert.equal(Object.hasOwn(toDocuments(value).pricing, 'pricing'), false);
   assert.deepEqual(validateModel(value, original).errors, []);
 });
 

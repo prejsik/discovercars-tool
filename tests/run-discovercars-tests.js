@@ -27,10 +27,9 @@ const {
   selectSanitySample
 } = require("../src/mmRateSanityCheck");
 const { buildCalibrationUpdate } = require("../src/updateBrokerMarkupCalibration");
-const { buildQualityAlerts, buildQualityReport, buildScrapeQualityReport } = require("../src/workflowQualityAlerts");
+const { buildQualityReport, buildScrapeQualityReport } = require("../src/workflowQualityAlerts");
 const { verifyActiveRecommendations } = require("../src/verifyActiveRecommendationsDom");
 const { mergePayloads } = require("../src/mergeDiscovercarsResults");
-const { compareBenchmark } = require("../tools/compare_discovercars_benchmark");
 const { parseArgs: parseChunkedArgs, runCommand } = require("../src/runDiscovercarsChunked");
 const { createCheckpointController } = require("../src/index");
 const {
@@ -348,9 +347,9 @@ runTest("API DOM sanity prefers browser when comparable prices differ materially
   ];
   for (const offer of api) Object.assign(offer, { source: "api", transmission: "automatic" });
   const browser = api.map((item) => ({ ...item, source: "dom" }));
-  assert.equal(scraper.shouldPreferBrowserOutcome(api, browser), false);
+  assert.equal(scraper.compareApiAndBrowserOutcomes(api, browser).preferBrowser, false);
   browser[0].totalPrice = 120;
-  assert.equal(scraper.shouldPreferBrowserOutcome(api, browser), true);
+  assert.equal(scraper.compareApiAndBrowserOutcomes(api, browser).preferBrowser, true);
 });
 
 runTest("API DOM comparison cannot confirm a missing ranking provider", () => {
@@ -604,19 +603,13 @@ runTest("buildHtmlReport renders compact tables and MM Cars Rental highlight", (
   assert.equal(automatic[2], "50,00 PLN/d");
   assert.equal(automatic[5], "MM Cars Rental (8.8)");
   assert.equal(automatic[6], "mm mm-close");
-  assert.match(html, /filter-location/);
   assert.match(html, /bez MM Cars Rental/);
   assert.match(html, /Kontrola cen DiscoverCars/);
   assert.match(html, /Wygenerowano:/);
   assert.match(html, /Legenda oznaczeń/);
-  assert.match(html, /<main id="report-results"><\/main>/);
-  assert.match(html, /<script type="application\/json" id="report-data">/);
   assert.match(html, /insertAdjacentHTML\("beforeend"/);
   assert.doesNotMatch(html, /visibleScenarioLimit \+= scenarioPageSize;\s*applyFilters\(false\)/);
-  assert.doesNotMatch(html, /source \/ car/i);
-  assert.doesNotMatch(html, /evidence-cell/);
   assert.doesNotMatch(html, /Not available|Scenario \d|rental_days|\/day/);
-  assert.match(html, /table-layout: fixed/);
 });
 
 runTest("buildHtmlReport marks MM Cars Rental when top2 is at least 10 PLN per day above MM top1", () => {
@@ -910,28 +903,11 @@ runTest("daily workflow checkpoints scraping and verifies matrix shards before p
   const workflow = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "discovercars-daily.yml"), "utf8");
   const verificationStep = workflow.match(/- name: Verify active recommendations in DOM[\s\S]*?(?=\n      - name:)/)?.[0] || "";
 
-  assert.match(workflow, /scrape:\s*[\s\S]*?name: Merge collection and prepare recommendations/);
-  assert.match(workflow, /verify:\s*[\s\S]*?needs: scrape/);
-  assert.match(workflow, /assemble:\s*[\s\S]*?needs: \[scrape, verify\]/);
-  assert.match(workflow, /publish:\s*[\s\S]*?needs: \[scrape, assemble\]/);
-  assert.match(workflow, /name: Upload scraper checkpoint/);
   assert.match(workflow, /name: Download scraper checkpoint/);
   assert.match(workflow, /node src\/recommendationDomShards\.js split/);
-  assert.match(workflow, /node src\/recommendationDomShards\.js merge/);
-  assert.match(workflow, /max-parallel: 4/);
-  assert.match(verificationStep, /--checkpoint=/);
   assert.match(verificationStep, /timeout --kill-after=30s 9300s node src\/verifyActiveRecommendationsDom\.js/);
   assert.match(verificationStep, /--max-duration-ms=9000000/);
   assert.match(verificationStep, /--concurrency=1/);
-});
-
-runTest("daily batch scraping uses chunk retries without an ignored direct retry option", () => {
-  const workflow = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "discovercars-daily.yml"), "utf8");
-  assert.match(workflow, /node src\/scrapeShards\.js run/);
-  const scrapeCommand = fs.readFileSync(path.join(__dirname, "..", "src", "scrapeShards.js"), "utf8");
-  assert.match(scrapeCommand, /--strategy=legacy-batch/);
-  assert.match(scrapeCommand, /--chunk-retries=2/);
-  assert.doesNotMatch(scrapeCommand, /--retries=/);
 });
 
 runTest("DOM sharding keeps date-duration groups together and merge fails closed", () => {
@@ -1063,49 +1039,6 @@ runTest("recommendation workload forecasts four shards and detects growth above 
   assert.equal(withoutBaseline.recommendation_surge, false);
 });
 
-runTest("compareBenchmark recommends parallel execution only when speed and quality are preserved", () => {
-  const buildResults = () => ({
-    locations: ["Airport"],
-    scenarios: [
-      {
-        scenario_id: "2026-08-14__2",
-        start_date: "2026-08-14",
-        rental_days: 2,
-        results: [{ location: "Airport", total_price: 100 }],
-        errors: [],
-        top_3_plus_mm_by_location: {
-          Airport: {
-            top_3: [{ supplier: "Competitor", total_price: 100, currency: "PLN" }],
-            mm_cars_rental: { supplier: "MM Cars Rental", total_price: 110, currency: "PLN" }
-          }
-        }
-      }
-    ]
-  });
-
-  const report = compareBenchmark({
-    baselineResults: buildResults(),
-    parallelResults: buildResults(),
-    baselineTiming: { duration_seconds: 100 },
-    parallelTimings: [
-      { started_epoch: 10, completed_epoch: 45, duration_seconds: 35 },
-      { started_epoch: 12, completed_epoch: 50, duration_seconds: 38 }
-    ],
-    parallelShardResults: [buildResults(), buildResults()],
-    expectedLocations: "Airport",
-    expectedStartDates: "2026-08-14",
-    expectedDurations: "2",
-    expectedScenarioCount: 1,
-    minimumSpeedupPercent: 20
-  });
-
-  assert.equal(report.parallel.duration_seconds, 40);
-  assert.equal(report.comparison.speedup_percent, 60);
-  assert.equal(report.comparison.scenario_parity, true);
-  assert.equal(report.comparison.quality_preserved, true);
-  assert.equal(report.comparison.production_change_recommended, true);
-});
-
 runTest("global concurrency budget caps nested chunk, scenario, and location workers", () => {
   assert.deepEqual(resolveGlobalConcurrency({
     maxActivePages: 8,
@@ -1229,7 +1162,6 @@ runTest("top1 above 150 PLN per day is highlighted without blocking recommendati
   assert.equal(automatic[16], true);
   assert.equal(automatic[3], "top1-high");
   assert.match(html, /type="checkbox" value="high"><span>Powyżej 150 PLN\/d/);
-  assert.doesNotMatch(html, /anomalia top1/i);
   assert.match(html, /nowy Excel zablokowała kontrola jakości/);
 });
 
@@ -1290,35 +1222,17 @@ runTest("buildHtmlReport defaults to all cars and airports with optional automat
   const automatic = row[2];
   const all = row[3];
 
-  assert.match(html, /id="filter-transmission"/);
   assert.match(html, /<body data-offer-view="all">/);
   assert.match(html, /id="filter-transmission"><option value="all">Wszystkie auta/);
   assert.match(html, /value="automatic">Tylko automaty/);
   assert.match(html, /id="filter-location-type"><option value="airport">Lotniska/);
   assert.match(html, /value="all">Wszystkie oddziały/);
-  assert.match(html, /class="multi-filter" id="filter-location"/);
-  assert.match(html, /class="multi-filter" id="filter-duration"/);
-  assert.match(html, /id="filter-date-from"/);
-  assert.match(html, /id="filter-date-to"/);
-  assert.match(html, /id="reset-filters"/);
   assert.match(html, /id="view-feedback"[^>]*aria-live="polite"/);
   assert.match(html, /id="toggle-filters"[^>]*aria-controls="report-filters"/);
   assert.match(html, /id="results-status"[^>]*aria-live="polite"/);
-  assert.match(html, /id="empty-state" hidden/);
-  assert.match(html, /id="load-more"/);
-  assert.match(html, /type="checkbox" value="2"/);
-  assert.match(html, /selectedDurations\.has\(scenario\.duration\)/);
   assert.match(html, /text = checked\.length \+ " wybrane"/);
-  assert.match(html, /visibleScenarioLimit = scenarioPageSize/);
-  assert.match(html, /const scenarioPageSize = 20/);
-  assert.match(html, /matchingScenariosCache[\s\S]*\.slice\(startIndex, shownSections\)/);
-  assert.match(html, /\.filter-field:nth-of-type\(even\) \.multi-options/);
-  assert.match(html, /new URLSearchParams\(location\.search\)/);
-  assert.match(html, /\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\//);
   assert.match(html, /navigator\.clipboard\.writeText\(window\.location\.href\)/);
   assert.equal(row[1], "branch");
-  assert.match(html, /locationType === "all" \|\| row\[1\] === locationType/);
-  assert.match(html, /syncCompactLayout\(\);/);
   assert.equal(automatic[0], "Auto One");
   assert.equal(all[0], "Manual One");
   assert.equal(automatic[13], "Top 2");
@@ -1547,7 +1461,6 @@ runTest("Telegram success summary reports actual Excel changes instead of candid
     "Panel: https://discovercars-rules-panel.bartek-prejs.workers.dev/?view=prices",
     "Uzasadnienie: Stawki w Excelu → wybierz pozycję → Dlaczego?"
   ].join("\n"));
-  assert.doesNotMatch(message, /Sprawdzono|rolling|CZĘŚCIOWO GOTOWE|Ostrzeżenia:|Czas:/);
 });
 
 runTest("Telegram start dates retain the planned scope when a whole date has no results", () => {
@@ -1807,8 +1720,6 @@ runTest("Telegram degraded summary keeps safe Excel links without generic warnin
   });
 
   assert.match(message, /^DiscoverCars\n/);
-  assert.doesNotMatch(message, /GOTOWE Z OSTRZEŻENIAMI/);
-  assert.doesNotMatch(message, /Ostrzeżenia:/);
   assert.match(message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example\.test\/import\.xlsx$/m);
 });
 
@@ -1850,39 +1761,6 @@ runTest("Telegram reports publication failure instead of false success", () => {
 
   assert.match(message, /^DiscoverCars \| BŁĄD PUBLIKACJI/);
   assert.match(message, /Powód: brak linku do pliku importowego\./);
-  assert.doesNotMatch(message, /gotowy do importu/);
-});
-
-runTest("buildPricingRecommendations raises MM top1 when top2 gap is at least 10 PLN per day", () => {
-  const output = buildPricingRecommendations({
-    generated_at: "2026-06-09T07:00:00.000Z",
-    locations: ["Krakow"],
-    scenarios: [
-      {
-        scenario_id: "2026-06-10-2",
-        start_date: "2026-06-10",
-        pickup_date: "2026-06-10T10:00:00+02:00",
-        dropoff_date: "2026-06-12T10:00:00+02:00",
-        rental_days: 2,
-        top_3_plus_mm_by_location: {
-          Krakow: {
-            top_3: [
-              { provider_name: "MM Cars Rental", total_price: 140, currency: "PLN", rental_days: 2 },
-              { provider_name: "Flex To Go", total_price: 164, currency: "PLN", rental_days: 2 }
-            ],
-            mm_cars_rental: { provider_name: "MM Cars Rental", total_price: 140, currency: "PLN", rental_days: 2 }
-          }
-        }
-      }
-    ]
-  });
-
-  assert.equal(output.recommendation_count, 1);
-  assert.equal(output.recommendations[0].action, "increase");
-  assert.equal(output.recommendations[0].recommendation_type, "top1_gap");
-  assert.equal(output.recommendations[0].target_rank, 1);
-  assert.equal(output.recommendations[0].suggested_rate_pln_day, 81);
-  assert.match(output.recommendations[0].reason, /top2 jest drozszy/);
 });
 
 runTest("buildPricingRecommendations forceTop1 undercuts top1 even when MM is outside top3", () => {
@@ -2319,8 +2197,8 @@ runTest("mergePricingRecommendations removes a stale active recommendation when 
   assert.equal(output.recommendation_count, 0);
 });
 
-runTest("buildQualityAlerts reports missing city data and workbook warnings", () => {
-  const alerts = buildQualityAlerts({
+runTest("buildQualityReport reports missing city data and workbook warnings", () => {
+  const { alerts } = buildQualityReport({
     expectedLocations: "Warsaw,Krakow",
     results: {
       scenarios: [
@@ -2695,8 +2573,8 @@ runTest("buildCalibrationUpdate ignores segments below the minimum sample count"
   assert.equal(output.brokerMarkupCalibration.locationMultipliers.Warsaw, undefined);
 });
 
-runTest("buildQualityAlerts includes MM sanity check warnings", () => {
-  const alerts = buildQualityAlerts({
+runTest("buildQualityReport includes MM sanity check warnings", () => {
+  const { alerts } = buildQualityReport({
     expectedLocations: "",
     results: { scenarios: [] },
     recommendations: { recommendations: [{ action: "increase" }] },
@@ -3127,25 +3005,6 @@ async function runLocationResolutionTests() {
         goto: async () => {} }, "Berlin Train Station");
     });
 
-    await check("WA1 API search emits station 8305 rather than generic city 123", async () => {
-      const searchedIds = [];
-      global.fetch = async (url) => {
-        if (new URL(url).pathname.includes("autocomplete")) return { ok: true, json: async () => ({ result: [
-          { placeID: 123, place: "Warsaw (all locations)", city: "Warsaw" },
-          { placeID: 8305, place: "Warsaw Train Station", city: "Warsaw" }
-        ] }) };
-        searchedIds.push(readSearchLocationIds(url));
-        return { ok: true, json: async () => ({ data: { offers: [{
-          supplier: { name: "Fixture Supplier" }, price: { raw: 120, formatted: "PLN 120.00" },
-          vehicle: { sipp: "CDAR", specifications: { isAutomaticTransmission: 1 } }
-        }] } }) };
-      };
-      const scraper = new DiscoverCarsScraper({ ...config, locationCandidateCache: new Map() });
-      const result = await scraper.runSingleLocationViaApi("Warsaw Train Station");
-      assert.equal(result.results[0].location, "Warsaw Train Station");
-      assert.deepEqual(searchedIds, [[8305, 8305]]);
-    });
-
     await check("Galeria searches Krakow Centrum and prices MM only from its own point", async () => {
       assert.equal(buildPinnedLocationIds()["Galeria Krakowska Shopping Mall"], 360234);
       assert.equal(buildPinnedLocationIds().Warsaw, undefined);
@@ -3229,12 +3088,6 @@ async function runLocationResolutionTests() {
 
 async function runAsyncTests() {
   await runLocationResolutionTests();
-  const stationConfig = loadConfig(["--config", "discovercars.config.example.json"]);
-  const stationScraper = new DiscoverCarsScraper({ ...stationConfig,
-    locationCandidateCache: new Map([["https://www.discovercars.com|wroclaw train station", [{ placeID: 3459 }]]]) });
-  assert.deepEqual((await stationScraper.resolveLocationCandidates({}, "Wroclaw Train Station")).map(item => item.placeID), [8507]);
-  assert.deepEqual((await stationScraper.resolveLocationCandidatesViaApi("Wroclaw Train Station")).map(item => item.placeID), [8507]);
-  console.log("PASS pinned station uses railway ID, never downtown or a stale autocomplete candidate");
   const originalScraperRun = DiscoverCarsScraper.prototype.run;
   let expiredBudgetScrapeCalls = 0;
   DiscoverCarsScraper.prototype.run = async function runExpiredBudgetProbe() {

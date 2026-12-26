@@ -321,8 +321,6 @@ async function runLegacyFallbackBatch(options) {
     speedMode: options.speedMode || "safe",
     transmissionFilter: options.transmissionFilter || "automatic",
     browserProvider: options.browserProvider || null,
-    browserExecutablePath: null,
-    outputCsv: path.resolve("output", `discovercars-fallback-batch-${Date.now()}.csv`),
     artifactsDir: path.resolve("artifacts", "discovercars")
   });
 

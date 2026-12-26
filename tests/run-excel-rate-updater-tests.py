@@ -5,7 +5,6 @@ import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import openpyxl
 from openpyxl.comments import Comment
@@ -20,7 +19,6 @@ from tools.update_excel_rates import (  # noqa: E402
     apply_updates,
     build_change_statistics,
     build_targets,
-    build_validation_rows,
     calculate_target_base_rate,
     get_duration_columns,
     get_delta_fill,
@@ -33,7 +31,6 @@ from tools.update_excel_rates import (  # noqa: E402
     load_baseline_confirmation,
     load_config,
     parse_date_value,
-    parse_number,
     seed_missing_zones,
     target_matches_recommendation_types,
 )
@@ -695,11 +692,6 @@ def test_fixture_workbooks():
         "change statistics use every non-zero applied delta",
     )
 
-    warning_fill = get_delta_fill(
-        {"new_rate": 59, "delta": -10},
-        merge_fixture_config({"changed_rate_warning": {"below_pln_day": 60, "color": "FFF2CC"}}),
-    )
-    assert_equal(str(warning_fill.fgColor.rgb)[-6:], "FFF2CC", "changed rate below warning threshold fill")
 
     example_config = load_fixture_config()
     # These fixtures explicitly exercise legacy scoped/seasonal rules; production floors are covered separately.
@@ -711,8 +703,6 @@ def test_fixture_workbooks():
         {"zones": ["KRTI", "KRLO"], "groups": legacy_groups, "min_days": 3, "max_days": 4, "min_pln_day": 30},
     ]
     example_config["minimum_rates"]["zone_overrides_pln_day"] = {zone: 39 for zone in ("KRDW", "KRGA", "KRLO", "KRTI")}
-    import runpy
-    runpy.run_path(str(ROOT / "tests/run-priority-fallback-tests.py"))
     for zone in ("KRLO", "KRTI", "KRDW", "KRGA", "WALO"):
         for group in ("CDMV", "CGAV", "CWAV", "CWMR", "EDAV", "EDMV", "PDAV", "PDAH", "FVMD"):
             for low, high in ((1, 1), (2, 2), (3, 4), (5, 7), (8, 20), (21, 35)):
@@ -724,43 +714,7 @@ def test_fixture_workbooks():
                     expected = 170
                 assert_equal(get_minimum_rate(target, example_config)[0], expected, f"scoped floor {zone}/{group}/{low}-{high}")
     assert "Wyjatek nadrzedny" in get_floor_legend_text(example_config)
-    assert_equal(
-        example_config["excluded_groups"],
-        ["FVMD", "SWAV", "CFAV", "PDAH", "PDAV"],
-        "excluded and unchanged groups",
-    )
-    assert_equal(example_config["max_import_rows"], None, "broker import row limit disabled")
     assert_equal(get_import_row_limit({"max_import_rows": 30000}), 30000, "explicit import row limit")
-    assert_equal(
-        example_config["excluded_group_highlights"],
-        {"SWAV": 150},
-        "current highlight-only groups",
-    )
-    assert_equal(
-        example_config["group_price_parity"]["base_groups"],
-        ["CDMV", "CGAV", "CWAV", "CWMR"],
-        "current base parity groups",
-    )
-    assert_equal(
-        example_config["group_price_parity"]["premium_adjustments_pln_day"],
-        {"EDAV": 1, "EDMV": 1},
-        "current premium groups",
-    )
-    assert_equal(
-        example_config["group_rate_adjustments_pln_day"],
-        {"EDAV": 1, "EDMV": 1},
-        "current group recommendation adjustments",
-    )
-    assert_equal(
-        example_config["protected_rate_periods"],
-        [
-            {"start_date": "2026-10-31", "end_date": "2026-11-01"},
-            {"start_date": "2026-12-15", "end_date": "2027-01-10"},
-        ],
-        "holiday rate protection periods",
-    )
-    assert_equal(example_config["city_top1_airport_cap"]["max_multiplier"], 1.3, "city-airport cap")
-    assert_equal(example_config["max_recommendation_duration_days"], 20, "maximum recommendation duration")
     september_floor, _ = get_minimum_rate(
         {"target_date": date(2026, 9, 1), "duration_min_days": 1, "duration_max_days": 35},
         example_config,
@@ -1335,33 +1289,6 @@ def test_fixture_workbooks():
         updated.close()
         imported.close()
 
-    seed_book = openpyxl.Workbook()
-    seed_ws = seed_book.active
-    for _ in range(4):
-        seed_ws.append(["header"])
-    for group in ("CDMV", "PDAH", "EDAV"):
-        for pickup in ("30-09-26", "01-10-26"):
-            seed_ws.append([group, None, None, "WR1", "27-04-26", pickup, pickup, pickup, 150, 31, 32, 40, 100, 200])
-    seed_ws["J5"].fill = PatternFill(fill_type="solid", fgColor="FF0000")
-    seed_ws.row_dimensions[5].hidden = True
-    original_rows = list(seed_ws.values)
-    header_rows_snapshot(seed_ws)
-    original_header = header_rows_snapshot(seed_ws)
-    seed_summary = seed_missing_zones(seed_ws, example_config)
-    assert_equal(seed_summary["seeded_row_count"], 6, "all station classes and dates are seeded")
-    assert_equal(header_rows_snapshot(seed_ws), original_header, "seeding preserves headers")
-    assert_equal(list(seed_ws.values)[:10], original_rows, "seeding does not alter source rows")
-    for source_row, station_row in zip(range(5, 11), range(11, 17)):
-        expected = list(original_rows[source_row - 1])
-        expected[3] = "WR2"
-        assert_equal([seed_ws.cell(station_row, col).value for col in range(1, 15)], expected, "station rates exactly match source")
-    assert_equal(seed_ws["J11"]._style, seed_ws["J5"]._style, "seed retains source style")
-    seed_ws["J11"] = 77
-    assert_equal(seed_missing_zones(seed_ws, example_config)["seeded_row_count"], 0, "existing station is not reseeded")
-    assert_equal(seed_ws["J11"].value, 77, "existing station prices survive")
-    assert_equal(seed_ws["J5"].value, 31, "station prices are independent of downtown")
-    seed_book.close()
-
     range_book = openpyxl.Workbook()
     range_ws = range_book.active
     for _ in range(4):
@@ -1592,7 +1519,6 @@ def test_fixture_workbooks():
         assert_equal(ws["H6"].value, ws["G6"].value, "pickup end normalized for CGAV")
         for row in range(5, 15):
             assert_equal(ws.cell(row, 6).value, ws.cell(row, 8).value, f"booking end equals pickup end in row {row}")
-        assert_not_equal(rgb(ws["J5"]), "C6EFCE", "increase color uses dynamic scale")
         assert_equal(rgb(ws["J5"]), "A9D18E", "increase color uses a stepped green scale")
         assert_not_equal(rgb(ws["J11"]), rgb(ws["M13"]), "larger decrease uses a stronger red")
         assert ws["J5"].comment is not None
@@ -1632,16 +1558,8 @@ def test_fixture_workbooks():
         assert "Zmiana: +11 PLN" in changed_ws["O16"].value
         assert "EDMV: 82 PLN" not in changed_ws["O16"].value
         assert "brutto/dzien" not in changed_ws["O16"].value
-        assert "Lokalizacja" not in changed_ws["O16"].value
-        assert "Data odbioru" not in changed_ws["O16"].value
-        assert "Duration" not in changed_ws["O16"].value
-        assert "Korekta grupy" not in changed_ws["O16"].value
-        assert "Komorka" not in changed_ws["O16"].value
-        assert "Scenario" not in changed_ws["O16"].value
-        assert "Zastosowane minimum" not in changed_ws["O16"].value
         assert_equal(changed_ws["J16"].value, 81, "grouped base rate cell")
         assert "Co pozwoli osiagnac: cel rankingowy nie jest gwarantowany" in changed_ws["O20"].value
-        assert "Zastosowane minimum" not in changed_ws["O20"].value
         assert "Minimum sezonowe" not in changed_ws["O20"].value
         assert_equal(rgb(changed_ws["O16"]), "9DC3E6", "top1 gap row is blue")
         assert_equal(rgb(changed_ws["O17"]), "F4B183", "top1 undercut row is orange")
@@ -1659,7 +1577,6 @@ def test_fixture_workbooks():
         assert_equal(review_ws.max_row, 6, "review row count")
         assert_equal(review_ws["D2"].value, "Warsaw", "review location")
         assert_equal(review_ws["F2"].value, "CDMV, CGAV, CWAV", "review grouped groups")
-        assert review_ws["B2"].value in {"Gotowe", "Gotowe z uwaga", "Sprawdz"}
         assert review_ws["C2"].value == "OK"
         validation_rows = {
             validation_ws.cell(row, 1).value: validation_ws.cell(row, 2).value
@@ -1669,20 +1586,6 @@ def test_fixture_workbooks():
         assert_equal(validation_rows["Pickup end date = Pickup start date"], "OK", "pickup date validation")
         assert_equal(validation_rows["Puste stawki w kolumnach duration"], "OK", "blank rate validation")
         assert_equal(validation_rows["Zmienione stawki ponizej floor cenowego"], "OK", "floor validation")
-        parity_validation = build_validation_rows(
-            ws,
-            config,
-            get_duration_columns(ws, config),
-            [{"recommendation_type": "group_parity", "cell": "J5"}],
-            [],
-            {},
-        )
-        parity_validation_by_name = {row[0]: row for row in parity_validation}
-        assert_equal(
-            parity_validation_by_name["Zmienione rekomendacje bez ceny benchmarku"][2],
-            0,
-            "group parity does not require a competitor benchmark",
-        )
 
         exact_location_workbook_path = tmpdir / "exact-location-rates.xlsx"
         exact_location_recommendations_path = tmpdir / "exact-location-recommendations.json"

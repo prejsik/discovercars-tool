@@ -94,9 +94,7 @@ Wspolny kontrakt harmonogramu (`src/discovercarsScheduleConfig.js`, czysty Commo
 
 - `warsawParts(now)` zwraca `{date, hour, minute}` w `Europe/Warsaw`, a `nextDate(date)` nastepna date kalendarzowa `YYYY-MM-DD`.
 - `dueSchedule(now, windowMinutes = 25)` zwraca `null` poza oknem albo `{slot, reportDate, key, rollingDays}`. Okno liczone po minutach obejmuje oba konce: `09:37`..`10:02` oraz `18:07`..`18:32`. Klucz ma format `day-YYYY-MM-DD` lub `night-YYYY-MM-DD` i musi byc wspolny dla Cloudflare, GitHub i watchdogu.
-- `resolveCronSchedule(cron, createdAt)` odtwarza ostatni nominalny trigger UTC przed utworzeniem runa (takze po opoznieniu przez polnoc), zwraca ten sam kontekst albo `null` dla nieaktywnego wariantu DST lub wycofanego starego crona; nieznany cron jest bledem. Bramka root nadal odrzuca nieaktualne daty i sprawdza artefakty claim/published zamiast samego statusu success.
-
-Watchdog `tools/dispatch_daily_scraper.js` wybiera oba sloty przez `dueSchedule`, monitoruje oczekujacy run, dopuszcza najwyzej trzy proby na klucz i nie ponawia slepo POST po bledzie/timeout. Timer `deploy/discovercars-scheduler.timer` sprawdza start oraz okna +5/+25 minut dla obu slotow, bez nadrabiania poza oknem. Pliki sa konfiguracja do wdrozenia; lokalna zmiana nie wlacza timera ani triggera Cloudflare.
+- `resolveCronSchedule(cron, createdAt)` odtwarza ostatni nominalny trigger UTC przed utworzeniem runa (takze po opoznieniu przez polnoc), zwraca ten sam kontekst albo `null` dla nieaktywnego wariantu DST; nieznany cron jest bledem. Bramka root nadal odrzuca nieaktualne daty i sprawdza artefakty claim/published zamiast samego statusu success.
 
 Jak przetestowac recznie:
 

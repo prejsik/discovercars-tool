@@ -7,7 +7,6 @@ export class PriceEvidenceReader {
   this.createRepository=createRepository;this.fetcher=fetcher;this.configs=new Map();this.zoneArchives=new Map();
  }
  async locations(repository,path,revision){
-  if(path!=='locations.config.json'||!/^[a-f0-9]{40}$/.test(revision??''))throw new PanelError(502,'Nieprawidłowa wersja konfiguracji lokalizacji.');
   if(!this.configs.has(revision)){
    const pending=repository.json(path,revision).then(value=>{
     if(!Array.isArray(value?.locations))throw new PanelError(502,'Nieprawidłowa konfiguracja lokalizacji.');

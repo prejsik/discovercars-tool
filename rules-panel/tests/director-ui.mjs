@@ -98,7 +98,6 @@ try {
   await page.getByText("2–14 dni", { exact: true }).waitFor();
   await page.getByText('Wersje raportu i Excela',{exact:true}).click();
   await page.getByText("excel-v2", { exact: true }).waitFor();
-  if (await page.getByRole('heading',{name:'Pulpit',exact:true}).count()) await page.locator('.dashboard-status > div').nth(1).getByRole('button').click();
   await page.getByText('Konfiguracja techniczna',{exact:true}).click();
   assert.match(await page.locator('main').innerText(),/Zatwierdzony 13\.10\.2026/);
   assert.doesNotMatch(await page.locator("main").innerText(), /Stan wykonania nie jest podłączony do panelu/);

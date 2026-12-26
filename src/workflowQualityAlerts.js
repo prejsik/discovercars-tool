@@ -531,10 +531,6 @@ function buildQualityReport({
   };
 }
 
-function buildQualityAlerts(input) {
-  return buildQualityReport(input).alerts;
-}
-
 function parseArgs(argv) {
   const args = {};
   for (const arg of argv) {
@@ -590,7 +586,6 @@ module.exports = {
   getPreparationFailureMessage,
   buildCompletionMessages,
   summarizeDomVerification,
-  buildQualityAlerts,
   buildQualityReport,
   buildScrapeQualityReport
 };

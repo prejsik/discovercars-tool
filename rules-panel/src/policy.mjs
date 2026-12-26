@@ -203,7 +203,6 @@ export function updateRule(model, id, patch) {
     } else {
       const mapped = { amount: 'minimumRatePlnDay', minDays: 'minDays', maxDays: 'maxDays', startDate: 'start_date', endDate: 'end_date', overrideProtected: 'override_protected_dates' }[key];
       if ((key === 'startDate' || key === 'endDate') && value === '') delete target[mapped];
-      else if (key === 'overrideProtected' && value === false && !target.start_date && !target.end_date) delete target[mapped];
       else target[mapped] = value;
     }
   }
@@ -510,7 +509,7 @@ function legacyFloor(model, rows, zone, group, pickupDate, band, duration) {
 export function previewPolicy(model, { zone, group, pickupDate, duration, baselineRate } = {}) {
   const result = {
     floor: null, protected: false, marketAllowed: false, omitted: false, minimumAfterBaseline: null,
-    reasons: [], matchedRuleIds: [], correctionFloor: null, conservativeFloor: null,
+    reasons: [], matchedRuleIds: [], correctionFloor: null,
     limitations: ['Podgląd obejmuje tylko minima reguł. Nie wylicza celu rynkowego, rzeczywistej ceny, dostępnych dowodów, narzutu brokera, limitów ani parytetu w całym arkuszu.'],
   };
   const pricing = pricingOf(model);
@@ -549,7 +548,6 @@ export function previewPolicy(model, { zone, group, pickupDate, duration, baseli
   if (duration > maximum) result.reasons.push(`Najem powyżej ${maximum} dni jest wyłączony ze zmian rynkowych.`);
   const band = DURATION_BANDS.find(([low, high]) => low <= duration && duration <= high);
   const durationScope = { minDays: band[0], maxDays: band[1] };
-  result.durationBand = [...band];
   const location = array(model.locations.locations).find((entry) => array(entry.zones).includes(zone));
   const locationRow = rows.find((row) => row.category === 'location' && row.kind === location?.kind
     && row.groups.includes(group) && row.minDays <= band[0] && row.maxDays >= band[1] && enabled && !result.protected);
@@ -560,7 +558,7 @@ export function previewPolicy(model, { zone, group, pickupDate, duration, baseli
     && row.minDays === band[0] && row.maxDays === band[1] && inDates(row, pickupDate)
     && (!result.protected || row.overrideProtected === true));
   if (result.protected && zoneRows.length) {
-    result.limitations.push('Rozbieżność ochrony SZLO i innych stref: silnik rekomendacji JS uwzględnia minimum strefy także w chronionych datach, lecz silnik Excel w Pythonie blokuje wtedy korekty minimum strefy. Obowiązujące minimum odzwierciedla Python; ostrożnościowy podgląd uwzględnia również minimum strefy.');
+    result.limitations.push('Rozbieżność ochrony SZLO i innych stref: silnik rekomendacji JS uwzględnia minimum strefy także w chronionych datach, lecz silnik Excel w Pythonie blokuje wtedy korekty minimum strefy. Obowiązujące minimum odzwierciedla Python.');
   }
   const mandatory = [...(!result.protected ? zoneRows : []), ...groupRows, ...scopedRows, ...(locationRow ? [locationRow] : [])];
   let applicable = mandatory;
@@ -577,7 +575,6 @@ export function previewPolicy(model, { zone, group, pickupDate, duration, baseli
   }
   const maximumAmount = (list) => list.length ? Math.max(...list.map((row) => row.amount)) : null;
   result.floor = maximumAmount(applicable);
-  result.conservativeFloor = maximumAmount([...applicable, ...zoneRows]);
   result.correctionFloor = maximumAmount(mandatory);
   if (locationRow
     && maximumAmount(zoneRows) < locationRow.amount && maximumAmount(groupRows) < locationRow.amount

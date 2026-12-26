@@ -872,27 +872,6 @@ function collectCheapestOverallAcrossScenarios(scenarios) {
   return cheapest;
 }
 
-function buildFallbackSummary(scenarios) {
-  const summary = {
-    scenarios_with_fallback: 0,
-    scenarios_without_fallback: 0,
-    by_reason: {}
-  };
-
-  for (const scenario of scenarios || []) {
-    const execution = scenario?.execution || {};
-    if (execution.fallback_used) {
-      summary.scenarios_with_fallback += 1;
-      const reason = execution.fallback_reason || "unspecified";
-      summary.by_reason[reason] = (summary.by_reason[reason] || 0) + 1;
-    } else {
-      summary.scenarios_without_fallback += 1;
-    }
-  }
-
-  return summary;
-}
-
 function buildApiDomMonitoringSummary(scenarios) {
   const summaries = (scenarios || []).map((scenario) => scenario?.api_dom_monitoring).filter(Boolean);
   const totals = {
@@ -985,7 +964,6 @@ function buildMultiScenarioPayload({ scenarios, cli, resolvedProfile }) {
     },
     scenarios,
     errors: flattenedErrors,
-    fallback_summary: buildFallbackSummary(scenarios),
     api_dom_monitoring: buildApiDomMonitoringSummary(scenarios),
     cheapest_overall: collectCheapestOverallAcrossScenarios(scenarios)
   };
@@ -1634,19 +1612,13 @@ async function main() {
     scenarios
   });
 
-  const logger = cli.jsonOnly
-    ? {
+  const logger = cli.verbose && !cli.jsonOnly
+    ? console
+    : {
         info: () => {},
         warn: () => {},
         error: () => {}
-      }
-    : cli.verbose
-      ? console
-      : {
-          info: () => {},
-          warn: () => {},
-          error: () => {}
-        };
+      };
 
   const scenarioPayloads = [];
   const payloadBuffer = new Array(scenarios.length).fill(null);

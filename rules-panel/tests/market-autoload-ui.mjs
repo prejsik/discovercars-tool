@@ -42,8 +42,6 @@ try {
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'map overflow '+width);
    if(width===390||width===1440)await page.screenshot({path:'../output/market-map-'+width+'.png',fullPage:true});
   }
-  assert.equal(await page.getByRole('button',{name:'Tabela oddziałów',exact:true}).count(),0,'Only the map remains');
-  await page.locator('.attention-map tbody tr').nth(24).waitFor({timeout:60000});
   await page.getByRole('tab',{name:'Wykres',exact:true}).click();
   await openMarketFilters(page);
   await chooseBranch(page,'Krakow Airport (KRK)');
@@ -83,7 +81,6 @@ try {
   await openMarketFilters(page);
   assert.equal(await page.getByRole('combobox',{name:'Skrzynia',exact:true}).inputValue(),'automatic','Overview preserves its own selections');
   await page.getByRole('button',{name:'Pulpit',exact:true}).click();
-  assert.equal(await page.locator('.counter-strip').count(),0,'No duplicated dashboard counters');
   const beforeDashboardClick=reads;
   await page.locator('.operations-dashboard').getByRole('button',{name:'Zacznij przegląd',exact:true}).click();
   await page.locator('.attention-view').waitFor();

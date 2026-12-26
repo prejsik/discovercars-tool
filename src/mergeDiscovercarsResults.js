@@ -51,27 +51,6 @@ function collectCheapestOverallAcrossScenarios(scenarios) {
   return cheapest;
 }
 
-function buildFallbackSummary(scenarios) {
-  const summary = {
-    scenarios_with_fallback: 0,
-    scenarios_without_fallback: 0,
-    by_reason: {}
-  };
-
-  for (const scenario of scenarios || []) {
-    const execution = scenario?.execution || {};
-    if (execution.fallback_used) {
-      summary.scenarios_with_fallback += 1;
-      const reason = execution.fallback_reason || "unspecified";
-      summary.by_reason[reason] = (summary.by_reason[reason] || 0) + 1;
-    } else {
-      summary.scenarios_without_fallback += 1;
-    }
-  }
-
-  return summary;
-}
-
 function inferLocations(payloads, scenarios) {
   const fromRoots = payloads.flatMap((payload) => (Array.isArray(payload.locations) ? payload.locations : []));
   if (fromRoots.length) {
@@ -302,14 +281,9 @@ function mergePayloads(payloads, sourceFiles = []) {
     rental_day_options: rentalDayOptions,
     execution_profile: {
       mode: "chunked-merge",
-      source_file_count: sourceFiles.length,
-      duplicate_scenario_count: duplicateScenarioCount,
-      partial_scenario_merge_count: partialScenarioMergeCount,
-      full_scenario_replacement_count: fullScenarioReplacementCount
     },
     scenarios,
     errors,
-    fallback_summary: buildFallbackSummary(scenarios),
     cheapest_overall: collectCheapestOverallAcrossScenarios(scenarios),
     merge_meta: {
       merged_at: mergedAt,
@@ -383,7 +357,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  collectInputFiles,
   mergePayloads,
-  sortScenarios
 };

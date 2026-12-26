@@ -40,21 +40,6 @@ function summarizeNumberList(value, rangeSeparator = "-") {
     : numbers.join(", ");
 }
 
-function recommendationStats(payload) {
-  const recommendations = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.recommendations)
-      ? payload.recommendations
-      : [];
-  const active = recommendations.filter((item) => item && item.action !== "hold");
-  const configuredTotal = Number(payload?.recommendation_count);
-  return {
-    total: Number.isFinite(configuredTotal) ? configuredTotal : active.length,
-    increases: active.filter((item) => item.action === "increase").length,
-    decreases: active.filter((item) => item.action === "decrease").length
-  };
-}
-
 function rangeLabel(env) {
   const durations = summarizeNumberList(env.DURATIONS);
   if (String(env.START_DATES || "").trim()) {
@@ -435,6 +420,5 @@ module.exports = {
   buildTelegramSummaryFromFiles,
   formatDuration,
   listStartDatesWithoutMm,
-  recommendationStats,
   summarizeNumberList
 };

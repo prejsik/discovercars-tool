@@ -113,7 +113,6 @@ const categories = {
   priority: "Cel Top 1",
   legacy: "Reguły uzupełniające",
 };
-const locationList = (model) => model.locations.locations ?? model.locations;
 const knownGroups = (model) =>
   [
     ...new Set([...model.excel.apply_groups, ...model.excel.excluded_groups]),
