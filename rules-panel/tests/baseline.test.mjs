@@ -108,6 +108,38 @@ test('baseline publication writes only original binary and its matching manifest
   assert.equal(calls.at(-1).body.force,false);
 });
 
+const publication={input:{content:'ORIGINAL_BYTES',filename:'rates.xlsx',importConfirmed:true},summary:{sha256:'a'.repeat(64)},snapshot:{source:{revision:'c'.repeat(40)},baseline:{sha256:'d'.repeat(64)}},approvedAt:'2026-12-26T10:00:00Z'};
+test('publication uploads the file while it reads the parent commit, then writes in order',async()=>{
+  const log=[];const answers={parent:{tree:{sha:'old-tree'}},blob:{sha:'binary-blob'},'/git/trees':{sha:'new-tree'},'/git/commits':{sha:'b'.repeat(40)},'/git/refs/heads/main':{}};
+  const repository=new GitHubRepository({}, {api:async(path,{method='GET'}={})=>{
+    const name=path==='/git/blobs'?'blob':method==='GET'?'parent':path;
+    log.push(`${name} starts`);await new Promise(resolve=>setTimeout(resolve,name==='blob'?20:5));log.push(`${name} ends`);
+    return answers[name];
+  }});
+  assert.equal((await repository.publishBaseline(publication)).revision,'b'.repeat(40));
+  assert.deepEqual(log,['blob starts','parent starts','parent ends','blob ends','/git/trees starts','/git/trees ends','/git/commits starts','/git/commits ends','/git/refs/heads/main starts','/git/refs/heads/main ends']);
+});
+test('main is not touched when any step of the publication fails',async t=>{
+  const unhandled=[];const listen=reason=>unhandled.push(reason);
+  process.on('unhandledRejection',listen);t.after(()=>process.off('unhandledRejection',listen));
+  const steps=['parent','blob','/git/trees','/git/commits'];
+  // Each case: which steps fail, whose message is shown, and how long the two parallel calls take.
+  for(const [broken,shown,parentMs,blobMs] of [[['parent'],'parent',1,10],[['parent'],'parent',10,1],[['blob'],'blob',10,1],[['blob'],'blob',1,10],
+    [['parent','blob'],'parent',10,1],[['parent','blob'],'parent',1,10],[['/git/trees'],'/git/trees',1,1],[['/git/commits'],'/git/commits',1,1]]) {
+    const called=[];
+    const repository=new GitHubRepository({}, {api:async(path,{method='GET'}={})=>{
+      const name=path==='/git/blobs'?'blob':method==='GET'?'parent':path;called.push(name);
+      await new Promise(resolve=>setTimeout(resolve,name==='parent'?parentMs:name==='blob'?blobMs:0));
+      if(broken.includes(name))throw Object.assign(new Error(`failed: ${name}`),{status:502});
+      return {sha:'x',tree:{sha:'old-tree'}};
+    }});
+    await assert.rejects(repository.publishBaseline(publication),{message:`failed: ${shown}`,status:502});
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.deepEqual(called.sort(),[...new Set(['blob','parent',...steps.slice(0,steps.indexOf(shown)+1)])].sort(),`calls when ${broken} fails`);
+  }
+  assert.deepEqual(unhandled,[]);
+});
+
 test('confirmed pair removal is recorded in the published manifest',async()=>{
   const calls=[];
   const repository=new GitHubRepository({}, {api:async(path,options={})=>{

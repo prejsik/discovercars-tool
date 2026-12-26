@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
-import { processBaseline } from '../server/baseline-onboarding-service.mjs';
+import { SaxesParser } from 'saxes';
+import { processBaseline, inspectOnce } from '../server/baseline-onboarding-service.mjs';
 import { inspectBaseline } from '../server/baseline.mjs';
 
 function workbook(zones, title = 'Rental rates for packages: INCLUSIVE FP') {
@@ -168,4 +169,112 @@ test('a workbook of another rate package (POA) cannot be checked or published as
       error => error.status === 422 && /INCLUSIVE FP/.test(error.message));
   }
   assert.equal(ctx.writes.length, 0);
+});
+
+// Counts complete parses, so a test can tell a remembered result from a new inspection.
+function countInspections(t) {
+  const { close } = SaxesParser.prototype; let parsed = 0;
+  t.mock.method(SaxesParser.prototype, 'close', function () { parsed++; return close.call(this); });
+  return async work => { const before = parsed; const result = await work().catch(error => error); return { result, inspected: parsed > before }; };
+}
+const upload = (ctx, zones, title) => ({ ...ctx.input, content: Buffer.from(workbook(zones, title)).toString('base64') });
+const approve = (input, check) => ({ ...input, sourceRevision: check.sourceRevision, previousSha256: check.previousSha256, checkedSha256: check.summary.sha256 });
+
+test('publication reuses the accepted check; a changed file, a changed rule and a refused file are inspected again', async t => {
+  const ctx = await setup(); const count = countInspections(t);
+  const run = (input, publish = false) => count(() => processBaseline({ ...ctx, input, publish, actor: 'director@example.com' }));
+  const input = upload(ctx, ['WALO', 'WALO', 'WALO']);
+  const { result: check, inspected } = await run(input);
+  assert.equal(inspected, true);
+
+  // Another file sent with the approval of the checked one.
+  const other = await run(approve(upload(ctx, ['WALO', 'WALO', 'WALO', 'WALO']), check), true);
+  assert.equal(other.inspected, true);
+  assert.equal(other.result.status, 409);
+
+  // A rule changed after the check. The refusal is not remembered, so the second attempt is inspected as well.
+  ctx.snapshot.documents.excel.omitted_group_zones = { WALO: ['CDMV'] };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const refused = await run(approve(input, check), true);
+    assert.equal(refused.inspected, true);
+    assert.equal(refused.result.status, 422);
+    assert.match(refused.result.message, /Klasa CDMV jest wykluczona z lokalizacji WALO/);
+  }
+  ctx.snapshot.documents.excel.omitted_group_zones = {};
+  assert.equal(ctx.writes.length, 0);
+
+  // The caller owns the result it received; the remembered one stays as it was.
+  const approved = approve(input, check);
+  check.summary.pairs.push('HACK/WALO'); check.summary.sha256 = 'f'.repeat(64);
+  const published = await run(approved, true);
+  assert.equal(published.inspected, false);
+  assert.equal(ctx.writes.length, 1);
+  assert.deepEqual(ctx.writes[0].summary, await inspectBaseline(Buffer.from(input.content, 'base64'), ctx.snapshot.documents));
+
+  // A remembered file still meets the conflict and confirmation checks.
+  assert.equal((await run({ ...approved, importConfirmed: undefined }, true)).result.status, 422);
+  assert.equal((await run({ ...approved, checkedSha256: 'd'.repeat(64) }, true)).result.status, 409);
+  ctx.snapshot.source.revision = 'c'.repeat(40);
+  const stale = await run(approved, true);
+  assert.deepEqual([stale.inspected, stale.result.status], [false, 409]);
+  assert.equal(ctx.writes.length, 1);
+});
+
+test('the same file checked with other options is inspected again', async t => {
+  const { snapshot: { documents } } = await setup(); const count = countInspections(t);
+  const bytes = workbook(['WALO', 'WALO', 'WALO', 'WALO', 'WALO']);
+  const options = { allowUnknownZones: true, requiredPackage: 'INCLUSIVE FP' };
+  assert.equal((await count(() => inspectOnce(bytes, documents, options))).inspected, true);
+  assert.equal((await count(() => inspectOnce(bytes, documents, { ...options }))).inspected, false);
+  const plain = await count(() => inspectOnce(bytes, documents));
+  assert.equal(plain.inspected, true);
+  assert.equal(Object.hasOwn(plain.result, 'unknownZones'), false);
+  const wrong = await count(() => inspectOnce(bytes, documents, { ...options, requiredPackage: 'INCLUSIVE POA' }));
+  assert.equal(wrong.inspected, true);
+  assert.match(wrong.result.message, /To nie jest cennik pakietu INCLUSIVE POA/);
+});
+
+test('a restarted panel publishes the checked file after a full inspection', async t => {
+  const ctx = await setup(); const count = countInspections(t);
+  const input = upload(ctx, ['WALO', 'WALO']);
+  const check = await processBaseline({ ...ctx, input });
+  const restarted = await import('../server/baseline-onboarding-service.mjs?restarted');
+  const published = await count(() => restarted.processBaseline({ ...ctx, input: approve(input, check), publish: true }));
+  assert.equal(published.inspected, true);
+  assert.equal(published.result.revision, 'b'.repeat(40));
+  assert.deepEqual(ctx.writes[0].summary, check.summary);
+});
+
+test('two people checking and publishing different files at once get their own results', async t => {
+  const ctx = await setup(); const count = countInspections(t);
+  const rows = [11, 12];
+  const files = rows.map(count => upload(ctx, Array(count).fill('WALO')));
+  const checks = await Promise.all(files.map(input => processBaseline({ ...ctx, input })));
+  assert.deepEqual(checks.map(check => check.summary.rowCount), rows);
+  // Each approval belongs to its own file only.
+  const crossed = await Promise.all(files.map((input, index) => processBaseline({ ...ctx, input: approve(input, checks[1 - index]), publish: true }).catch(error => error.status)));
+  assert.deepEqual(crossed, [409, 409]);
+  assert.equal(ctx.writes.length, 0);
+  const published = await count(() => Promise.all(files.map((input, index) => processBaseline({ ...ctx, input: approve(input, checks[index]), publish: true }))));
+  assert.equal(published.inspected, false);
+  assert.deepEqual(ctx.writes.map(write => [write.input.content, write.summary.rowCount]).sort((a, b) => a[1] - b[1]), files.map((input, index) => [input.content, rows[index]]));
+});
+
+test('only the last four accepted results are remembered', async t => {
+  const { snapshot: { documents } } = await setup(); const count = countInspections(t);
+  const files = [6, 7, 8, 9, 10].map(rows => workbook(Array(rows).fill('WALO')));
+  for (const bytes of files) await inspectOnce(bytes, documents);
+  assert.equal((await count(() => inspectOnce(files[4], documents))).inspected, false);
+  assert.equal((await count(() => inspectOnce(files[1], documents))).inspected, false);
+  assert.equal((await count(() => inspectOnce(files[0], documents))).inspected, true);
+});
+
+test('an unusually large result is returned but not remembered', async t => {
+  const { snapshot: { documents } } = await setup(); const count = countInspections(t);
+  const bytes = workbook(['WALO', ...Array.from({ length: 5000 }, (_, index) => `NEW${100000 + index}`)]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { result, inspected } = await count(() => inspectOnce(bytes, documents, { allowUnknownZones: true }));
+    assert.equal(inspected, true);
+    assert.equal(result.unknownZones.length, 5000);
+  }
 });

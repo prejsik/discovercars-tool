@@ -217,8 +217,12 @@ export class GitHubRepository {
   }
 
   async publishBaseline({ input, summary, snapshot, approvedAt, onboarding, removedPairs = [] }) {
+    // The upload does not need the parent commit, so both run together. An uploaded file is not visible anywhere
+    // until the commit below; when both calls fail, the error of the parent commit is reported.
+    const upload = this.api('/git/blobs', { method: 'POST', body: { content: input.content, encoding: 'base64' } });
+    upload.catch(() => {});
     const parent = await this.api(`/git/commits/${snapshot.source.revision}`);
-    const blob = await this.api('/git/blobs', { method: 'POST', body: { content: input.content, encoding: 'base64' } });
+    const blob = await upload;
     const manifest = { schema_version: 1, status: 'user_approved_baseline', approved_by: 'user', approved_at: approvedAt,
       workbook_sha256: summary.sha256, source_filename: input.filename, confirmed: input.importConfirmed === true,
       previous_baseline_sha256: snapshot.baseline.sha256,
