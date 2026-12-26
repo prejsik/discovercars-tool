@@ -2,17 +2,36 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { SaxesParser } from 'saxes';
 import { validDate } from './market-model.mjs';
 const fail = text => { throw Object.assign(new Error(text), {status:502}); };
-const attr = (node,name) => Object.values(node.attributes).find(a=>a.name===name)?.value;
+const attr = (node,name) => node.attributes[name]?.value;
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const bands = [[1,1,'I'],[2,2,'J'],[3,4,'K'],[5,7,'L'],[8,20,'M'],[21,35,'N']];
 export const rateBand = duration => bands.find(([low,high])=>duration>=low && duration<=high);
-function xml(bytes, handlers) {
+// Matches one plain cell, or the step from one plain row to the next, as openpyxl
+// and OpenXML write them. Entities, control characters and line ends that XML
+// normalises do not match on purpose: the parser reads those cells.
+const plainCells = prefix => {
+  const p=prefix&&`${prefix}:`;const text=String.raw`([^<>&\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\ufffe\uffff]*)`;
+  return new RegExp(String.raw`<${p}c r="([A-Z]+)\d+"(?: s="\d+")?(?: t="(\w+)")? ?(?:/>|>(?:<${p}v>${text}</${p}v>|<${p}is><${p}t(?: xml:space="preserve")?>${text}</${p}t></${p}is>)?</${p}c>)`
+    +String.raw`|</${p}row><${p}row(?: r="\d+")?(?: spans="[\d:]+")?(?: s="\d+")?>`,'y');
+};
+// `fast` (optional) may read ahead of the parser. It is called where a row start
+// or a cell end was just parsed, and returns where the parser should continue.
+function xml(bytes, handlers, fast) {
   if (!bytes) fail('Brak wymaganej części XLSX.');
   const parser=new SaxesParser({xmlns:true});
   parser.on('doctype',()=>fail('Niedozwolona deklaracja XML.'));
-  for (const [event,handler] of Object.entries(handlers)) parser.on(event,handler);
-  const text=strFromU8(bytes);
-  for(let offset=0;offset<text.length;offset+=65536) parser.write(text.slice(offset,offset+65536));
+  let tag=false;
+  for (const [event,handler] of Object.entries(handlers)) parser.on(event,value=>{tag=event!=='text';handler(value);});
+  const text=strFromU8(bytes);let offset=0;
+  const write=end=>{for(;offset<end;offset+=65536)parser.write(text.slice(offset,Math.min(end,offset+65536)));offset=end;};
+  const stop=/<(?:\/(?:[\w.-]+:)?c|(?:[\w.-]+:)?row\b[^<>]*)>/g;
+  while(fast) {
+    stop.lastIndex=offset;if(!stop.test(text))break;
+    // Only a tag closed by this very ">" counts, not one quoted in a comment.
+    write(stop.lastIndex-1);tag=false;write(stop.lastIndex);
+    if(tag)offset=fast(text,offset);
+  }
+  write(text.length);
   parser.close();
 }
 
@@ -45,19 +64,33 @@ export function workbookRows(bytes, sheetName) {
     closetag:node=>{if(node.local==='t')capture=false;if(node.local==='si')strings.push(value);},
   });
   const sheet=unzipSync(bytes,{filter:file=>file.name===path});
-  const rows=[];let row={};let ref;let type;let formula=false;
+  const rows=[];let row={};let ref;let type;let formula=false;const open=[];const plain=new Map();
+  const store=()=>{row[ref]=formula?null:type==='s'?strings[Number(value)]:type==='inlineStr'||type==='str'||type==='d'?value:value===''?null:Number(value);};
   xml(sheet[path],{
     opentag:node=>{
+      open.push(node);
       if(node.local==='row')row={};
       if(node.local==='c'){ref=attr(node,'r')?.replace(/\d/g,'');type=attr(node,'t');value='';formula=false;}
       if(node.local==='f')formula=true;
       if(node.local==='v'||node.local==='t')capture=true;
     },text:text=>{if(capture)value+=text;},
     closetag:node=>{
+      open.pop();
       if(node.local==='v'||node.local==='t')capture=false;
-      if(node.local==='c' && ref) row[ref]=formula?null:type==='s'?strings[Number(value)]:type==='inlineStr'||type==='str'||type==='d'?value:value===''?null:Number(value);
+      if(node.local==='c' && ref)store();
       if(node.local==='row')rows.push(row);
     },
+  },(text,at)=>{
+    const parent=open.at(-1);
+    // A namespace declared on one row does not reach the next one.
+    if(parent?.local!=='row'||capture||Object.keys(parent.ns).length)return at;
+    if(!plain.has(parent.prefix))plain.set(parent.prefix,plainCells(parent.prefix));
+    const next=plain.get(parent.prefix);next.lastIndex=at;
+    for(let match;(match=next.exec(text));at=next.lastIndex) {
+      if(match[1]===undefined){rows.push(row);row={};continue;}
+      [,ref,type]=match;value=match[3]??match[4]??'';formula=false;store();
+    }
+    return at;
   });
   rows.date1904=date1904;return rows;
 }
