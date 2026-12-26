@@ -105,6 +105,7 @@ test('price reads keep expensive metadata and binary processing off the HTTP Wor
   assert.equal(binary.status,200);
   assert.deepEqual([...new Uint8Array(await binary.arrayBuffer())],[1,2,3]);
   assert.equal(binary.headers.get('cache-control'),'private, no-store');
+  assert.equal(binary.headers.get('x-content-type-options'),'nosniff');
   assert.deepEqual(calls.map(c=>[c.name,c.actor,c.source,c.input.duration]),[
     ['prejsik/discovercars-tool',emails[0],false,3],['prejsik/discovercars-tool',emails[0],true,3],
   ]);
