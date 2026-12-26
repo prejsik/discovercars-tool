@@ -22,7 +22,9 @@ try {
  const fixture=await compactFixture(snapshot);
  await page.route('**/api/workspace',r=>r.fulfill({json:{snapshot,draft:null,history:[],capabilities:{sharedDraft:true,publish:true},status:{report:fixture.meta.report,excel:fixture.meta.excel}}}));
  await page.route('**/api/calendar-events',r=>r.fulfill({json:{items:[],revision:0}}));
+ let holdPrices=null;
  await page.context().route(/\/api\/report\/(prices|price-source)\?/,async r=>{
+  await holdPrices;
   const response=await fixture.transport(r.request().url());
   await r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
  });
@@ -141,8 +143,11 @@ try {
   if(!before){
    const matrixReads=()=>reads.filter(url=>new URL(url).searchParams.get('mode')==='matrix').length;
    const excelReads=matrixReads();
+   // Hold the answer: read files are kept, so new prices can appear at once.
+   let release;holdPrices=new Promise(resolve=>{release=resolve;});
    await page.locator('.prices-view').getByRole('group',{name:'Kod w tabeli',exact:true}).getByRole('button',{name:'KRTI',exact:true}).click();
    assert.equal(await page.locator('.prices-table').count(),0,'A code change clears old code prices');
+   holdPrices=null;release();
    await page.locator('.prices-table tbody tr').first().getByText('64,00',{exact:true}).waitFor();
    assert.equal(matrixReads(),excelReads,'Code selection does not fetch the hidden branch matrix');
   }
