@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { zipSync, strToU8 } from 'fflate';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { SaxesParser } from 'saxes';
 import { workbookRows, selectRates, readMarket, readMarketRows, combineEvidence } from '../src/price-evidence.mjs';
 import { loadPriceEvidence } from '../src/price-loader.mjs';
@@ -96,8 +97,8 @@ const book=(sheet,meta='')=>zipSync(Object.fromEntries(Object.entries({
   'xl/worksheets/sheet1.xml':sheet,
 }).map(([key,value])=>[key,strToU8(value)])),{level:0});
 const sheetOf=(rows,p='')=>`<${p}worksheet xmlns${p&&':'+p.slice(0,-1)}="urn:m" xmlns:q="urn:q"><${p}sheetData>${rows}</${p}sheetData></${p}worksheet>`;
-function parsed(xml) {
-  const strings=['zero','Kraków & ok'],rows=[];let row={},ref,type,value='',formula=false,capture=false;
+function parsed(xml,strings=['zero','Kraków & ok']) {
+  const rows=[];let row={},ref,type,value='',formula=false,capture=false;
   const parser=new SaxesParser({xmlns:true});
   parser.on('doctype',()=>{throw new Error('doctype');});
   parser.on('text',text=>{if(capture)value+=text;});
@@ -218,4 +219,37 @@ test('report and summary travel as compressible text, workbooks as binary, and h
   const cache='private, no-store';
   assert.deepEqual(types,{workbook:['application/octet-stream',cache],baseline:['application/octet-stream',cache],
     market:['text/plain; charset=utf-8',cache],summary:['application/json; charset=utf-8',cache]});
+});
+
+// Counts what the fast path leaves to the XML parser: no timing, so no noise.
+function parserShare(read) {
+  const {write}=SaxesParser.prototype;let characters=0;
+  SaxesParser.prototype.write=function(chunk){characters+=chunk?.length??0;return write.call(this,chunk);};
+  try{const rows=read();return {rows,characters};}finally{SaxesParser.prototype.write=write;}
+}
+const sharedStrings=xml=>{
+  const strings=[];let value='',capture=false;const parser=new SaxesParser({xmlns:true});
+  parser.on('text',text=>{if(capture)value+=text;});
+  parser.on('opentag',({local})=>{if(local==='si')value='';if(local==='t')capture=true;});
+  parser.on('closetag',({local})=>{if(local==='t')capture=false;if(local==='si')strings.push(value);});
+  parser.write(xml).close();return strings;
+};
+// If one of these fails after a new workbook was saved, first compare the cells.
+// Equal cells but a high parser share mean: correct, but slow on phones again.
+for(const [name,file,sheet,part,cells] of [
+  ['current baseline (OpenXML)','input/mm-cars-rental-rates-inclusive-fp.xlsx','Sheet1','xl/worksheets/sheet1.xml',100000],
+  ['published recommendations (openpyxl)','manual-reports/morning-2026-08-21--2026-09-09/recommendations-2026-08-21--2026-09-09.xlsx','Recommendations Review','xl/worksheets/sheet3.xml',10000],
+])test(`real workbook: ${name}, every cell equals the XML parser and the fast path is in use`,()=>{
+  const bytes=new Uint8Array(readFileSync(new URL(`../../${file}`,import.meta.url)));
+  const parts=unzipSync(bytes,{filter:({name})=>[part,'xl/sharedStrings.xml'].includes(name)});
+  const xml=strFromU8(parts[part]);
+  const expected=parsed(xml,parts['xl/sharedStrings.xml']?sharedStrings(strFromU8(parts['xl/sharedStrings.xml'])):[]);
+  const {rows,characters}=parserShare(()=>workbookRows(bytes,sheet));
+  assert.equal(rows.length,expected.length);let compared=0;
+  for(let i=0;i<rows.length;i++){
+    const keys=Object.keys(expected[i]);compared+=keys.length;
+    if(keys.join()!==Object.keys(rows[i]).join()||keys.some(key=>!Object.is(rows[i][key],expected[i][key])))assert.deepEqual(rows[i],expected[i],`row ${i+1}`);
+  }
+  assert.ok(compared>cells,`only ${compared} cells compared`);
+  assert.ok(characters<xml.length/4,`parser still reads ${characters} of ${xml.length} characters`);
 });

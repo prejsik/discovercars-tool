@@ -6,14 +6,13 @@ const attr = (node,name) => node.attributes[name]?.value;
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const bands = [[1,1,'I'],[2,2,'J'],[3,4,'K'],[5,7,'L'],[8,20,'M'],[21,35,'N']];
 export const rateBand = duration => bands.find(([low,high])=>duration>=low && duration<=high);
-// Matches one plain cell, or the step from one plain row to the next, as openpyxl
-// and OpenXML write them. Entities, control characters and line ends that XML
-// normalises do not match on purpose: the parser reads those cells.
-const plainCells = prefix => {
-  const p=prefix&&`${prefix.replaceAll('.','\\.')}:`;const text=String.raw`([^<>&\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\ufffe\uffff]*)`;
-  return new RegExp(String.raw`<${p}c r="([A-Z]+)\d+"(?: s="\d+")?(?: t="(\w+)")? ?(?:/>|>(?:<${p}v>${text}</${p}v>|<${p}is><${p}t(?: xml:space="preserve")?>${text}</${p}t></${p}is>)?</${p}c>)`
-    +String.raw`|</${p}row><${p}row(?: r="\d+")?(?: spans="[\d:]+")?(?: s="\d+")?>`,'y');
-};
+// Matches one plain cell, or the step from one plain row to the next, in exactly
+// the layouts of our files: openpyxl (no prefix) and OpenXML (x:). Only simple
+// decimal numbers and printable ASCII without & < >: the parser reads the rest.
+const plainCells = p => new RegExp(String.raw`<${p}c r="([A-Z]+)\d+"(?: s="\d+")?(?: t="(n|s|inlineStr)")?`
+  +String.raw`(?: />|><${p}v>(-?\d+(?:\.\d+)?)</${p}v></${p}c>|><${p}is><${p}t>([ -%'-;=?-~]*)</${p}t></${p}is></${p}c>)`
+  +String.raw`|</${p}row><${p}row r="\d+"(?: s="\d+"| spans="\d+:\d+")?>`,'y');
+const plain = new Map([['',plainCells('')],['x',plainCells('x:')]]);
 // `fast` (optional) may read ahead of the parser. It is called where a row start
 // or a cell end was just parsed, and returns where the parser should continue.
 function xml(bytes, handlers, fast) {
@@ -64,7 +63,7 @@ export function workbookRows(bytes, sheetName) {
     closetag:node=>{if(node.local==='t')capture=false;if(node.local==='si')strings.push(value);},
   });
   const sheet=unzipSync(bytes,{filter:file=>file.name===path});
-  const rows=[];let row={};let ref;let type;let formula=false;const open=[];const plain=new Map();
+  const rows=[];let row={};let ref;let type;let formula=false;const open=[];
   const store=()=>{row[ref]=formula?null:type==='s'?strings[Number(value)]:type==='inlineStr'||type==='str'||type==='d'?value:value===''?null:Number(value);};
   xml(sheet[path],{
     opentag:node=>{
@@ -83,9 +82,9 @@ export function workbookRows(bytes, sheetName) {
   },(text,at)=>{
     const parent=open.at(-1);
     // A namespace declared on one row does not reach the next one.
-    if(parent?.local!=='row'||capture||Object.keys(parent.ns).length)return at;
-    if(!plain.has(parent.prefix))plain.set(parent.prefix,plainCells(parent.prefix));
-    const next=plain.get(parent.prefix);next.lastIndex=at;
+    const next=plain.get(parent?.prefix);
+    if(!next||parent.local!=='row'||capture||Object.keys(parent.ns).length)return at;
+    next.lastIndex=at;
     for(let match;(match=next.exec(text));at=next.lastIndex) {
       if(match[1]===undefined){rows.push(row);row={};continue;}
       [,ref,type]=match;value=match[3]??match[4]??'';formula=false;store();
