@@ -9,7 +9,7 @@ function requestOptions(signal) {
 
 // The columns selectRates reads. The others would only take memory on a phone.
 export const RATE_COLUMNS=['A','D','G','H','I','J','K','L','M','N'];
-function rateRows(bytes) {
+export function rateRows(bytes) {
   const rows=workbookRows(bytes,'Sheet1');
   rows.forEach((row,i)=>{rows[i]=Object.fromEntries(RATE_COLUMNS.filter(column=>column in row).map(column=>[column,row[column]]));});
   return rows;
@@ -47,8 +47,22 @@ async function readSource(kind,context,request,{signal,cache}) {
   const value=structuredClone(parsers[kind](bytes));
   // Report rows kept in memory make the first workbook read twice as slow (V8
   // garbage collection), so until then the report stays as verified bytes.
-  cache?.set(kind,kind==='market'&&!cache.has('workbook')?{key,bytes}:{key,value});
+  cache?.set(kind,kind==='market'&&!cache.has('workbook')&&!cache.has('zones')?{key,bytes}:{key,value});
   return value;
+}
+
+// The server may answer with the rows of one zone, prepared by the daily run from
+// the same two workbooks. Without them, or for other workbooks, null: read the workbooks.
+function zoneRows(context,{zone,excelRunId},cache) {
+  let kept=cache?.get('zones');
+  if(kept?.run!==excelRunId)kept={run:excelRunId,rows:new Map()};
+  const value=context.zoneRates??kept.rows.get(zone),{excel}=context;
+  if(!value||value.zone!==zone||!value.workbookSha256||value.workbookSha256!==excel.files?.['rates-updated.xlsx']
+    ||!value.baselineSha256||value.baselineSha256!==excel.baselineSha256
+    ||![value.base?.rows,value.final?.rows,value.reviews].every(Array.isArray))return null;
+  kept.rows.set(zone,value);cache?.set('zones',kept);
+  const rates=({rows,date1904})=>Object.assign(rows,{date1904});
+  return {base:rates(value.base),rates:rates(value.final),reviews:value.reviews};
 }
 
 export async function loadMarketEvidence(query,fetcher=(...args)=>fetch(...args),options={}) {
@@ -69,8 +83,8 @@ const selectMarket=(rows,query)=>rows.filter(row=>row.duration===query.duration&
 
 export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args),options={}) {
   const params=new URLSearchParams(query);
-  async function request(kind) {
-    const url=kind?`/api/report/price-source?${params}&kind=${kind}`:`/api/report/prices?${params}`;
+  async function request(kind,extra='') {
+    const url=kind?`/api/report/price-source?${params}&kind=${kind}`:`/api/report/prices?${params}${extra}`;
     const response=await fetcher(url,requestOptions(options.signal));
     if(!response.ok) {
       const data=await response.json().catch(()=>null);
@@ -78,11 +92,14 @@ export async function loadPriceEvidence(query, fetcher=(...args)=>fetch(...args)
     }
     return kind?new Uint8Array(await response.arrayBuffer()):response.json();
   }
-  const context=await request();const {report,excel,location}=context;const warnings=[];
+  const {cache}=options,kept=cache?.get('zones');
+  const known=cache?.has('workbook')||kept?.run===query.excelRunId&&kept.rows.has(query.zone);
+  const context=await request(null,known?'':'&rates=zone');const {report,excel,location}=context;const warnings=[];
   const source=kind=>readSource(kind,context,request,options);
-  const {rates:finalRows,reviews:reviewRows}=await source('workbook');
+  const zone=zoneRows(context,query,cache);
+  const {rates:finalRows,reviews:reviewRows}=zone??await source('workbook');
   let baseRows=[];let market=[];let changes=[];
-  try {baseRows=await source('baseline');}
+  try {baseRows=zone?zone.base:await source('baseline');}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie potwierdzono historycznej bazy tego Excela. Nie zastąpiono jej obecną bazą.');}
   try {if(query.mode!=='matrix')market=selectMarket(await source('market'),{...query,location});}
   catch(error){options.signal?.throwIfAborted();if(error.status===409)throw error;warnings.push('Nie można odczytać cen rynkowych. Stawki i uzasadnienia z Excela są nadal dostępne.');}

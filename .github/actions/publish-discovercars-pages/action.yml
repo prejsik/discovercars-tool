@@ -216,6 +216,14 @@ runs:
           if [[ -f output/run-manifest.json ]]; then
             cp output/run-manifest.json pages/latest-excel/run-manifest.json
           fi
+          # Optional for the rules panel: its absence or a copy error never stops the publication.
+          if [[ -f output/panel-zone-rates.zip ]]; then
+            cp output/panel-zone-rates.zip pages/latest-excel/ || rm -f pages/latest-excel/panel-zone-rates.zip
+          fi
+        elif [[ -n "$page_base" && -f pages/latest-excel/run-manifest.json ]]; then
+          # The older workbooks stay, so their optional file stays too; one short attempt.
+          curl --silent --fail --location --max-time 20 "$page_base/latest-excel/panel-zone-rates.zip" \
+            --output pages/latest-excel/panel-zone-rates.zip || rm -f pages/latest-excel/panel-zone-rates.zip
         fi
 
         if [[ "$promote_report" == "true" ]]; then

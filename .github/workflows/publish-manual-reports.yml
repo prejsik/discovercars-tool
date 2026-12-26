@@ -122,7 +122,8 @@ jobs:
             latest-excel/mm-rate-sanity-check.json \
             latest-excel/broker-markup-calibration.json \
             latest-excel/quality-alerts.json \
-            latest-excel/run-manifest.json; do
+            latest-excel/run-manifest.json \
+            latest-excel/panel-zone-rates.zip; do
             preserve_file "$rel_path"
           done
 
