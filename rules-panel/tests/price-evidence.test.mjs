@@ -118,12 +118,15 @@ function parsed(xml,strings=['zero','Kraków & ok']) {
 }
 const reference=xml=>{try{return parsed(xml).map(Object.entries);}catch{return 'refused';}};
 const outcome=xml=>{try{return [...workbookRows(book(xml),'Sheet1')].map(Object.entries);}catch{return 'refused';}};
-const plainRows=p=>`<${p}row r="5" spans="1:4" s="3"><${p}c r="A5" s="4" t="s"><${p}v>1</${p}v></${p}c><${p}c r="B5"><${p}v>1.5</${p}v></${p}c><${p}c r="C5" t="n" /></${p}row><${p}row r="6"><${p}c r="D6" t="inlineStr"><${p}is><${p}t xml:space="preserve"> żółć 🚗</${p}t></${p}is></${p}c><${p}c r="E6"></${p}c><${p}c r="AF6" t="b"><${p}v>1</${p}v></${p}c></${p}row><${p}row r="7"/>`;
+const plainRows=p=>`<${p}row r="5" spans="1:4"><${p}c r="A5" s="4" t="s"><${p}v>1</${p}v></${p}c><${p}c r="B5"><${p}v>1.5</${p}v></${p}c><${p}c r="C5" t="n" /></${p}row><${p}row r="6" s="2"><${p}c r="D6" s="1" t="inlineStr"><${p}is><${p}t> a "b", c's</${p}t></${p}is></${p}c><${p}c r="E6" s="1" /><${p}c r="AF6"><${p}v>-2</${p}v></${p}c></${p}row><${p}row r="7"/>`;
 test('plain cells keep their exact values for every supported layout and namespace prefix',()=>{
-  const expected=[[['A','Kraków & ok'],['B',1.5],['C',null]],[['D',' żółć 🚗'],['E',null],['AF',1]],[]];
+  const expected=[[['A','Kraków & ok'],['B',1.5],['C',null]],[['D',' a "b", c\'s'],['E',null],['AF',-2]],[]];
   for(const p of ['','x:','a.b:']){
     assert.deepEqual(outcome(sheetOf(plainRows(p),p)),expected,p);
     assert.deepEqual(reference(sheetOf(plainRows(p),p)),expected,p);
+    // Every cell in this sheet must take the fast path, or the damage below proves nothing.
+    const {seen}=parserText(()=>workbookRows(book(sheetOf(plainRows(p),p)),'Sheet1'));
+    for(const ref of ['A5','B5','C5','D6','E6','AF6'])assert.equal(seen.includes(`"${ref}"`),p==='a.b:',`${p}${ref}`);
   }
   for(const [meta,date1904] of [['',false],['<workbookPr date1904="1"/>',true],["<workbookPr codeName='a' date1904='true'/>",true],['<workbookPr date1904="0"/>',false]])
     assert.equal(workbookRows(book(sheetOf(plainRows('')),meta),'Sheet1').date1904,date1904);
@@ -136,6 +139,11 @@ test('unusual but valid cells between plain ones are read by the XML parser',()=
   reads(inline('<r><rPr><b/></rPr><t>rich</t></r><r><t> text</t></r>'),'rich text');
   reads(inline('<t>a\r\nb\rc</t>'),'a\nb\nc');
   reads(inline('<t>a > b</t>'),'a > b');
+  reads(inline('<t xml:space="preserve"> żółć 🚗 </t>'),' żółć 🚗 ');
+  reads('<c r="B1"></c>',null);
+  reads('<c r="B1" t="b"><v>1</v></c>',1);
+  reads('<c r="B1"><v>1.5E-3</v></c>',0.0015);
+  reads('<c r="B1"><v>007</v></c>',7);
   reads(inline('<t>a<!-- <c r="Z1"><v>9</v></c> -->b</t>'),'ab');
   reads(inline('<t>a<![CDATA[</c>]]>b</t>'),'ab'); // CDATA was never captured; unchanged
   reads('<c r="B1"><f>A1+1</f><v>2</v></c>',null);
@@ -157,18 +165,20 @@ test('unusual but valid cells between plain ones are read by the XML parser',()=
 test('damage inside a run of plain cells is refused, never skipped',()=>{
   const good=sheetOf(plainRows('x:'),'x:');
   const damaged=(from,to)=>{assert.ok(good.includes(from),from);return good.replace(from,to);};
-  for(const [from,to] of [['1.5</x:v>','1.5'],['1.5','1&5'],['1.5','1&nbsp;5'],['1.5','1\u00015'],['1.5','1\uffff5'],['1.5','1]]>5'],['1.5','1<5'],
-    ['</x:c><x:c r="C5"','<x:c r="C5"'],['</x:c><x:c r="C5"','</x:v><x:c r="C5"'],['</x:row><x:row r="6">','</x:row></x:row><x:row r="6">'],['<x:c r="E6">','<x:c r="E6" r="F6">'],
-    ['<x:c r="E6">','<x:c r="E6"s="1">'],['<x:c r="E6">','<x:c r="E6" u:s="1">'],['<x:c r="E6"></x:c>','<x:c r="E6"></c>'],['<x:c r="E6"></x:c>','<c r="E6"></x:c>'],['<x:c r="E6">','<!DOCTYPE x><x:c r="E6">']])
+  const text='c\'s</x:t>';
+  for(const [from,to] of [['1.5</x:v>','1.5'],['1.5','1&5'],['1.5','1&nbsp;5'],['1.5','1\u00015'],['1.5','1]]>5'],['1.5','1<5'],
+    [text,'c&s</x:t>'],[text,'c&nbsp;s</x:t>'],[text,'c\u0001s</x:t>'],[text,'c\uffffs</x:t>'],[text,'c]]>s</x:t>'],[text,'c<s</x:t>'],
+    ['</x:c><x:c r="C5"','<x:c r="C5"'],['</x:c><x:c r="C5"','</x:v><x:c r="C5"'],['</x:row><x:row r="6"','</x:row></x:row><x:row r="6"'],['<x:c r="E6"','<x:c r="E6" r="F6"'],
+    ['<x:c r="E6" s="1"','<x:c r="E6" s="1" s="1"'],['<x:c r="E6"','<x:c r="E6"t="n"'],['<x:c r="E6"','<x:c r="E6" u:s="1"'],['<x:c r="E6"','<!DOCTYPE x><x:c r="E6"']])
     assert.equal(outcome(damaged(from,to)),'refused',to);
   assert.equal(outcome(sheetOf('<zz:row r="1"><zz:c r="A1"><zz:v>1</zz:v></zz:c></zz:row>')),'refused');
-  assert.equal(outcome(sheetOf('<y:row xmlns:y="urn:m" r="1"><y:c r="A1"><y:v>1</y:v></y:c></y:row><y:row r="2"></y:row>')),'refused');
-  assert.equal(outcome(sheetOf(plainRows('a.b:'),'a.b:').replace('<a.b:c r="E6"></a.b:c>','<aXb:c r="E6"></aXb:c>')),'refused');
+  assert.equal(outcome(sheetOf('<x:row xmlns:x="urn:m" r="1"><x:c r="A1"><x:v>1</x:v></x:c></x:row><x:row r="2"></x:row>')),'refused');
+  assert.equal(outcome(sheetOf(plainRows('a.b:'),'a.b:').replace('<a.b:c r="E6" s="1" />','<aXb:c r="E6" s="1" />')),'refused');
   for(let end=good.indexOf('<x:row');end<good.length;end++)assert.equal(outcome(good.slice(0,end)),'refused',`cut at ${end}`);
 });
 test('every inserted fragment gives the same result with and without the fast path',()=>{
-  const good=sheetOf(plainRows('x:').replace(' żółć 🚗','ż'),'x:');
-  for(const token of ['<','>','"','&','&#65;',']]>','\r','\u0001','\u0085','é','x:','</x:c>','</x:row>','<x:row r="9">','<x:row xmlns:x="urn:o">','<x:f>1</x:f>','<![CDATA[7]]>',' r="Z9"',' t="str"'])
+  const good=sheetOf(plainRows('x:'),'x:');
+  for(const token of ['<','>','"','&','&#65;',']]>','\r','\u0001','\u0085','é','x:','</x:c>','</x:row>','<x:row r="9">','<x:row xmlns:x="urn:o">','<x:f>1</x:f>','<![CDATA[7]]>',' r="Z9"',' s="1"',' t="str"'])
     for(let at=good.indexOf('<x:row');at<=good.length;at+=1){
       const sheet=good.slice(0,at)+token+good.slice(at);
       assert.deepEqual(outcome(sheet),reference(sheet),`${JSON.stringify(token)} at ${at}`);
@@ -221,11 +231,11 @@ test('report and summary travel as compressible text, workbooks as binary, and h
     market:['text/plain; charset=utf-8',cache],summary:['application/json; charset=utf-8',cache]});
 });
 
-// Counts what the fast path leaves to the XML parser: no timing, so no noise.
-function parserShare(read) {
-  const {write}=SaxesParser.prototype;let characters=0;
-  SaxesParser.prototype.write=function(chunk){characters+=chunk?.length??0;return write.call(this,chunk);};
-  try{const rows=read();return {rows,characters};}finally{SaxesParser.prototype.write=write;}
+// Collects what the fast path leaves to the XML parser: no timing, so no noise.
+function parserText(read) {
+  const {write}=SaxesParser.prototype;let seen='';
+  SaxesParser.prototype.write=function(chunk){seen+=chunk??'';return write.call(this,chunk);};
+  try{const rows=read();return {rows,seen};}finally{SaxesParser.prototype.write=write;}
 }
 const sharedStrings=xml=>{
   const strings=[];let value='',capture=false;const parser=new SaxesParser({xmlns:true});
@@ -244,12 +254,12 @@ for(const [name,file,sheet,part,cells] of [
   const parts=unzipSync(bytes,{filter:({name})=>[part,'xl/sharedStrings.xml'].includes(name)});
   const xml=strFromU8(parts[part]);
   const expected=parsed(xml,parts['xl/sharedStrings.xml']?sharedStrings(strFromU8(parts['xl/sharedStrings.xml'])):[]);
-  const {rows,characters}=parserShare(()=>workbookRows(bytes,sheet));
+  const {rows,seen}=parserText(()=>workbookRows(bytes,sheet));
   assert.equal(rows.length,expected.length);let compared=0;
   for(let i=0;i<rows.length;i++){
     const keys=Object.keys(expected[i]);compared+=keys.length;
     if(keys.join()!==Object.keys(rows[i]).join()||keys.some(key=>!Object.is(rows[i][key],expected[i][key])))assert.deepEqual(rows[i],expected[i],`row ${i+1}`);
   }
   assert.ok(compared>cells,`only ${compared} cells compared`);
-  assert.ok(characters<xml.length/4,`parser still reads ${characters} of ${xml.length} characters`);
+  assert.ok(seen.length<xml.length/4,`parser still reads ${seen.length} of ${xml.length} characters`);
 });
