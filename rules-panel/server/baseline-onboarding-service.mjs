@@ -8,6 +8,23 @@ const bands = ['1', '2', '3-4', '5-7', '8-20', '21-35'];
 export const BASELINE_PACKAGE = 'INCLUSIVE FP';
 const reject = (status, message) => { throw new PanelError(status, message); };
 
+// Publication repeats the check of the same file under the same rules. The last accepted results stay in memory under
+// one hash of the file, the whole configuration and the options: any change in them means a full new inspection.
+// Refused files are not kept, and a restarted or newly deployed panel starts with nothing remembered.
+const accepted = new Map();
+export async function inspectOnce(bytes, documents, options = {}) {
+  const file = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))];
+  const key = await hashJson([file, documents, options]);
+  let summary = accepted.get(key);
+  if (!summary) {
+    summary = JSON.stringify(await inspectBaseline(bytes, documents, options));
+    // A real summary has about 9 KB. A much larger one is simply not kept, so the memory stays below 1 MB.
+    if (summary.length <= 200000) accepted.set(key, summary);
+    if (accepted.size > 4) accepted.delete(accepted.keys().next().value);
+  }
+  return JSON.parse(summary);
+}
+
 function options(documents, frozen) {
   const locations = documents.locations.locations;
   const daily = documents.locations.profiles?.daily ?? [];
@@ -31,7 +48,7 @@ export async function processBaseline({ repository, storage, input, actor, publi
   search = searchDiscovercarsLocations, clock = () => new Date() }) {
   const snapshot = await repository.snapshot();
   const bytes = decodeBaseline(input);
-  const discovered = await inspectBaseline(bytes, snapshot.documents, { allowUnknownZones: true, requiredPackage: BASELINE_PACKAGE });
+  const discovered = await inspectOnce(bytes, snapshot.documents, { allowUnknownZones: true, requiredPackage: BASELINE_PACKAGE });
   const unknownZones = discovered.unknownZones ?? [];
   const additions = input.locationAdditions ?? [];
   if (!Array.isArray(additions) || additions.length > MAX_LOCATION_ADDITIONS || unknownZones.length > MAX_LOCATION_ADDITIONS) {
@@ -99,7 +116,7 @@ export async function processBaseline({ repository, storage, input, actor, publi
     }
   }
   const { unknownZones: ignored, ...discoverySummary } = discovered;
-  const summary = onboarding ? await inspectBaseline(bytes, proposedDocuments) : discoverySummary;
+  const summary = onboarding ? await inspectOnce(bytes, proposedDocuments) : discoverySummary;
   const cacheKey = `baseline-coverage:${snapshot.baseline.sha256}`;
   let previous = await storage.get(cacheKey);
   if (!previous) {
