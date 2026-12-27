@@ -4,7 +4,7 @@ import { PrivateWorkspaceStore } from '../server/private-store.mjs';
 import { GitHubRepository, githubConfigured } from './github.mjs';
 import { processBaseline } from '../server/baseline-onboarding-service.mjs';
 import { searchDiscovercarsLocations } from '../server/location-search.mjs';
-import { loadPublishedWorkbook, workbookInput } from '../server/reports.mjs';
+import { loadPublishedWorkbook } from '../server/reports.mjs';
 import { tickSchedule } from './scheduler.mjs';
 import { readCalendarEvents, saveCalendarEvent } from '../server/calendar-events.mjs';
 import { PriceEvidenceReader } from '../server/price-evidence-reader.mjs';
@@ -45,15 +45,17 @@ export class RulesWorkspace extends DurableObject {
           return {status:200,body:await saveCalendarEvent(this.ctx.storage,input,actor,locations.flatMap(row=>row.zones??[]))};
         }
         if (action === 'locationsSearch') return { status: 200, body: { candidates: await searchDiscovercarsLocations(input.query) } };
+        let bytes;
         if (action === 'reportBaselineCheck' || action === 'reportBaselinePublish') {
           const publish = action === 'reportBaselinePublish';
           if (publish && input.importConfirmed !== true) throw new PanelError(422, 'Potwierdz, ze ten plik zostal wgrany do DiscoverCars.');
           const file = await loadPublishedWorkbook({ kind: 'import', runId: input.runId, sha256: input.fileSha256 }, repository.fetcher);
-          input = { ...input, ...workbookInput(file) };
+          input = { ...input, filename: file.filename };
+          bytes = file.bytes;
           action = publish ? 'baselinePublish' : 'baselineCheck';
         }
         if (action === 'baselineCheck' || action === 'baselinePublish') {
-          return { status: 200, body: await processBaseline({ repository, storage: this.ctx.storage, input, actor,
+          return { status: 200, body: await processBaseline({ repository, storage: this.ctx.storage, input, bytes, actor,
             publish: action === 'baselinePublish' }) };
         }
         const store = new PrivateWorkspaceStore(this.ctx.storage, repository);

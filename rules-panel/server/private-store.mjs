@@ -35,14 +35,18 @@ export class PrivateWorkspaceStore {
     const status = await (early ?? this.readStatus());
     status.baseline = { ...baseline, importConfirmed: baseline.importConfirmed === true };
     status.schemaVersion = 3;
-    for (const record of [status.report, status.excel].filter(Boolean)) {
-      record.baselineMatchesCurrent = record.baselineSha256 === baseline.sha256;
-      if (record.baselineMatchesCurrent) record.baselineFilename = baseline.filename;
-      else {
-        try { record.baselineFilename = (await this.repository.json('input/baseline-manifest.json', record.revision)).source_filename; }
-        catch { record.baselineFilename = null; }
+    const manifestByRevision = new Map();
+    const readBaselineFilename = revision => {
+      if (!manifestByRevision.has(revision)) {
+        manifestByRevision.set(revision, this.repository.json('input/baseline-manifest.json', revision)
+          .then(manifest => manifest.source_filename, () => null));
       }
-    }
+      return manifestByRevision.get(revision);
+    };
+    await Promise.all([status.report, status.excel].filter(Boolean).map(async record => {
+      record.baselineMatchesCurrent = record.baselineSha256 === baseline.sha256;
+      record.baselineFilename = record.baselineMatchesCurrent ? baseline.filename : await readBaselineFilename(record.revision);
+    }));
     if (status.available) await this.storage.put('operational-status', status);
     return status;
   }

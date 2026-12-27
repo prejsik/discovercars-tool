@@ -1,10 +1,11 @@
+import { decodeBase64 as decode } from './base64.mjs';
+
 const aad = new TextEncoder().encode('discovercars-rules-preview-v1');
 const encode = bytes => {
   let text = '';
   for (let offset = 0; offset < bytes.length; offset += 8192) text += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
   return btoa(text);
 };
-const decode = text => Uint8Array.from(atob(text), character => character.charCodeAt(0));
 
 async function importKey(secret) {
   const bytes = decode(secret ?? '');

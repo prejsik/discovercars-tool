@@ -1,6 +1,7 @@
-import { decodeBaseline, inspectBaseline, compareBaselineCoverage, removedBaselinePairs } from './baseline.mjs';
+import { decodeBaseline, validateBaselineBytes, inspectBaseline, compareBaselineCoverage, removedBaselinePairs } from './baseline.mjs';
 import { prepareLocationAdditions, MAX_LOCATION_ADDITIONS } from './location-onboarding.mjs';
 import { searchDiscovercarsLocations } from './location-search.mjs';
+import { workbookInput } from './reports.mjs';
 import { hashJson, PanelError } from './workspace-service.mjs';
 
 const bands = ['1', '2', '3-4', '5-7', '8-20', '21-35'];
@@ -44,10 +45,10 @@ function options(documents, frozen) {
   };
 }
 
-export async function processBaseline({ repository, storage, input, actor, publish = false,
+export async function processBaseline({ repository, storage, input, bytes: rawBytes, actor, publish = false,
   search = searchDiscovercarsLocations, clock = () => new Date() }) {
   const snapshot = await repository.snapshot();
-  const bytes = decodeBaseline(input);
+  const bytes = rawBytes !== undefined ? validateBaselineBytes(input?.filename, rawBytes) : decodeBaseline(input);
   const discovered = await inspectOnce(bytes, snapshot.documents, { allowUnknownZones: true, requiredPackage: BASELINE_PACKAGE });
   const unknownZones = discovered.unknownZones ?? [];
   const additions = input.locationAdditions ?? [];
@@ -129,7 +130,10 @@ export async function processBaseline({ repository, storage, input, actor, publi
     ...(onboardingInfo ? { onboarding: onboardingInfo, onboardingHash } : {}) };
   const removedPairs = compareBaselineCoverage(summary, previous, input.acceptedRemovedPairs);
   const approvedAt = clock().toISOString();
-  const receipt = await repository.publishBaseline({ input, summary, snapshot, approvedAt, onboarding, removedPairs });
+  const publishInput = rawBytes !== undefined && typeof input.content !== 'string'
+    ? { ...input, ...workbookInput({ filename: input.filename, bytes }) }
+    : input;
+  const receipt = await repository.publishBaseline({ input: publishInput, summary, snapshot, approvedAt, onboarding, removedPairs });
   try {
     await storage.put(`baseline-coverage:${summary.sha256}`, summary);
     await storage.put(`baseline-audit:${receipt.revision}`, { ...receipt, actor, approvedAt, filename: input.filename,

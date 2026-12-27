@@ -9,6 +9,7 @@ const FILES = { import: 'rates-import-ready.xlsx', recommendations: 'rates-updat
 export const ZONE_RATES_FILE = 'panel-zone-rates.zip';
 export const ZONE_RATES_VERSION = 1;
 const sha = value => /^[a-f0-9]{64}$/.test(value ?? '');
+const sha256Hex = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const signature = value => JSON.stringify([value.run_id, value.generated_at, value.git_sha, value.excel_files, value.report_html_sha256, value.excel_summary_sha256, value.baseline?.workbook_sha256]);
 
@@ -78,29 +79,37 @@ export async function readOperationalStatus(baseline, fetcher = (...args) => fet
     ...(!report && !excel ? { error: 'Nie mozna potwierdzic stanu opublikowanych raportow. Nie wyswietlamy starych danych jako aktualnych.' } : {}) };
 }
 
+async function readPublishedReport(current, repository, fetcher) {
+  if (sha(current.report_html_sha256)) {
+    const bytes = await published('latest-full/report.html', fetcher, 8 * 1024 * 1024);
+    const [digest, latest] = await Promise.all([sha256Hex(bytes), manifest('latest-full', fetcher)]);
+    if (digest !== current.report_html_sha256 || signature(current) !== signature(latest)) throw new PanelError(409, 'Raport zmienil sie podczas pobierania. Odswiez wyniki.');
+    return bytes;
+  }
+  return repository.reportHtml(normalize(current));
+}
+
 export async function loadPublishedReport(runId, repository, fetcher = (...args) => fetch(...args)) {
   if (!/^\d+$/.test(String(runId))) throw new PanelError(422, 'Nieprawidlowy identyfikator raportu.');
   const current = await manifest('latest-full', fetcher);
   if (String(current.run_id) !== String(runId)) throw new PanelError(409, 'Opublikowano nowszy raport. Odswiez wyniki.');
-  if (sha(current.report_html_sha256)) {
-    const bytes = await published('latest-full/report.html', fetcher, 8 * 1024 * 1024);
-    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
-    if (digest !== current.report_html_sha256 || signature(current) !== signature(await manifest('latest-full', fetcher))) throw new PanelError(409, 'Raport zmienil sie podczas pobierania. Odswiez wyniki.');
-    return bytes;
-  }
-  return repository.reportHtml(normalize(current));
+  return readPublishedReport(current, repository, fetcher);
+}
+
+async function readPublishedWorkbook(kind, current, expectedSha, fetcher) {
+  const bytes = await published(`latest-excel/${FILES[kind]}`, fetcher, 8 * 1024 * 1024);
+  const [digest, latest] = await Promise.all([sha256Hex(bytes), manifest('latest-excel', fetcher)]);
+  if (digest !== expectedSha || signature(current) !== signature(latest)) throw new PanelError(409, 'Plik zmienil sie w czasie pobierania. Odswiez wyniki i wybierz plik ponownie.');
+  const dates = normalize(current).startDates.sort();
+  const scope = dates.length ? `${dates[0]}--${dates.at(-1)}` : current.generated_at.slice(0, 10);
+  return { bytes, filename: `${FILES[kind].replace('.xlsx', '')}-${scope}-run-${current.run_id}.xlsx`, runId: String(current.run_id), sha256: digest };
 }
 
 export async function loadPublishedWorkbook(input, fetcher = (...args) => fetch(...args)) {
   if (!Object.hasOwn(FILES, input.kind) || !/^\d+$/.test(String(input.runId)) || !sha(input.sha256)) throw new PanelError(422, 'Nieprawidlowy identyfikator pliku.');
   const current = await manifest('latest-excel', fetcher);
   if (current.status === 'failure' || String(current.run_id) !== String(input.runId) || current.excel_files?.[FILES[input.kind]] !== input.sha256) throw new PanelError(409, 'Opublikowano inny zestaw plikow. Odswiez wyniki. Starszy pobrany Excel mozesz wybrac w zakladce Plik bazowy.');
-  const bytes = await published(`latest-excel/${FILES[input.kind]}`, fetcher, 8 * 1024 * 1024);
-  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
-  if (digest !== input.sha256 || signature(current) !== signature(await manifest('latest-excel', fetcher))) throw new PanelError(409, 'Plik zmienil sie w czasie pobierania. Odswiez wyniki i wybierz plik ponownie.');
-  const dates = normalize(current).startDates.sort();
-  const scope = dates.length ? `${dates[0]}--${dates.at(-1)}` : current.generated_at.slice(0, 10);
-  return { bytes, filename: `${FILES[input.kind].replace('.xlsx', '')}-${scope}-run-${input.runId}.xlsx`, runId: String(current.run_id), sha256: digest };
+  return readPublishedWorkbook(input.kind, current, input.sha256, fetcher);
 }
 
 export function workbookInput(file) {
@@ -131,47 +140,85 @@ async function loadZoneRates(manifest, zone, fetcher, archives) {
   }
 }
 
+function validatePriceFilters(input) {
+  if (!/^[A-Z0-9]{2,8}$/.test(input.zone ?? '') || !/^[A-Z0-9]{4}$/.test(input.group ?? '') ||
+    !Number.isInteger(input.duration) || input.duration < 1 || input.duration > 35 || !['all', 'automatic'].includes(input.transmission) ||
+    !/^\d{1,20}$/.test(input.reportRunId ?? '') || !/^\d{1,20}$/.test(input.excelRunId ?? '')) throw new PanelError(422, 'Nieprawidłowe filtry cen.');
+}
+
 export async function loadPriceContext(input, repository, fetcher = (...args) => fetch(...args)) {
-  if(input.mode==='market') {
-    if(!/^\d{1,20}$/.test(input.reportRunId??'')) throw new PanelError(422,'Nieprawidłowy raport cen.');
-    const current=await manifest('latest-full',fetcher);
-    if(String(current.run_id)!==input.reportRunId) throw new PanelError(409,'Opublikowano nowszy raport. Odśwież panel.');
-    const locations=await repository.json('locations.config.json',current.git_sha);
-    return {report:normalize(current),locations:locations.locations??[],signature:signature(current)};
+  if (input.mode === 'market') {
+    if (!/^\d{1,20}$/.test(input.reportRunId ?? '')) throw new PanelError(422, 'Nieprawidłowy raport cen.');
+    const current = await manifest('latest-full', fetcher);
+    if (String(current.run_id) !== input.reportRunId) throw new PanelError(409, 'Opublikowano nowszy raport. Odśwież panel.');
+    const locations = await repository.json('locations.config.json', current.git_sha);
+    return { report: normalize(current), locations: locations.locations ?? [], signature: signature(current) };
   }
-  if (!/^[A-Z0-9]{2,8}$/.test(input.zone??'') || !/^[A-Z0-9]{4}$/.test(input.group??'') ||
-    !Number.isInteger(input.duration) || input.duration<1 || input.duration>35 || !['all','automatic'].includes(input.transmission) ||
-    !/^\d{1,20}$/.test(input.reportRunId??'') || !/^\d{1,20}$/.test(input.excelRunId??'')) throw new PanelError(422,'Nieprawidłowe filtry cen.');
-  const reportManifest=await manifest('latest-full',fetcher);
-  const excelManifest=await manifest('latest-excel',fetcher);
-  if(String(reportManifest.run_id)!==input.reportRunId || String(excelManifest.run_id)!==input.excelRunId) throw new PanelError(409,'Opublikowano nowszy wynik. Odśwież panel.');
-  if(excelManifest.status==='failure') throw new PanelError(409,'Ten przebieg nie opublikował poprawnego Excela.');
-  const report=normalize(reportManifest);const excel=normalize(excelManifest);
-  const locations=await repository.json('locations.config.json',excel.revision);
-  const location=locations?.locations?.find(row=>row.zones?.includes(input.zone));
-  if(!location) throw new PanelError(422,'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
-  const zoneRates=input.rates==='zone'?await loadZoneRates(excelManifest,input.zone,fetcher,repository.zoneArchives):null;
-  return {query:input,report,excel,location:location.scraper_label,summarySha256:excelManifest.excel_summary_sha256,
-    signature:signature(reportManifest)+signature(excelManifest),...(zoneRates?{zoneRates}:{})};
+  validatePriceFilters(input);
+  const [reportManifest, excelManifest] = await Promise.all([manifest('latest-full', fetcher), manifest('latest-excel', fetcher)]);
+  if (String(reportManifest.run_id) !== input.reportRunId || String(excelManifest.run_id) !== input.excelRunId) throw new PanelError(409, 'Opublikowano nowszy wynik. Odśwież panel.');
+  if (excelManifest.status === 'failure') throw new PanelError(409, 'Ten przebieg nie opublikował poprawnego Excela.');
+  const report = normalize(reportManifest); const excel = normalize(excelManifest);
+  const [locations, zoneRates] = await Promise.all([
+    repository.json('locations.config.json', excel.revision),
+    input.rates === 'zone' ? loadZoneRates(excelManifest, input.zone, fetcher, repository.zoneArchives) : null,
+  ]);
+  const location = locations?.locations?.find(row => row.zones?.includes(input.zone));
+  if (!location) throw new PanelError(422, 'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
+  return { query: input, report, excel, location: location.scraper_label, summarySha256: excelManifest.excel_summary_sha256,
+    signature: signature(reportManifest) + signature(excelManifest), ...(zoneRates ? { zoneRates } : {}) };
 }
 
 // Binary sources only: parsing large XLSX files belongs in the browser worker,
 // not in the Cloudflare Free request CPU budget.
-export async function loadPriceSource(input,repository,fetcher=(...args)=>fetch(...args)) {
-  if(!['baseline','summary','market','workbook'].includes(input.kind)) throw new PanelError(422,'Nieprawidłowe źródło cen.');
-  if(input.mode==='market'&&input.kind!=='market') throw new PanelError(422,'Widok rynku nie odczytuje Excela.');
-  const context=await loadPriceContext(input,repository,fetcher);
-  const {excel,report}=context;
-  let bytes;
-  let expected;
-  if(input.kind==='workbook') return (await loadPublishedWorkbook({kind:'recommendations',runId:excel.runId,sha256:excel.files?.['rates-updated.xlsx']},fetcher)).bytes;
-  if(input.kind==='market') return loadPublishedReport(report.runId,repository,fetcher);
-  if(input.kind==='baseline') {bytes=await repository.baselineBytes(excel.revision);expected=excel.baselineSha256;}
-  if(input.kind==='summary') {
-    if(!sha(context.summarySha256)) throw new PanelError(404,'Brak zapisanych szczegółów liczbowych.');
-    bytes=await published('latest-excel/excel-rate-update-summary.json',fetcher,8*1024*1024);expected=context.summarySha256;
+export async function loadPriceSource(input, repository, fetcher = (...args) => fetch(...args)) {
+  if (!['baseline', 'summary', 'market', 'workbook'].includes(input.kind)) throw new PanelError(422, 'Nieprawidłowe źródło cen.');
+  if (input.mode === 'market' && input.kind !== 'market') throw new PanelError(422, 'Widok rynku nie odczytuje Excela.');
+  if (input.kind === 'market') {
+    if (input.mode === 'market') {
+      if (!/^\d{1,20}$/.test(input.reportRunId ?? '')) throw new PanelError(422, 'Nieprawidłowy raport cen.');
+    } else validatePriceFilters(input);
+    const reportManifest = await manifest('latest-full', fetcher);
+    if (String(reportManifest.run_id) !== input.reportRunId) throw new PanelError(409, 'Opublikowano nowszy raport. Odśwież panel.');
+    return readPublishedReport(reportManifest, repository, fetcher);
   }
-  const digest=async bytes=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
-  if(await digest(bytes)!==expected) throw new PanelError(502,'Nie potwierdzono zgodności źródła z manifestem Excela.');
+  validatePriceFilters(input);
+  const [reportManifest, excelManifest] = await Promise.all([manifest('latest-full', fetcher), manifest('latest-excel', fetcher)]);
+  if (String(reportManifest.run_id) !== input.reportRunId || String(excelManifest.run_id) !== input.excelRunId) throw new PanelError(409, 'Opublikowano nowszy wynik. Odśwież panel.');
+  if (excelManifest.status === 'failure') throw new PanelError(409, 'Ten przebieg nie opublikował poprawnego Excela.');
+  const excel = normalize(excelManifest);
+  const assertLocation = locations => {
+    if (!locations?.locations?.find(row => row.zones?.includes(input.zone))) throw new PanelError(422, 'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
+  };
+  if (input.kind === 'workbook') {
+    const expectedSha = excel.files?.['rates-updated.xlsx'];
+    if (!sha(expectedSha)) {
+      assertLocation(await repository.json('locations.config.json', excel.revision));
+      throw new PanelError(422, 'Nieprawidlowy identyfikator pliku.');
+    }
+    const [locations, workbook] = await Promise.all([
+      repository.json('locations.config.json', excel.revision),
+      readPublishedWorkbook('recommendations', excelManifest, expectedSha, fetcher),
+    ]);
+    assertLocation(locations);
+    return workbook.bytes;
+  }
+  if (input.kind === 'baseline') {
+    const [locations, bytes] = await Promise.all([
+      repository.json('locations.config.json', excel.revision),
+      repository.baselineBytes(excel.revision),
+    ]);
+    assertLocation(locations);
+    if (await sha256Hex(bytes) !== excel.baselineSha256) throw new PanelError(502, 'Nie potwierdzono zgodności źródła z manifestem Excela.');
+    return bytes;
+  }
+  const summarySha = excelManifest.excel_summary_sha256;
+  const [locations, bytes] = await Promise.all([
+    repository.json('locations.config.json', excel.revision),
+    sha(summarySha) ? published('latest-excel/excel-rate-update-summary.json', fetcher, 8 * 1024 * 1024) : null,
+  ]);
+  assertLocation(locations);
+  if (!bytes) throw new PanelError(404, 'Brak zapisanych szczegółów liczbowych.');
+  if (await sha256Hex(bytes) !== summarySha) throw new PanelError(502, 'Nie potwierdzono zgodności źródła z manifestem Excela.');
   return bytes;
 }
