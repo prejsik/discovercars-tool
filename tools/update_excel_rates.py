@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import gc
 import hashlib
 import json
 import math
@@ -35,6 +36,9 @@ except ImportError as exc:  # pragma: no cover - runtime environment guard
     raise SystemExit("Missing dependency: openpyxl. Install it with: pip install openpyxl") from exc
 
 
+# A full price list keeps over a million cells alive. By default Python rescans them all again and
+# again while they are being created; collecting less often saves about a fifth of the time.
+gc.set_threshold(200_000, 50, 100)
 
 
 DEFAULT_CONFIG = {
