@@ -158,7 +158,14 @@ export async function runImpactPreview(input, { now = new Date() } = {}) {
   }
   const recommendationKeys = new Set(final.recommendationKeys?.map((value) => JSON.stringify(value))
     ?? final.recommendations.map(key));
-  check((final.recommendations?.every((item) => isDeepStrictEqual(item, decisions.get(key(item)))) ?? true)
+  const recommendationMatchesDecision = (item) => {
+    const decision = decisions.get(key(item));
+    if (!decision) return false;
+    if (Object.hasOwn(item, "dom_repricing")) return isDeepStrictEqual(item, decision);
+    const { dom_repricing, ...slim } = decision;
+    return isDeepStrictEqual(item, slim);
+  };
+  check((final.recommendations?.every(recommendationMatchesDecision) ?? true)
     && [...recommendationKeys].every((value) => decisions.has(value))
     && final.decisions.filter((item) => item.action !== "hold").every((item) => recommendationKeys.has(key(item))),
   "inconsistent_recommendations", "Recommendations and decisions must describe the same final evidence.");

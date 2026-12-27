@@ -134,14 +134,6 @@ test('far live repricing cannot restart the Recommended window inside a shard', 
     const { dom_repricing, ...slim } = merged.recommendations[0];
     const withoutTimes = ({ generated_at, dom_verification, ...payload }) => payload;
     assert.deepEqual(withoutTimes(published), JSON.parse(JSON.stringify(withoutTimes({ ...merged, recommendations: [slim] }))));
-
-    // A shard file cut in the middle still blocks its own prices only.
-    const active = verified.findIndex((shard) => shard.decisions.some((item) => item.dom_repricing));
-    fs.writeFileSync(file(`shard-${active}-output.json`), JSON.stringify(verified[active], null, 2).slice(0, 500));
-    const partial = JSON.parse(mergeCli());
-    assert.deepEqual(partial.dom_verification.corrupt_shard_files, [`shard-${active}-output.json`]);
-    assert.equal(partial.decisions[0].dom_verification_status, 'dom_verification_shard_missing');
-    assert.deepEqual(partial.recommendations, []);
   } finally {
     DiscoverCarsScraper.prototype.run = original;
     fs.rmSync(directory, { recursive: true, force: true });

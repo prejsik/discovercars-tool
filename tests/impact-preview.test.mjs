@@ -168,6 +168,22 @@ test("changed pricing reuses validated DOM offers through the actual repricing e
   assert.equal(result.coverage.domReplayedDecisionCount, 1);
   assert.equal(result.impact.samples[0].beforeRate, 99);
   assert.equal(result.impact.samples[0].afterRate, 98);
+
+  // Unnormalized CLI input also accepts the newer format where dom_repricing lives only in decisions[].
+  const { dom_repricing, ...slim } = verified;
+  final.recommendations = [slim];
+  await pin("finalRecommendations", final);
+  const slimResult = await adapter.runImpactPreview(request, { now: new Date() });
+  assert.equal(slimResult.coverage.domReplayedDecisionCount, 1);
+  assert.equal(slimResult.impact.samples[0].afterRate, 98);
+
+  // Any remaining field mismatch or mismatched dom_repricing when present is still rejected.
+  final.recommendations = [{ ...slim, suggested_rate_pln_day: slim.suggested_rate_pln_day + 1 }];
+  await pin("finalRecommendations", final);
+  await assert.rejects(adapter.runImpactPreview(request, { now: new Date() }), { code: "inconsistent_recommendations" });
+  final.recommendations = [{ ...verified, dom_repricing: { ...dom_repricing, version: 99 } }];
+  await pin("finalRecommendations", final);
+  await assert.rejects(adapter.runImpactPreview(request, { now: new Date() }), { code: "inconsistent_recommendations" });
 });
 
 test("scoped replay uses proposed date protection in both raw and cached DOM paths", async (t) => {
