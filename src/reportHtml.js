@@ -976,6 +976,7 @@ function buildHtmlReport(payload, options = {}) {
     // scenarios that have already arrived; counts wait for the whole report.
     const scenarios = [];
     let reportComplete = false;
+    let started = false;
     let unreadText = "";
     let readNode = null;
     let readLength = 0;
@@ -984,6 +985,7 @@ function buildHtmlReport(payload, options = {}) {
     // Reads the scenarios that arrived since the last call; "last" reads the rest and fails when the file was cut.
     function readArrivedScenarios(last = false) {
       if (last && !scenarios.length) {
+        started = true;
         unreadText = "";
         readNode = null;
         for (const scenario of JSON.parse(document.getElementById("report-data").textContent).scenarios) {
@@ -998,9 +1000,11 @@ function buildHtmlReport(payload, options = {}) {
         readNode = node;
         readLength = node.length;
       }
-      if (!scenarios.length) {
+      if (!started) {
         const start = unreadText.indexOf('"scenarios":[');
-        if (start >= 0) unreadText = unreadText.slice(start + 13);
+        if (start < 0) return false;
+        unreadText = unreadText.slice(start + 13);
+        started = true;
       }
       const end = last ? unreadText.length : unreadText.lastIndexOf('},{"date":"') + 1;
       if (!end) return false;
