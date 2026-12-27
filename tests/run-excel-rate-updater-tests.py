@@ -7,6 +7,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import openpyxl
 from openpyxl.comments import Comment
@@ -641,7 +642,7 @@ def test_production_baseline():
     """The full production workbook: the slowest case, independent of the fixture cases.
 
     Reading the 60 000 row files takes as long as the export itself, so the source is read during the export
-    and both exported files are read side by side."""
+    and the review file is checked in a second process while the export still writes the import file."""
     gc.disable()  # millions of live cells and no cycles to free: collecting only makes each read a quarter slower
     production_config, _ = production_policy()
     covered_zones = set().union(*production_config["location_zones"].values())
@@ -664,33 +665,41 @@ def test_production_baseline():
         baseline_real_output_path = tmpdir / "baseline-real-recommendations.xlsx"
         baseline_real_import_path = tmpdir / "baseline-real-import.xlsx"
         baseline_real_recommendations_path.write_text(json.dumps({"recommendations": []}), encoding="utf-8")
-        baseline_real_summary = apply_updates(
-            workbook_path=REAL_WORKBOOK,
-            recommendations_path=baseline_real_recommendations_path,
-            output_path=baseline_real_output_path,
-            config=production_config,
-            cli_groups=None,
-            dry_run=False,
-            import_output_path=baseline_real_import_path,
-        )
+        save_import = engine.save_import_ready_workbook
+        review_jobs = []
+
+        def check_review_and_save_import(*args, **kwargs):
+            # The engine calls this once the review file is complete on disk.
+            review_jobs.append(pool.submit(check_review_workbook, baseline_real_output_path, source_job.result(), cutoff,
+                                           expected_pickup_end, unmapped_source_zones))
+            return save_import(*args, **kwargs)
+
+        with patch.object(engine, "save_import_ready_workbook", check_review_and_save_import):
+            baseline_real_summary = apply_updates(
+                workbook_path=REAL_WORKBOOK,
+                recommendations_path=baseline_real_recommendations_path,
+                output_path=baseline_real_output_path,
+                config=production_config,
+                cli_groups=None,
+                dry_run=False,
+                import_output_path=baseline_real_import_path,
+            )
         assert_equal(baseline_real_summary["change_count"], baseline_real_summary["mandatory_zone_floor_change_count"]
                      + baseline_real_summary["mandatory_group_floor_change_count"],
                      "empty recommendations only enforce approved zone and class minima without market changes")
         assert_equal(baseline_real_summary["change_statistics"]["decrease_count"], 0,
                      "mandatory floor correction never lowers baseline prices")
         assert all(row["status"] != "FAIL" for row in baseline_real_summary["validation"]), baseline_real_summary["validation"]
-        source = source_job.result()
-        import_job = pool.submit(check_import_workbook, baseline_real_import_path, source["snapshot"])
         assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
-        review_row_count, review_tariff = check_review_workbook(
-            baseline_real_output_path, source, cutoff, expected_pickup_end, unmapped_source_zones)
+        import_rows, import_tariff = check_import_workbook(baseline_real_import_path, source_job.result()["snapshot"])
+        [review_job] = review_jobs
+        review_row_count, review_tariff = review_job.result()
         compaction = baseline_real_summary["import_compaction"]
         if production_config.get("compact_import_ranges"):
             assert_equal(review_row_count, compaction["source_row_count"],
                          "all generated rows reach the import before merging")
         else:
             assert_equal(compaction, None, "import keeps every day without merging")
-        import_rows, import_tariff = import_job.result()
         assert_equal(import_rows, baseline_real_summary["import_row_count"], "all import rows exported")
         if compaction is None:
             assert_equal(import_rows - 4, review_row_count, "unmerged import keeps one row per review row")
