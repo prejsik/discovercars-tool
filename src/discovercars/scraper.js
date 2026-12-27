@@ -838,7 +838,7 @@ class DiscoverCarsScraper {
     if (stations === DEFAULT_MM_STATIONS) {
       stationMap = DEFAULT_MM_STATION_MAP;
     } else {
-      if (this._mmStationMapSource !== stations) {
+      if (!this._mmStationMap || this._mmStationMapSource !== stations) {
         this._mmStationMapSource = stations;
         this._mmStationMap = buildMmStationLookupMap(stations);
       }
@@ -3286,7 +3286,12 @@ function dedupeOffers(offers) {
     }
 
     const location = normalizeWhitespace(offer.location);
-    const key = `${provider.toLowerCase()}\0${location.toLowerCase()}\0${normalizeCurrency(offer.currency)}\0${normalizeTransmission(offer.transmission)}\0${normalizeWhitespace(offer.carName || offer.car_name).toLowerCase()}`;
+    const providerKey = provider.toLowerCase();
+    const locationKey = location.toLowerCase();
+    const currencyKey = normalizeCurrency(offer.currency);
+    const transmissionKey = normalizeTransmission(offer.transmission);
+    const carKey = normalizeWhitespace(offer.carName || offer.car_name).toLowerCase();
+    const key = `${providerKey.length}:${providerKey}|${locationKey.length}:${locationKey}|${currencyKey.length}:${currencyKey}|${transmissionKey.length}:${transmissionKey}|${carKey.length}:${carKey}`;
     const offerId = offer.offerId ?? null;
     const offerIdStr = offerId != null ? String(offerId) : null;
     const offerSipp = offer.sipp ? normalizeWhitespace(offer.sipp).toUpperCase() : null;

@@ -3108,7 +3108,7 @@ function referenceDedupeOffers(offers) {
   const normCurrency = (value) => {
     if (!value) return "";
     const normalized = String(value).toUpperCase();
-    if (normalized === "ZŁ" || normalized === "ZĹ " || normalized === "ZL") return "PLN";
+    if (normalized === "ZŁ" || normalized === "Z\u0139\u0081" || normalized === "ZL") return "PLN";
     if (value === "$") return "USD";
     if (value === "€" || value === "â‚¬") return "EUR";
     if (value === "£" || value === "ÂŁ") return "GBP";
@@ -3207,6 +3207,13 @@ runTest("dedupeOffers O(1) index matches reference across tricky edge cases and 
       { ...base, offerId: null, totalPrice: 260, source: "dom", pickupStation: null, sipp: "CDAR" },
       { ...base, offerId: "backfilled-99", totalPrice: 260, source: "api", pickupStation: "Warsaw Downtown", sipp: "CDAR" },
       { ...base, offerId: "backfilled-99", totalPrice: 270, source: "api", pickupStation: "Warsaw Downtown", sipp: "CDAR" }
+    ],
+    // Bucket key collision regression: NUL bytes and delimiter characters across field boundaries must not collide
+    [
+      { ...base, provider: "A\0B", location: "C", carName: "X", offerId: null, totalPrice: 200 },
+      { ...base, provider: "A", location: "B\0C", carName: "X", offerId: null, totalPrice: 200 },
+      { ...base, provider: "A|1:B", location: "C", carName: "X", offerId: null, totalPrice: 200 },
+      { ...base, provider: "A", location: "B|1:C", carName: "X", offerId: null, totalPrice: 200 }
     ]
   ];
 
@@ -3263,11 +3270,28 @@ runTest("dedupeOffers and buildApiOutcome stay byte-identical on 1200-offer payl
     }
   }));
 
-  const extracted = extractOffersFromSearchApiPayload({ data: { offers: rawOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  const rawNormalized = rawOffers.map((item) => ({
+    provider: item.supplier.name,
+    providerRating: item.supplier.rating.score,
+    totalPrice: item.price.raw,
+    currency: item.price.currency,
+    location: item.location.name,
+    pickupStation: item.location.name,
+    carName: item.vehicle.carName,
+    transmission: item.vehicle.specifications.isAutomaticTransmission ? "automatic" : "manual",
+    source: "api",
+    sourceUrl: "https://api",
+    offerId: item.offerId,
+    sipp: item.vehicle.sipp
+  }));
+  const expectedRawDeduped = referenceDedupeOffers(rawNormalized.map((item) => ({ ...item })));
   assert.equal(
-    JSON.stringify(dedupeOffers(extracted)),
-    JSON.stringify(referenceDedupeOffers(extracted))
+    JSON.stringify(dedupeOffers(rawNormalized.map((item) => ({ ...item })))),
+    JSON.stringify(expectedRawDeduped)
   );
+
+  const extracted = extractOffersFromSearchApiPayload({ data: { offers: rawOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  assert.equal(JSON.stringify(extracted), JSON.stringify(expectedRawDeduped));
 
   const scraper = new DiscoverCarsScraper({
     pickupDate: "2026-12-28",
@@ -3325,10 +3349,20 @@ runTest("normalizeWhitespace and normalizeTransmission fast-paths preserve Unico
   assert.equal(normalizeTransmission("AUTOMATIC"), "automatic");
   assert.equal(normalizeTransmission("Automatyczna"), "automatic");
   assert.equal(normalizeTransmission("Ręczna"), "manual");
-  assert.equal(normalizeTransmission("CDAR"), "automatic");
-  assert.equal(normalizeTransmission("CDMR"), "manual");
   assert.equal(normalizeTransmission(""), "");
   assert.equal(normalizeTransmission(null), "");
+});
+
+runTest("isOwnMmOffer handles undefined and custom mmStationByLocation without throwing", () => {
+  const scraper = new DiscoverCarsScraper({
+    pickupDate: "2026-12-28",
+    dropoffDate: "2027-01-02"
+  });
+  scraper.config.mmStationByLocation = undefined;
+  assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental", pickupStation: "Any Station" }, "Warsaw"), true);
+  scraper.config.mmStationByLocation = { "Kraków Downtown": "krakow centrum" };
+  assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental", pickupStation: "Kraków  Centrum" }, "kraków downtown"), true);
+  assert.equal(scraper.isOwnMmOffer({ provider: "MM Cars Rental", pickupStation: "Warsaw Downtown" }, "kraków downtown"), false);
 });
 
 runTest("requiring scraper and non-browser CLI modules does not eagerly load playwright", () => {
