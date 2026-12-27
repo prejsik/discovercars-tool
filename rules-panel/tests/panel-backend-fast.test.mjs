@@ -238,10 +238,10 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
     assert.equal(env.calls.length, 4);
   }
 
-  // 2. /api/report/price-source?kind=market: NO latest-excel, NO locations, NO zone zip, only 2 latest-full manifest reads (initial + post-download race check)
+  // 2a. /api/report/price-source?mode=market&kind=market: NO latest-excel, NO locations, NO zone zip, only 2 latest-full manifest reads (initial + post-download race check)
   {
     const env = makeEnv();
-    const out = await loadPriceSource({ ...query, kind: 'market' }, env.repository, env.fetcher);
+    const out = await loadPriceSource({ mode: 'market', reportRunId: '123', kind: 'market' }, env.repository, env.fetcher);
     assert.deepEqual(out, reportBytes);
     assert.equal(env.calls.filter(c => c === 'pages:latest-full/run-manifest.json').length, 2);
     assert.equal(env.calls.some(c => c.includes('latest-excel')), false);
@@ -249,10 +249,30 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
     assert.equal(env.calls.length, 3);
   }
 
-  // 3. /api/report/price-source?kind=market still rejects publication race (409)
+  // 2b. /api/report/price-source?kind=market (non-market mode): 2 parallel waves, preserves excelRunId/location validation (409/422), no 3rd manifest read or zone zip
   {
-    const env = makeEnv({ raceFull: true });
-    await assert.rejects(loadPriceSource({ ...query, kind: 'market' }, env.repository, env.fetcher), error => error.status === 409);
+    const env = makeEnv();
+    const out = await loadPriceSource({ ...query, kind: 'market' }, env.repository, env.fetcher);
+    assert.deepEqual(out, reportBytes);
+    assert.equal(env.calls.filter(c => c === 'pages:latest-full/run-manifest.json').length, 2);
+    assert.equal(env.calls.filter(c => c === 'pages:latest-excel/run-manifest.json').length, 1);
+    assert.equal(env.calls.some(c => c.includes(ZONE_RATES_FILE)), false);
+    assert.equal(env.calls.length, 5);
+    assert.equal(env.peak(), 2);
+
+    const staleExcel = makeEnv();
+    await assert.rejects(loadPriceSource({ ...query, excelRunId: '999', kind: 'market' }, staleExcel.repository, staleExcel.fetcher), error => error.status === 409);
+
+    const badZone = makeEnv();
+    await assert.rejects(loadPriceSource({ ...query, zone: 'NOPE', kind: 'market' }, badZone.repository, badZone.fetcher), error => error.status === 422);
+  }
+
+  // 3. /api/report/price-source?kind=market still rejects publication race (409) in both modes
+  {
+    const envM = makeEnv({ raceFull: true });
+    await assert.rejects(loadPriceSource({ mode: 'market', reportRunId: '123', kind: 'market' }, envM.repository, envM.fetcher), error => error.status === 409);
+    const envE = makeEnv({ raceFull: true });
+    await assert.rejects(loadPriceSource({ ...query, kind: 'market' }, envE.repository, envE.fetcher), error => error.status === 409);
   }
 
   // 4. /api/report/price-source?kind=workbook: no 3rd manifest read, no zone zip, runs locations + workbook in parallel

@@ -174,10 +174,8 @@ export async function loadPriceContext(input, repository, fetcher = (...args) =>
 export async function loadPriceSource(input, repository, fetcher = (...args) => fetch(...args)) {
   if (!['baseline', 'summary', 'market', 'workbook'].includes(input.kind)) throw new PanelError(422, 'Nieprawidłowe źródło cen.');
   if (input.mode === 'market' && input.kind !== 'market') throw new PanelError(422, 'Widok rynku nie odczytuje Excela.');
-  if (input.kind === 'market') {
-    if (input.mode === 'market') {
-      if (!/^\d{1,20}$/.test(input.reportRunId ?? '')) throw new PanelError(422, 'Nieprawidłowy raport cen.');
-    } else validatePriceFilters(input);
+  if (input.mode === 'market') {
+    if (!/^\d{1,20}$/.test(input.reportRunId ?? '')) throw new PanelError(422, 'Nieprawidłowy raport cen.');
     const reportManifest = await manifest('latest-full', fetcher);
     if (String(reportManifest.run_id) !== input.reportRunId) throw new PanelError(409, 'Opublikowano nowszy raport. Odśwież panel.');
     return readPublishedReport(reportManifest, repository, fetcher);
@@ -190,6 +188,14 @@ export async function loadPriceSource(input, repository, fetcher = (...args) => 
   const assertLocation = locations => {
     if (!locations?.locations?.find(row => row.zones?.includes(input.zone))) throw new PanelError(422, 'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
   };
+  if (input.kind === 'market') {
+    const [locations, bytes] = await Promise.all([
+      repository.json('locations.config.json', excel.revision),
+      readPublishedReport(reportManifest, repository, fetcher),
+    ]);
+    assertLocation(locations);
+    return bytes;
+  }
   if (input.kind === 'workbook') {
     const expectedSha = excel.files?.['rates-updated.xlsx'];
     if (!sha(expectedSha)) {
