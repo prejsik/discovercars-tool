@@ -50,7 +50,8 @@ export class RulesWorkspace extends DurableObject {
           const publish = action === 'reportBaselinePublish';
           if (publish && input.importConfirmed !== true) throw new PanelError(422, 'Potwierdz, ze ten plik zostal wgrany do DiscoverCars.');
           const file = await loadPublishedWorkbook({ kind: 'import', runId: input.runId, sha256: input.fileSha256 }, repository.fetcher);
-          input = { ...input, filename: file.filename };
+          const { content: _ignored, ...rest } = input;
+          input = { ...rest, filename: file.filename };
           bytes = file.bytes;
           action = publish ? 'baselinePublish' : 'baselineCheck';
         }

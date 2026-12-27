@@ -130,7 +130,7 @@ export async function processBaseline({ repository, storage, input, bytes: rawBy
     ...(onboardingInfo ? { onboarding: onboardingInfo, onboardingHash } : {}) };
   const removedPairs = compareBaselineCoverage(summary, previous, input.acceptedRemovedPairs);
   const approvedAt = clock().toISOString();
-  const publishInput = rawBytes !== undefined && typeof input.content !== 'string'
+  const publishInput = rawBytes !== undefined
     ? { ...input, ...workbookInput({ filename: input.filename, bytes }) }
     : input;
   const receipt = await repository.publishBaseline({ input: publishInput, summary, snapshot, approvedAt, onboarding, removedPairs });

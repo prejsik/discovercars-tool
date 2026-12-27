@@ -39,7 +39,8 @@ export class PrivateWorkspaceStore {
     const readBaselineFilename = revision => {
       if (!manifestByRevision.has(revision)) {
         manifestByRevision.set(revision, this.repository.json('input/baseline-manifest.json', revision)
-          .then(manifest => manifest.source_filename, () => null));
+          .then(manifest => manifest?.source_filename ?? null)
+          .catch(() => null));
       }
       return manifestByRevision.get(revision);
     };

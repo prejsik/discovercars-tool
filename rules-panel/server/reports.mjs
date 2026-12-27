@@ -99,7 +99,7 @@ export async function loadPublishedReport(runId, repository, fetcher = (...args)
 async function readPublishedWorkbook(kind, current, expectedSha, fetcher) {
   const bytes = await published(`latest-excel/${FILES[kind]}`, fetcher, 8 * 1024 * 1024);
   const [digest, latest] = await Promise.all([sha256Hex(bytes), manifest('latest-excel', fetcher)]);
-  if (digest !== expectedSha || signature(current) !== signature(latest)) throw new PanelError(409, 'Plik zmienil sie w czasie pobierania. Odswiez wyniki i wybierz plik ponownie.');
+  if (digest !== expectedSha || latest.status === 'failure' || signature(current) !== signature(latest)) throw new PanelError(409, 'Plik zmienil sie w czasie pobierania. Odswiez wyniki i wybierz plik ponownie.');
   const dates = normalize(current).startDates.sort();
   const scope = dates.length ? `${dates[0]}--${dates.at(-1)}` : current.generated_at.slice(0, 10);
   return { bytes, filename: `${FILES[kind].replace('.xlsx', '')}-${scope}-run-${current.run_id}.xlsx`, runId: String(current.run_id), sha256: digest };
@@ -188,42 +188,32 @@ export async function loadPriceSource(input, repository, fetcher = (...args) => 
   const assertLocation = locations => {
     if (!locations?.locations?.find(row => row.zones?.includes(input.zone))) throw new PanelError(422, 'Nie ma tej lokalizacji w konfiguracji użytej przez Excel.');
   };
-  if (input.kind === 'market') {
-    const [locations, bytes] = await Promise.all([
+  const withLocation = async load => {
+    const [locationsResult, dataResult] = await Promise.allSettled([
       repository.json('locations.config.json', excel.revision),
-      readPublishedReport(reportManifest, repository, fetcher),
+      load(),
     ]);
-    assertLocation(locations);
-    return bytes;
-  }
+    if (locationsResult.status === 'rejected') throw locationsResult.reason;
+    assertLocation(locationsResult.value);
+    if (dataResult.status === 'rejected') throw dataResult.reason;
+    return dataResult.value;
+  };
+  if (input.kind === 'market') return withLocation(() => readPublishedReport(reportManifest, repository, fetcher));
   if (input.kind === 'workbook') {
     const expectedSha = excel.files?.['rates-updated.xlsx'];
     if (!sha(expectedSha)) {
       assertLocation(await repository.json('locations.config.json', excel.revision));
       throw new PanelError(422, 'Nieprawidlowy identyfikator pliku.');
     }
-    const [locations, workbook] = await Promise.all([
-      repository.json('locations.config.json', excel.revision),
-      readPublishedWorkbook('recommendations', excelManifest, expectedSha, fetcher),
-    ]);
-    assertLocation(locations);
-    return workbook.bytes;
+    return (await withLocation(() => readPublishedWorkbook('recommendations', excelManifest, expectedSha, fetcher))).bytes;
   }
   if (input.kind === 'baseline') {
-    const [locations, bytes] = await Promise.all([
-      repository.json('locations.config.json', excel.revision),
-      repository.baselineBytes(excel.revision),
-    ]);
-    assertLocation(locations);
+    const bytes = await withLocation(() => repository.baselineBytes(excel.revision));
     if (await sha256Hex(bytes) !== excel.baselineSha256) throw new PanelError(502, 'Nie potwierdzono zgodności źródła z manifestem Excela.');
     return bytes;
   }
   const summarySha = excelManifest.excel_summary_sha256;
-  const [locations, bytes] = await Promise.all([
-    repository.json('locations.config.json', excel.revision),
-    sha(summarySha) ? published('latest-excel/excel-rate-update-summary.json', fetcher, 8 * 1024 * 1024) : null,
-  ]);
-  assertLocation(locations);
+  const bytes = await withLocation(() => sha(summarySha) ? published('latest-excel/excel-rate-update-summary.json', fetcher, 8 * 1024 * 1024) : null);
   if (!bytes) throw new PanelError(404, 'Brak zapisanych szczegółów liczbowych.');
   if (await sha256Hex(bytes) !== summarySha) throw new PanelError(502, 'Nie potwierdzono zgodności źródła z manifestem Excela.');
   return bytes;

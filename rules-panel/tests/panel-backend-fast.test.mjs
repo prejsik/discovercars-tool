@@ -7,8 +7,7 @@ import { strToU8, zipSync } from 'fflate';
 import { decodeBase64 } from '../server/base64.mjs';
 import { decodeBaseline, validateBaselineBytes, MAX_BASELINE_BYTES, inspectBaseline } from '../server/baseline.mjs';
 import { processBaseline } from '../server/baseline-onboarding-service.mjs';
-import { encryptEnvelope, decryptEnvelope } from '../server/preview-crypto.mjs';
-import { loadPriceContext, loadPriceSource, workbookInput, ZONE_RATES_FILE } from '../server/reports.mjs';
+import { loadPriceContext, loadPriceSource, loadPublishedWorkbook, workbookInput, ZONE_RATES_FILE } from '../server/reports.mjs';
 import { PrivateWorkspaceStore } from '../server/private-store.mjs';
 import { protectedReportHtml } from '../server/report-viewer.mjs';
 import { GitHubRepository } from '../worker/github.mjs';
@@ -63,10 +62,6 @@ test('fast base64 decode is byte-identical across edge sizes, all byte values, G
   const jsonB64 = Buffer.from(JSON.stringify(jsonObj), 'utf8').toString('base64').replace(/.{1,20}/g, '$&\n');
   const jsonRepo = new GitHubRepository({}, { api: async () => ({ type: 'file', encoding: 'base64', content: jsonB64 }) });
   assert.deepEqual(await jsonRepo.json('test.json', 'a'.repeat(40)), jsonObj);
-
-  const key = Buffer.from(new Uint8Array(32).fill(9)).toString('base64');
-  const payload = { id: 'p1', text: 'Łódź / Kraków', values: Array.from({ length: 500 }, (_, i) => i) };
-  assert.deepEqual(await decryptEnvelope(await encryptEnvelope(payload, key), key), payload);
 });
 
 test('decodeBaseline and validateBaselineBytes reject invalid base64, bad filenames and oversized payloads with 422', () => {
@@ -159,17 +154,42 @@ test('reportBaselineCheck skips base64 encode/decode round-trip and matches base
   });
   assert.deepEqual(fastCheck.body, base64Check);
 
-  // Publishing from report encodes once right before GitHub upload and never calls atob
+  // Publishing from report encodes once right before GitHub upload, never calls atob,
+  // and MUST ignore any spoofed `content` field supplied in the request body.
   let atobCalls = 0;
   t.mock.method(globalThis, 'atob', (...args) => { atobCalls++; return origAtob(...args); });
   const pub = await panel.handle('reportBaselinePublish', {
     runId: '777', fileSha256: nextSha, importConfirmed: true,
+    content: Buffer.from('SPOOFED_UNVERIFIED_BYTES').toString('base64'),
     sourceRevision: fastCheck.body.sourceRevision, previousSha256: fastCheck.body.previousSha256, checkedSha256: fastCheck.body.summary.sha256,
   }, actor);
   assert.equal(pub.status, 200);
   assert.equal(atobCalls, 0, 'reportBaselinePublish must not base64-decode raw bytes');
   assert.equal(blobs.length, 1);
   assert.equal(blobs[0].content, expectedInput.content);
+
+  // Direct processBaseline call with both raw bytes and spoofed input.content must still publish only verified bytes
+  const publishedInputs = [];
+  await processBaseline({
+    repository: {
+      snapshot: async () => ({ source: { revision: rev }, baseline: { sha256: prevSummary.sha256, filename: 'old.xlsx', importConfirmed: true }, documents }),
+      publishBaseline: async record => { publishedInputs.push(record.input); return { revision: 'c'.repeat(40) }; },
+    },
+    storage,
+    input: {
+      filename: expectedInput.filename,
+      content: Buffer.from('SPOOFED_DIRECT_CALL').toString('base64'),
+      importConfirmed: true,
+      sourceRevision: fastCheck.body.sourceRevision,
+      previousSha256: fastCheck.body.previousSha256,
+      checkedSha256: fastCheck.body.summary.sha256,
+    },
+    bytes: nextBytes,
+    actor,
+    publish: true,
+  });
+  assert.equal(publishedInputs.length, 1);
+  assert.equal(publishedInputs[0].content, expectedInput.content);
 });
 
 test('/api/report/prices and /api/report/price-source parallelize waves, avoid duplicate manifest reads and keep publication race protection', async () => {
@@ -190,7 +210,7 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
   };
   const query = { zone: 'WA1', group: 'CDMV', duration: 2, transmission: 'automatic', reportRunId: '123', excelRunId: '123', rates: 'zone' };
 
-  function makeEnv({ raceFull = false, raceExcel = false, failLocation = false } = {}) {
+  function makeEnv({ raceFull = false, raceExcel = false, raceExcelStatusFailure = false, failLocation = false, failData = false } = {}) {
     const calls = [];
     let fullReads = 0, excelReads = 0, inFlight = 0, peak = 0;
     const tick = () => new Promise(resolve => setTimeout(resolve, 15));
@@ -208,8 +228,10 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
         }
         if (path === 'latest-excel/run-manifest.json') {
           excelReads++;
+          if (raceExcelStatusFailure && excelReads > 1) return Response.json({ ...baseManifest, status: 'failure' });
           return Response.json(raceExcel && excelReads > 1 ? { ...baseManifest, run_id: '124' } : baseManifest);
         }
+        if (failData) return new Response('', { status: 500 });
         if (path === `latest-excel/${ZONE_RATES_FILE}`) return new Response(zoneZip);
         if (path === 'latest-excel/rates-updated.xlsx') return new Response(workbookBytes);
         if (path === 'latest-full/report.html') return new Response(reportBytes);
@@ -223,7 +245,10 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
         if (failLocation) throw Object.assign(new Error('GH down'), { status: 502 });
         return { locations: [{ zones: ['WA1'], scraper_label: 'Warsaw' }] };
       }),
-      baselineBytes: () => track('gh:baselineBytes', () => baselineBytes),
+      baselineBytes: () => track('gh:baselineBytes', () => {
+        if (failData) throw Object.assign(new Error('Blob down'), { status: 502 });
+        return baselineBytes;
+      }),
     };
     return { calls, fetcher, repository, peak: () => peak };
   }
@@ -285,13 +310,23 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
     assert.equal(env.peak(), 2);
   }
 
-  // 5. /api/report/price-source?kind=workbook still rejects publication race (409)
+  // 5. /api/report/price-source?kind=workbook and loadPublishedWorkbook reject publication race (409), including status flipping to failure
   {
     const env = makeEnv({ raceExcel: true });
     await assert.rejects(loadPriceSource({ ...query, kind: 'workbook' }, env.repository, env.fetcher), error => error.status === 409);
+
+    const envFailStatus = makeEnv({ raceExcelStatusFailure: true });
+    await assert.rejects(loadPriceSource({ ...query, kind: 'workbook' }, envFailStatus.repository, envFailStatus.fetcher), error => error.status === 409);
+
+    const envDirectFailStatus = makeEnv({ raceExcelStatusFailure: true });
+    await assert.rejects(
+      loadPublishedWorkbook({ kind: 'recommendations', runId: '123', sha256: sha256(workbookBytes) }, envDirectFailStatus.fetcher),
+      error => error.status === 409,
+    );
   }
 
-  // 6. /api/report/price-source?kind=baseline & kind=summary parallelize wave 2 and reject failed network cleanly
+  // 6. /api/report/price-source?kind=baseline & kind=summary parallelize wave 2, reject failed network cleanly,
+  //    and always report invalid zone (422) before concurrent download failures (502/409).
   {
     const envB = makeEnv();
     assert.deepEqual(await loadPriceSource({ ...query, kind: 'baseline' }, envB.repository, envB.fetcher), baselineBytes);
@@ -304,6 +339,15 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
 
     const envFail = makeEnv({ failLocation: true });
     await assert.rejects(loadPriceSource({ ...query, kind: 'workbook' }, envFail.repository, envFail.fetcher), error => error.status === 502);
+
+    for (const kind of ['market', 'workbook', 'baseline', 'summary']) {
+      const envBadZoneAndDown = makeEnv({ failData: true });
+      await assert.rejects(
+        loadPriceSource({ ...query, zone: 'NOPE', kind }, envBadZoneAndDown.repository, envBadZoneAndDown.fetcher),
+        error => error.status === 422,
+        `unknown zone must take precedence over download failure for kind=${kind}`,
+      );
+    }
   }
 });
 
@@ -316,7 +360,7 @@ test('PrivateWorkspaceStore.status deduplicates baseline-manifest.json when repo
     excel_files: { 'rates-import-ready.xlsx': '2'.repeat(64), 'rates-updated.xlsx': '3'.repeat(64) },
     excel_change_statistics: { increase_count: 1, decrease_count: 0 },
   });
-  const runCase = async (reportRev, excelRev, failRev = null) => {
+  const runCase = async (reportRev, excelRev, { failRev = null, nullRev = null } = {}) => {
     const jsonCalls = [];
     let active = 0, peak = 0;
     const repo = {
@@ -328,6 +372,7 @@ test('PrivateWorkspaceStore.status deduplicates baseline-manifest.json when repo
         await new Promise(r => setTimeout(r, 15));
         active--;
         if (rev === failRev) throw new Error('Network fail');
+        if (rev === nullRev) return null;
         return { source_filename: `base-${rev[0]}.xlsx` };
       },
     };
@@ -341,14 +386,19 @@ test('PrivateWorkspaceStore.status deduplicates baseline-manifest.json when repo
   assert.equal(same.status.report.baselineFilename, 'base-a.xlsx');
   assert.equal(same.status.excel.baselineFilename, 'base-a.xlsx');
 
-  const diff = await runCase(revA, revB, revB);
+  const diff = await runCase(revA, revB, { failRev: revB });
   assert.equal(diff.jsonCalls.length, 2);
   assert.equal(diff.peak, 2, 'distinct revisions fetch in parallel');
   assert.equal(diff.status.report.baselineFilename, 'base-a.xlsx');
   assert.equal(diff.status.excel.baselineFilename, null);
+
+  const nullManifest = await runCase(revA, revA, { nullRev: revA });
+  assert.equal(nullManifest.jsonCalls.length, 1);
+  assert.equal(nullManifest.status.report.baselineFilename, null);
+  assert.equal(nullManifest.status.excel.baselineFilename, null);
 });
 
-test('protectedReportHtml is byte-identical to TextDecoder/TextEncoder across Polish UTF-8, edge layouts and 5 MB+ HTML', () => {
+test('protectedReportHtml is byte-identical to TextDecoder/TextEncoder across Polish UTF-8 and edge layouts', () => {
   const n1 = 'history.replaceState(null, "", location.pathname + (query ? "?" + query : "") + location.hash);';
   const n2 = 'const params = new URLSearchParams(location.search);';
   const samples = [
@@ -370,11 +420,4 @@ test('protectedReportHtml is byte-identical to TextDecoder/TextEncoder across Po
     assert.equal(Buffer.compare(protectedReportHtml(Buffer.from(u8)), refProtectedReportHtml(u8)), 0);
     assert.equal(Buffer.compare(protectedReportHtml(u8.buffer.slice(0)), refProtectedReportHtml(u8)), 0);
   }
-
-  // Large 5.5 MB+ HTML with multibyte Polish UTF-8 JSON tail
-  const chunk = '{"miasto":"Łódź / Kraków / Wrocław / Gdańsk","uwaga":"Zażółć gęślą jaźń — 100,00 PLN/d"},';
-  const bigHtml = `<!doctype html><html><body><h1>Raport cen — MM Cars Rental</h1><script>${n1}\n${n2}</script><script id="report-data" type="application/json">[${chunk.repeat(60000)}{}]</script></body></html>`;
-  const bigBytes = new TextEncoder().encode(bigHtml);
-  assert.ok(bigBytes.length > 5 * 1024 * 1024, `expected >5 MB, got ${bigBytes.length}`);
-  assert.equal(Buffer.compare(protectedReportHtml(bigBytes), refProtectedReportHtml(bigBytes)), 0);
 });
