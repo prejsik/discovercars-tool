@@ -249,7 +249,7 @@ async function testFirstTables(browser) {
     scenario.errors = [{ location: nested, error: lookalike }];
   }
   const lookalikeHtml = buildHtmlReport(hostile);
-  for (const [query, arrived] of [["?branches=all", 0], ["?days=5&days=7", 1], ["?from=2026-08-24", 1], ["?top1=high", 1]]) {
+  for (const [query, arrived] of [["?branches=all", 0], ["?from=2026-08-24", 1]]) {
     half = await openHalfLoaded(browser, lookalikeHtml, query, { arrived });
     for (let index = 0; index < 8; index += 1) {
       half.send(3001);

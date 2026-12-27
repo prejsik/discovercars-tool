@@ -993,13 +993,18 @@ function buildHtmlReport(payload, options = {}) {
         }
         return true;
       }
+      let added = false;
       let node = readNode || document.getElementById("report-data")?.firstChild;
       for (; node; node = node.nextSibling) {
         if (node !== readNode) readLength = 0;
-        unreadText += node.data.slice(readLength);
+        if (node.length > readLength) {
+          unreadText += node.substringData(readLength, node.length - readLength);
+          added = true;
+        }
         readNode = node;
         readLength = node.length;
       }
+      if (!added && !last) return false;
       if (!started) {
         const start = unreadText.indexOf('"scenarios":[');
         if (start < 0) return false;
