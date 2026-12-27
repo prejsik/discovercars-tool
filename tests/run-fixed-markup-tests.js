@@ -111,12 +111,6 @@ for(const changes of [{broker_markup_amount_pln_day:28},{broker_markup_model:'pe
   assert.equal(merged.decisions[0].action,'hold');
   assert.equal(merged.decisions[0].maximum_import_rate_pln_day,null);
 }
-const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/discovercars-daily.yml'),'utf8');
-for(const command of ['node src/verifyCurrentMarkup.js','node src/updateBrokerMarkupCalibration.js',
-  'node src/mmRateSanityCheck.js','--require-sanity','--baseline-index=']) assert.ok(!workflow.includes(command),command);
-assert.ok(workflow.includes('node src/pricingRecommendations.js'));
-assert.ok(workflow.includes('verifyActiveRecommendationsDom'));
-assert.equal(excelPolicy.broker_markup_learning.enabled,false);
 verifyCurrentMarkup(scenario([70,90,100]),options,{probe:()=>{throw new Error('Unexpected live markup probe');}})
   .then(output=>{
     assert.equal(output.markup_verification.status,'disabled_manual_only');

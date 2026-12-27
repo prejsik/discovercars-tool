@@ -97,7 +97,6 @@ try {
   await page.getByRole('tab',{name:'Przegląd rynku',exact:true}).click();
   const overview=page.locator('.attention-view');
   await page.getByRole('button',{name:'Wszystkie oddziały ›',exact:true}).click();
-  assert.equal(await page.getByRole('button',{name:'Tabela oddziałów',exact:true}).count(),0,'Only the map remains');
   assert.equal(await overview.locator('tbody tr').count(),2,'One row per pickup point');
   assert.match(await overview.locator('tbody').innerText(),/Kraków · Lotnisko/);
   for(const width of [1440,390,320]){

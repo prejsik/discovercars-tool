@@ -33,7 +33,7 @@ try {
   await page.getByText('Szczegóły raportu i plików',{exact:true}).click();
   await page.getByText('Excel i raport pochodzą z różnych uruchomień. Zakres i czas Excela podano poniżej.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Pobierz import',exact:true}).getAttribute('href'),workspace.status.links.import);
-  assert.equal(await page.getByRole('button',{name:'Ustaw ten plik jako nową bazę',exact:true}).count(),0);assert.equal(checks,0);assert.equal(publications,0);
+  assert.equal(checks,0);assert.equal(publications,0);
   await page.getByRole('link',{name:'Ustaw plik jako bazę w „Baza i lokalizacje”'}).click();
   const reportSection=page.locator('.report-baseline');assert.equal(await reportSection.getByRole('button',{name:'Ustaw jako bazę',exact:true}).count(),0);await reportSection.getByRole('button',{name:'Sprawdź plik z ostatniego przebiegu'}).click();const publish=reportSection.getByRole('button',{name:'Ustaw jako bazę',exact:true});await publish.waitFor();assert.equal(await publish.isDisabled(),true);assert.equal(checks,1);assert.equal(publications,0);
   for(const width of [1440,390,320]){

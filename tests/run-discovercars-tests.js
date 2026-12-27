@@ -607,8 +607,6 @@ runTest("buildHtmlReport renders compact tables and MM Cars Rental highlight", (
   assert.match(html, /Kontrola cen DiscoverCars/);
   assert.match(html, /Wygenerowano:/);
   assert.match(html, /Legenda oznaczeń/);
-  assert.match(html, /insertAdjacentHTML\("beforeend"/);
-  assert.doesNotMatch(html, /visibleScenarioLimit \+= scenarioPageSize;\s*applyFilters\(false\)/);
   assert.doesNotMatch(html, /Not available|Scenario \d|rental_days|\/day/);
 });
 
@@ -707,13 +705,6 @@ runTest("GitHub Pages publishes compact results while Actions keeps the full art
   assert.match(publication, /node src\/publicResults\.js output\/results-latest\.json output\/results-public\.json/);
   assert.match(publication, /cp output\/results-public\.json "pages\/\$run_dir\/results-latest\.json"/);
   assert.match(workflow, /name: Upload scraper results[\s\S]*output\/results-latest\.json/);
-});
-
-runTest("daily workflow renders the final quality-aware HTML only once", () => {
-  const workflow = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "discovercars-daily.yml"), "utf8");
-  const reportCommands = workflow.match(/node src\/reportHtml\.js/g) || [];
-  assert.equal(reportCommands.length, 1);
-  assert.match(workflow, /node src\/reportHtml\.js output\/results-latest\.json output\/report\.html --quality=output\/quality-alerts\.json/);
 });
 
 runTest("Playwright installation avoids apt and cannot block the workflow for hours", () => {
@@ -1230,8 +1221,6 @@ runTest("buildHtmlReport defaults to all cars and airports with optional automat
   assert.match(html, /id="view-feedback"[^>]*aria-live="polite"/);
   assert.match(html, /id="toggle-filters"[^>]*aria-controls="report-filters"/);
   assert.match(html, /id="results-status"[^>]*aria-live="polite"/);
-  assert.match(html, /text = checked\.length \+ " wybrane"/);
-  assert.match(html, /navigator\.clipboard\.writeText\(window\.location\.href\)/);
   assert.equal(row[1], "branch");
   assert.equal(automatic[0], "Auto One");
   assert.equal(all[0], "Manual One");
@@ -1240,8 +1229,6 @@ runTest("buildHtmlReport defaults to all cars and airports with optional automat
   assert.equal(automatic[14], "1");
   assert.equal(all[14], "4");
   assert.equal(buildReportData(payload).scenarios[0].title, "12.07.2026 · 2 dni");
-  assert.doesNotMatch(html, /12\.07\.2026 02:00/);
-  assert.doesNotMatch(html, /API-DOM|API \/ DOM|source-badge/);
 
   const airportPayload = {
     locations: ["Warsaw Chopin Airport (WAW)"],

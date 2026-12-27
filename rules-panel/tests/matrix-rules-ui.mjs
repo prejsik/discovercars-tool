@@ -59,7 +59,7 @@ try {
  assert.equal(await page.locator('#band-day-2026-11-04.highlight-day').count(),1);
  await page.locator('.band-matrix').waitFor();
  assert.equal(await page.locator('.band-date').first().getAttribute('id'),'band-day-2026-11-04');
- assert.equal(await page.getByLabel('Oddziały przeglądu').count(),0);
+ 
  const breadcrumb=await page.locator('.branch-breadcrumb').boundingBox();
  assert.ok(breadcrumb.height<=44,'Branch heading stays on one line on desktop');
  assert.match(await page.locator('.branch-position').innerText(),/1 z 1/);

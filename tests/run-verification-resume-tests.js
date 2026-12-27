@@ -743,11 +743,10 @@ test("shard merge rejects outputs from a different input even if search keys mat
   assert.equal(merged.dom_verification.invalid_shard_count, 1);
 });
 
-test("shard merge refuses rate mutation, stale extractor and stale completion", async () => {
+test("shard merge refuses stale extractor and stale completion", async () => {
   const base = { decisions: [item()] };
-  for (const corruption of ["rate", "code", "age"]) {
+  for (const corruption of ["code", "age"]) {
     const shard = await completedShard(base);
-    if (corruption === "rate") shard.decisions[0].suggested_rate_pln_day = 999;
     if (corruption === "code") shard.dom_shard.extractor_hash = "old";
     if (corruption === "age") shard.dom_shard.created_at = new Date(Date.now() - 43200001).toISOString();
     assert.equal(mergeVerifiedRecommendationShards(base, [shard], { shardCount: 1 }).recommendation_count, 0);

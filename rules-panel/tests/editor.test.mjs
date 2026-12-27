@@ -9,18 +9,15 @@ test("location choices show Polish labels with each Excel code", () => {
   ] } }).map(({ value, label }) => [value, label]), [["GDLO", "Gdańsk · Lotnisko (GDLO)"], ["WRDW", "Wrocław · Dworzec kolejowy (WRDW)"], ["WR2", "WR2 · wg rynku Wrocław · Dworzec kolejowy"]]);
 });
 
-test("publication requires a current saved draft, independent of impact preview", () => {
-  const now = Date.parse("2026-10-15T10:00:00Z");
-  const workspace = { capabilities: { publish: true }, snapshot: { source: { revision: "main-a", policyHash: "hash-a" }, baseline: { sha256: "base-a" } }, draft: { revision: "draft-a", modelHash: "model-a" }, preview: { revision: "preview-a", draftRevision: "draft-a", sourceRevision: "main-a", sourceHash: "hash-a", baselineSha256: "base-a", modelHash: "model-a", status: "success", testsSucceeded: true, completedAt: "2026-10-15T09:30:00Z", dataCollectedAt: "2026-10-15T08:00:00Z" } };
-  Object.assign(workspace.draft, { sourceRevision: 'main-a', sourceHash: 'hash-a', baselineSha256: 'base-a' });
-  assert.equal(publishBlocker(workspace, now), "");
-  assert.equal(publishBlocker({ ...workspace, preview: null }), "");
-  for (const patch of [{ draftRevision: "other" }, { sourceRevision: "other" }, { sourceHash: "other" }, { modelHash: "other" }, { baselineSha256: "other" }, { testsSucceeded: false }, { status: "running" }, { error: "failed" }, { completedAt: "2026-10-15T08:59:59Z" }, { dataCollectedAt: "2026-10-14T09:59:59Z" }, { dataCollectedAt: "2026-10-16T00:00:00Z" }]) {
-    assert.equal(publishBlocker({ ...workspace, preview: { ...workspace.preview, ...patch } }, now), "");
-  }
-  assert.ok(publishBlocker({ ...workspace, capabilities: { publish: false } }, now));
+test("publication requires a current saved draft", () => {
+  const source = { sourceRevision: "main-a", sourceHash: "hash-a", baselineSha256: "base-a" };
+  const workspace = { capabilities: { publish: true }, draft: source,
+    snapshot: { source: { revision: "main-a", policyHash: "hash-a" }, baseline: { sha256: "base-a" } } };
+  assert.equal(publishBlocker(workspace), "");
+  assert.ok(publishBlocker({ ...workspace, capabilities: { publish: false } }));
   assert.ok(publishBlocker({ ...workspace, draft: null }));
-  assert.ok(publishBlocker({ ...workspace, draft: { ...workspace.draft, sourceRevision: 'other' } }));
+  for (const field of Object.keys(source))
+    assert.ok(publishBlocker({ ...workspace, draft: { ...source, [field]: "other" } }), field);
 });
 
 test("default view omits expired rules but keeps today and future", () => {

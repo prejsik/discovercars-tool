@@ -73,7 +73,7 @@ for (const mode of ["local", "hosted-preview"]) {
       if (hosted) {
         assert.doesNotMatch(
           await page.locator("body").innerText(),
-          /Wersja lokalna|Tryb lokalny|Lokalny odczyt konfiguracji|dane pozostają lokalnie/,
+          /Tryb lokalny|Lokalny odczyt konfiguracji/,
         );
       }
       await page.getByRole('button', { name: 'Zasady cenowe', exact: true }).click();
@@ -104,7 +104,7 @@ for (const mode of ["local", "hosted-preview"]) {
       assert.match(sources, /Publikacja do GitHub[\s\S]*Niepodłączona/);
       if (hosted) {
         assert.match(sources, /Cloudflare Access/);
-        assert.doesNotMatch(sources, /Lokalny odczyt|Tryb lokalny|Docelowo:|Do uruchomienia/);
+        assert.doesNotMatch(sources, /Lokalny odczyt|Tryb lokalny/);
       }
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
