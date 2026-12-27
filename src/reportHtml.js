@@ -1164,7 +1164,7 @@ function buildHtmlReport(payload, options = {}) {
         matchingScenariosCache.length - shownSections
       );
       const status = loading
-        ? (shownSections ? "Pierwsze pasujące scenariusze" : "Szukam pasujących scenariuszy") + " · raport jeszcze się wczytuje"
+        ? (shownSections ? "Pierwsze wyniki" : "Szukam wyników") + " · raport się wczytuje"
         : matchingScenariosCache.length
         ? "Scenariusze: " + shownSections + "/" + matchingScenariosCache.length + " · pasujące wiersze: " + matchingRowsCache
         : dateError.hidden ? "Brak pasujących scenariuszy" : "Nieprawidłowy zakres dat";
@@ -1294,7 +1294,8 @@ function buildHtmlReport(payload, options = {}) {
 
     function readWhileLoading() {
       if (reportComplete) return;
-      if (readArrivedScenarios() && rowsOfScenario) showMatches(true);
+      // Without a filter the first tables are enough, and the data is read once, at the end.
+      if (rowsOfScenario && readArrivedScenarios()) showMatches(true);
       setTimeout(readWhileLoading, 300);
     }
 

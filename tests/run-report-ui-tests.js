@@ -59,7 +59,7 @@ const DATA_TAG = '<script type="application/json" id="report-data">';
 const resultsHtml = (page) => page.locator("#report-results").evaluate((element) => element.innerHTML);
 const resultsVisible = (page) => page.locator("#report-results").evaluate((element) => getComputedStyle(element).visibility === "visible");
 
-const LOADING = /raport jeszcze się wczytuje/;
+const LOADING = /raport się wczytuje/;
 const statusText = (page) => page.locator("#results-status").innerText();
 const pageText = (page) => page.locator("body").evaluate((body) => {
   const copy = body.cloneNode(true);
