@@ -9,6 +9,8 @@ const { isScenarioCheckpointComplete, isChunkPayloadAttempted } = require("./exe
 const REPO_ROOT = path.resolve(__dirname, "..");
 const TTL_MS = 2 * 60 * 60 * 1000;
 const MERGE_TTL_MS = 12 * 60 * 60 * 1000;
+// Three runners with four pages each open as many DiscoverCars pages at once as price verification does.
+const MAX_SHARDS = 3;
 const DESCRIPTOR = "shard-descriptor.json";
 const METADATA = "shard-metadata.json";
 const CODE_FILES = [
@@ -70,7 +72,7 @@ function collectorOptions(speedMode) {
 function buildPlan({ scope, runId, shardCount = 2, speedMode = "fast", now = new Date(), repoRoot = REPO_ROOT }) {
   validateScrapeScope(scope);
   if (typeof runId !== "string" || !runId.trim() || runId !== runId.trim()) throw new Error("Plan requires an exact nonempty runId.");
-  if (!Number.isInteger(shardCount) || shardCount < 1 || shardCount > 2) throw new Error("Collection supports one or two shards only.");
+  if (!Number.isInteger(shardCount) || shardCount < 1 || shardCount > MAX_SHARDS) throw new Error(`Collection supports one to ${MAX_SHARDS} shards only.`);
   const count = Math.min(shardCount, scope.start_dates.length);
   const farthestFirst = [...scope.start_dates].reverse();
   const shards = Array.from({ length: count }, (_, index) => {
@@ -85,7 +87,7 @@ function buildPlan({ scope, runId, shardCount = 2, speedMode = "fast", now = new
   const plan = {
     schema_version: 1, created_at: new Date(now).toISOString(), run_id: runId,
     scope: JSON.parse(JSON.stringify(scope)), scope_hash: hash(scope), code_fingerprint: computeCodeFingerprint(repoRoot),
-    options: collectorOptions(speedMode), global_concurrency_budget: 8, checkpoint_ttl_ms: TTL_MS, merge_ttl_ms: MERGE_TTL_MS,
+    options: collectorOptions(speedMode), global_concurrency_budget: 4 * MAX_SHARDS, checkpoint_ttl_ms: TTL_MS, merge_ttl_ms: MERGE_TTL_MS,
     shards, matrix: { shard: shards.map((shard) => shard.index) }
   };
   return { ...plan, plan_id: hash(plan) };
@@ -467,7 +469,7 @@ function parseCli(argv) {
 async function runCli(argv) {
   const { command, args } = parseCli(argv);
   if (command === "plan") {
-    const options = { scope: readInput(path.resolve(args.scope)), runId: args["run-id"], shardCount: Number(args["shard-count"] || 2), speedMode: args["speed-mode"] || "fast" };
+    const options = { scope: readInput(path.resolve(args.scope)), runId: args["run-id"], shardCount: Number(args["shard-count"] || MAX_SHARDS), speedMode: args["speed-mode"] || "fast" };
     const output = path.resolve(args.output);
     if (fs.existsSync(output)) {
       const existing = validatePlan(readInput(output));
