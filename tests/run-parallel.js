@@ -3,23 +3,28 @@
 // Runs the commands of an npm script (joined with "&&") in parallel, each one once:
 //   node tests/run-parallel.js test:all:serial
 // package.json stays the only list of tests. JOBS limits the number of commands at once.
-// SHARD=excel runs only the longest command and SHARD=rest all the others, for two CI machines.
+// SHARD=2/3 runs the second of three parts of about equal length, one part per CI machine.
 const { spawn } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 
-// Longest first, so that none of them starts last and stretches the whole run.
-const SLOWEST_FIRST = [
-  "run-excel-rate-updater-tests.py",
-  "run-collection-progress-tests.js",
-  "run-discovercars-tests.js",
-  "run-pricing-policy-tests.py",
-  "run-offer-integrity-tests.js",
-  "run-excel-preflight-isolation-tests.py",
-  "price-top1-dom.test.js",
-  "recommended-sort.test.js",
-  "impact-preview.test.mjs"
-];
+// Seconds on a GitHub runner, 27.12.2026. They decide the order and the split between machines,
+// never which tests run: a missing or stale entry only makes the run less even.
+const SECONDS = {
+  "run-excel-rate-updater-tests.py": 90, // 56 s; the extra weight keeps other tests off its machine
+  "run-collection-progress-tests.js": 27,
+  "recommended-sort.test.js": 22,
+  "price-top1-dom.test.js": 17,
+  "run-discovercars-tests.js": 14,
+  "run-offer-integrity-tests.js": 14,
+  "run-pricing-policy-tests.py": 13,
+  "run-excel-preflight-isolation-tests.py": 13,
+  "run-report-ui-tests.js": 9,
+  "impact-preview.test.mjs": 5,
+  "run-pipeline-tests.js": 5,
+  "api-only-integration.test.js": 3
+};
+const secondsOf = (command) => SECONDS[command.split("/").pop()] ?? 1;
 
 /** Expands nested "npm run x" and splits "node --test a b" into one command per file; repeats are dropped. */
 function expandScript(scripts, name, seen = new Set()) {
@@ -34,20 +39,22 @@ function expandScript(scripts, name, seen = new Set()) {
   return [...new Set(commands)];
 }
 
+/** Longest first, so that none of them starts last and stretches the whole run. */
 function slowestFirst(commands) {
-  const rank = (command) => {
-    const index = SLOWEST_FIRST.findIndex((file) => command.endsWith(`/${file}`));
-    return index === -1 ? SLOWEST_FIRST.length : index;
-  };
-  return [...commands].sort((a, b) => rank(a) - rank(b));
+  return [...commands].sort((a, b) => secondsOf(b) - secondsOf(a));
 }
 
-/** Every command is in exactly one of "excel" and "rest", so a new test can never be left out. */
-function selectShard(commands, shard = "all") {
-  const isExcel = (command) => command.endsWith(`/${SLOWEST_FIRST[0]}`);
-  const shards = { all: commands, excel: commands.filter(isExcel), rest: commands.filter((command) => !isExcel(command)) };
-  if (!Object.hasOwn(shards, shard) || !shards[shard].length) throw new Error(`Unknown or empty SHARD: ${shard}`);
-  return shards[shard];
+/** Gives each command, longest first, to the least loaded part, so every command is in exactly one part. */
+function selectShard(commands, shard = "1/1") {
+  const [, index, count] = (/^([1-9]\d*)\/([1-9]\d*)$/.exec(shard) || []).map(Number);
+  if (!count || index > count || count > commands.length) throw new Error(`Invalid SHARD: ${shard}`);
+  const parts = Array.from({ length: count }, () => ({ seconds: 0, commands: [] }));
+  for (const command of slowestFirst(commands)) {
+    const part = parts.reduce((least, item) => (item.seconds < least.seconds ? item : least));
+    part.commands.push(command);
+    part.seconds += secondsOf(command);
+  }
+  return parts[index - 1].commands;
 }
 
 function runCommand(command, cwd) {
@@ -81,7 +88,7 @@ async function runAll(commands, { jobs, cwd, log = console.log }) {
 async function main() {
   const root = path.resolve(__dirname, "..");
   const { scripts } = require(path.join(root, "package.json"));
-  const commands = selectShard(slowestFirst(expandScript(scripts, process.argv[2] || "test:all:serial")), process.env.SHARD || "all");
+  const commands = selectShard(expandScript(scripts, process.argv[2] || "test:all:serial"), process.env.SHARD || "1/1");
   const jobs = Number(process.env.JOBS) || Math.max(2, Math.min(6, os.availableParallelism()));
   const startedAt = Date.now();
   const results = await runAll(commands, { jobs, cwd: root });

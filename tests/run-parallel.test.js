@@ -1,7 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
+const YAML = require("yaml");
 const { expandScript, runAll, selectShard, slowestFirst } = require("./run-parallel.js");
 const { scripts } = require("../package.json");
 
@@ -24,13 +27,17 @@ test("the full set keeps every command of the serial scripts and never starts it
   assert.deepEqual([...slowestFirst(all)].sort(), [...all].sort());
 });
 
-test("the two CI machines together run every command exactly once", () => {
+test("the CI machines together run every command exactly once", () => {
   const all = expandScript(scripts, "test:all:serial");
-  assert.deepEqual(selectShard(all, "excel"), ["python tests/run-excel-rate-updater-tests.py"]);
-  assert.deepEqual([...selectShard(all, "excel"), ...selectShard(all, "rest")].sort(), [...all].sort());
-  assert.deepEqual(selectShard(all), all);
-  assert.throws(() => selectShard(all, "excle"), /Unknown or empty SHARD/);
-  assert.throws(() => selectShard(["node tests/one.js"], "excel"), /Unknown or empty SHARD/);
+  const workflow = fs.readFileSync(path.join(__dirname, "../.github/workflows/discovercars-ci.yml"), "utf8");
+  const shards = YAML.parse(workflow).jobs.test.strategy.matrix.shard;
+  assert.deepEqual(shards, shards.map((_, index) => `${index + 1}/${shards.length}`), "the workflow starts every part");
+  assert.deepEqual(shards.flatMap((shard) => selectShard(all, shard)).sort(), [...all].sort());
+  assert.deepEqual(selectShard(all, "1/3"), ["python tests/run-excel-rate-updater-tests.py"], "the machine without a browser gets only the Excel test");
+  assert.deepEqual(selectShard(all), slowestFirst(all));
+  for (const shard of ["0/3", "4/3", "3", "excel", "1/0", `1/${all.length + 1}`]) {
+    assert.throws(() => selectShard(all, shard), /Invalid SHARD/, shard);
+  }
 });
 
 test("a failing or missing command is reported and does not stop the others", async () => {
