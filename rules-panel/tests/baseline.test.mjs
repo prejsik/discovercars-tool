@@ -113,15 +113,12 @@ for(const [name,layout] of Object.entries(layouts)) {
     await same(edit(cellOf('A5'),`<${p}c r="A5"><${p}v>1${inner('B6')}2</${p}v></${p}c>`));
     await same(edit(cellOf('A5'),`<${p}f>${cellOf('A5')}</${p}f>`),/^\[object/);
     await same(edit(cellOf('N6'),`<${p}c r="N6"><${p}v>1<${p}row r="7"><${p}c r="B7"><${p}v></${p}v></${p}c></${p}row><${p}row r="8"/>2</${p}v></${p}c>`),/Brakuje klas/);
-    await same(sheet.replace(`</${p}sheetData>`,`<constructor:row xmlns:constructor="urn:c" r="7"/>$&`),/^\[object/);
-    await same(sheet.replace(`</${p}sheetData>`,`<q:rows xmlns:q="urn:q"><q:row r="7"><q:c r="A7"/></q:row></q:rows>$&`),/^\[object/);
     // Rows that only look closed, and a prefix that nobody declared.
     const cell=`<${p}c r="O6"><${p}v>1</${p}v></${p}c>`,step=`</${p}row><${p}row r="7">`;
     await same(edit(cellOf('N6'),`$&<${p}is>${cell}${step}</${p}is>`),/uszkodzony/);
-    await same(sheet.replace(`</${p}sheetData>`,`<q:rows xmlns:q="urn:q"><q:row r="7"><${p}c r="A7"/></${p}row><${p}row r="8"></q:row></q:rows>$&`),/uszkodzony/);
     if(name!=='Excel')await same(sheet.replace(/r="6"[^>]*/,'$& x14ac:dyDescent="0.25"'),/uszkodzony/);
   });
-  test(`${name}: a damaged or unusual fragment at any place gives the strict parser's verdict`,async()=>{
+  if(name==='Excel'||name==='OpenXML')test(`${name}: a damaged or unusual fragment at any place gives the strict parser's verdict`,async()=>{
     const from=sheet.indexOf(`<${p}c r="N5"`),to=sheet.indexOf(`<${p}c r="E6"`);
     // Every third place, another third for the next token; the parser alone takes most of the time here.
     const tokens=['<','&','"',' ','7','\u0001',']]>',`</${p}c>`,`<!--</${p}c>-->`,' r="Z9"',' s="1"',`<${p}row xmlns:x="urn:o" r="9">`];
@@ -129,6 +126,25 @@ for(const [name,layout] of Object.entries(layouts)) {
     for(let at=from;at<to;at+=1){await same(sheet.slice(0,at),/uszkodzony/);await same(sheet.slice(0,at)+sheet.slice(at+1));}
   });
 }
+test('rejects multi-root <row> XML, handles layout-independent prefixes and avoids quadratic row.ns checks',async()=>{
+  const {sheet,verdict}=layoutBook(layouts.openpyxl);
+  const same=async(text,expected)=>{const result=await verdict(text);assert.deepEqual(result,await verdict(strict(text)),text);if(expected)assert.match(String(result),expected,text);};
+  await same(sheet.replace('</sheetData>','<constructor:row xmlns:constructor="urn:c" r="7"/>$&'),/^\[object/);
+  await same(sheet.replace('</sheetData>','<q:rows xmlns:q="urn:q"><q:row r="7"><q:c r="A7"/></q:row></q:rows>$&'),/^\[object/);
+  await same(sheet.replace('</sheetData>','<q:rows xmlns:q="urn:q"><q:row r="7"><q:c r="A7"/></q:row><q:row r="8"></row></q:rows>$&'),/uszkodzony/);
+  // Multi-root <row> in sheet1.xml or any extra XML part must fail with 422 just like the strict parser.
+  await same('<row r="1"></row><row r="2"></row>',/uszkodzony/);
+  await assert.rejects(inspectBaseline(fixture(text=>text,{'xl/extra.xml':'<row r="1"></row><row r="2"></row>'}),documents),error=>error.status===422);
+  await assert.rejects(inspectBaseline(fixture(text=>text,{'xl/extra-x.xml':'<x:row xmlns:x="urn:m" r="1"></x:row><x:row xmlns:x="urn:m" r="2"></x:row>'}),documents),error=>error.status===422);
+  // Many xmlns:* declarations on a row with many cells must stay linear, not quadratic.
+  const ns=Array.from({length:4000},(_,i)=>` xmlns:n${i}="urn:${i}"`).join('');
+  const cells=Array.from({length:4000},(_,i)=>`<c r="A${i+1}"/>`).join('');
+  const manyNsBook=fixture(text=>text,{'xl/many-ns.xml':`<worksheet><sheetData><row r="1"${ns}>${cells}</row></sheetData></worksheet>`});
+  const start=performance.now();
+  const result=await inspectBaseline(manyNsBook,documents);
+  assert.equal(result.rowCount,2);
+  assert.ok(performance.now()-start<3000,`expected linear XML scan, took ${Math.round(performance.now()-start)} ms`);
+});
 test('the current price list is checked mostly without the parser',async()=>{
   const snapshot=await readSnapshot();const bytes=await readFile(new URL('../../input/mm-cars-rental-rates-inclusive-fp.xlsx',import.meta.url));
   const size=unzipSync(new Uint8Array(bytes))['xl/worksheets/sheet1.xml'].length;

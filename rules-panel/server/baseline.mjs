@@ -17,21 +17,36 @@ const plainCells = (p, height) => new RegExp(String.raw`<${p}c r="([A-Z]+[1-9]\d
 const layouts = new Map(['', 'x'].flatMap(prefix => ['', 'x14ac:dyDescent'].map(height =>
   [`${prefix} ${height}`, plainCells(prefix && 'x:', height && String.raw`(?: ${height}="[\d.]+")?`)])));
 
+const hasNamespace = ns => {
+  for (const key in ns) if (Object.hasOwn(ns, key)) return true;
+  return false;
+};
+
 // Reads a part with the strict parser, but takes runs of plain cells itself: `plain` gets each match, in file order.
 function xmlWithPlainCells(bytes, { opentag, closetag, ...handlers } = {}, plain) {
   const open = [];
+  let rowNext = null;
   xml(bytes, { ...handlers,
-    opentag: node => { open.push(node); opentag?.(node); },
-    closetag: node => { open.pop(); closetag?.(node); },
+    opentag: node => {
+      // A root <row> (open.length === 0 before push) must never skip </row><row>, or saxes misses multi-root XML.
+      // A namespace declared on one row does not reach the next; check node.ns once on opentag, not per cell.
+      const next = open.length >= 1 && node.local === 'row' && !hasNamespace(node.ns)
+        ? layouts.get(`${node.prefix} ${node.attributes['x14ac:dyDescent'] ? 'x14ac:dyDescent' : ''}`) ?? null
+        : null;
+      open.push(next);
+      rowNext = next;
+      opentag?.(node);
+    },
+    closetag: node => {
+      open.pop();
+      rowNext = open.length >= 2 ? open.at(-1) : null;
+      closetag?.(node);
+    },
   }, (text, at) => {
-    const row = open.at(-1);
-    // A namespace declared on one row does not reach the next one.
-    if (row?.local !== 'row' || Object.keys(row.ns).length) return at;
-    const next = layouts.get(`${row.prefix} ${row.attributes['x14ac:dyDescent'] ? 'x14ac:dyDescent' : ''}`);
-    if (!next) return at;
-    next.lastIndex = at;
-    if (!plain) while (next.test(text)) at = next.lastIndex;
-    else for (let match; (match = next.exec(text)); at = next.lastIndex) plain(match);
+    if (!rowNext) return at;
+    rowNext.lastIndex = at;
+    if (!plain) while (rowNext.test(text)) at = rowNext.lastIndex;
+    else for (let match; (match = rowNext.exec(text)); at = rowNext.lastIndex) plain(match);
     return at;
   });
 }
@@ -150,12 +165,15 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
       fail(`To nie jest cennik pakietu ${requiredPackage}. Komorka A1: "${packageTitle || '(pusta)'}". Wybierz plik ${requiredPackage}.`);
     }
   };
-  // The same few dates repeat in every row, so each one is read once.
+  // The same few dates repeat in every row, so each one is read once (bounded for adversarial sheets).
+  const MAX_KNOWN_DATES = 4096;
   const knownDates = { true: new Map(), false: new Map() };
   const readDate = (value, styled) => {
     const known = knownDates[styled === true];
-    if (!known.has(value)) known.set(value, dateValue(value, date1904, styled));
-    return known.get(value);
+    if (known.has(value)) return known.get(value);
+    const parsed = dateValue(value, date1904, styled);
+    if (known.size < MAX_KNOWN_DATES) known.set(value, parsed);
+    return parsed;
   };
   const consumeRow = () => {
     if (rowNumber === 1) packageTitle = clean(row.A);
