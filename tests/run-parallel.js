@@ -11,7 +11,8 @@ const path = require("node:path");
 // Seconds on a GitHub runner, 27.12.2026. They decide the order and the split between machines,
 // never which tests run: a missing or stale entry only makes the run less even.
 const SECONDS = {
-  "run-excel-rate-updater-tests.py": 90, // 30-55 s; the extra weight keeps other tests off its machine
+  "run-excel-rate-updater-tests.py baseline": 95, // 30-55 s; the extra weight keeps other tests off its machine
+  "run-excel-rate-updater-tests.py fixtures": 16,
   "run-collection-progress-tests.js": 28,
   "run-pricing-policy-tests.py": 19,
   "price-top1-dom.test.js": 19,
