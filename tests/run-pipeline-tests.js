@@ -1,9 +1,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const os = require('node:os');
+const zlib = require('node:zlib');
 const YAML = require('yaml');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 const { publicationDecision } = require('../src/publicationPolicy');
 const { buildTelegramSummary } = require('../src/telegramSummary');
 
@@ -73,7 +77,10 @@ assert(bash, 'Git Bash is required to check workflow shell scripts');
 for (const [name, definition] of [...Object.entries(pipeline.jobs), ['publication action', publicationAction.runs]]) {
   const needs = [definition.needs || []].flat();
   const ids = definition.steps.map(step => step.id).filter(Boolean);
-  for (const expression of JSON.stringify(definition).match(/\$\{\{.*?\}\}/g) || []) {
+  const inspected = name === 'publication action'
+    ? JSON.stringify({ runs: definition, outputs: publicationAction.outputs })
+    : JSON.stringify(definition);
+  for (const expression of inspected.match(/\$\{\{.*?\}\}/g) || []) {
     for (const match of expression.matchAll(/needs\.([\w-]+)\./g)) {
       assert(needs.includes(match[1]), `${name} references undeclared dependency ${match[1]}`);
     }
@@ -139,7 +146,9 @@ function simulatePublication({ runAttempt = '1', artifacts = [], failures = {}, 
   };
   const snapshots = new Map(artifacts.map(name => [name, name]));
   const attempts = [];
+  const uploads = [];
   const deployed = [];
+  const deployAttempts = [];
   const messages = [];
   const responses = (attempt) => ({
     run_report_url: `https://example.test/public/report?${attempt}`,
@@ -147,34 +156,52 @@ function simulatePublication({ runAttempt = '1', artifacts = [], failures = {}, 
   });
   const manifest = { run_id: '456', excel_files: { 'rates-import-ready.xlsx': 'a'.repeat(64) } };
   let recorded = false;
+  let publishedPageUrl = '';
   for (const step of publishSteps) {
     if (step === firstPublication || step === retryPublication) {
       let outcome = 'skipped';
       const attempt = step.with.attempt;
+      const attemptFailures = new Set([failures[attempt] || []].flat());
       const local = { ...context, inputs: { attempt }, steps: {}, failed: false };
       if (stepRuns(step, context)) {
         attempts.push(attempt);
         for (const inner of publicationAction.runs.steps) {
           let result = 'skipped';
+          const stepOutputs = {};
           if (stepRuns(inner, local)) {
-            result = failures[attempt] === inner.id ? 'failure' : 'success';
+            result = inner.id && attemptFailures.has(inner.id) ? 'failure' : 'success';
             if (inner.id === 'pages-upload') {
               const name = workflowValue(inner.with.name, local);
               if (snapshots.has(name)) result = 'failure';
-              if (result === 'success') snapshots.set(name, name);
-            } else if (inner.id === 'pages-deployment') {
+              if (result === 'success') {
+                snapshots.set(name, name);
+                uploads.push(name);
+              }
+            } else if (inner.uses?.startsWith('actions/deploy-pages')) {
               const name = workflowValue(inner.with.artifact_name, local);
               assert.ok(snapshots.has(name), 'cannot deploy an artifact not uploaded by this snapshot');
-              if (result === 'success') deployed.push(name);
+              deployAttempts.push({ attempt, id: inner.id, name, result });
+              if (result === 'success') {
+                deployed.push(name);
+                stepOutputs.page_url = `https://example.test/site/?${attempt}&step=${inner.id}`;
+              }
             }
             if (result === 'failure' && inner['continue-on-error'] !== true) local.failed = true;
           }
-          local.steps[inner.id] = { outcome: result };
+          if (inner.id) local.steps[inner.id] = { outcome: result, outputs: stepOutputs };
         }
         outcome = local.failed ? 'failure' : 'success';
       }
       // The preparation can emit URLs even if deploy later fails.
-      context.steps[step.id] = { outcome, outputs: local.steps['pages-site']?.outcome === 'success' ? responses(attempt) : {} };
+      const pageUrlOutput = local.steps['pages-site']?.outcome === 'success'
+        ? workflowValue(publicationAction.outputs.page_url.value, local) || ''
+        : '';
+      context.steps[step.id] = {
+        outcome,
+        outputs: local.steps['pages-site']?.outcome === 'success'
+          ? { ...responses(attempt), page_url: pageUrlOutput }
+          : {}
+      };
       if (outcome === 'failure' && step['continue-on-error'] !== true) context.failed = true;
     }
     if (step.name === 'Notify Telegram' && stepRuns(step, context)) {
@@ -186,18 +213,45 @@ function simulatePublication({ runAttempt = '1', artifacts = [], failures = {}, 
     }
     if (step.name === 'Record published scheduled report') recorded = stepRuns(step, context);
   }
+  publishedPageUrl = String(workflowValue(pipeline.jobs.publish.environment.url, context) || '');
   assert.equal(messages.length, 1, 'send one notification after the publication attempts');
-  return { artifacts: [...snapshots.keys()], attempts, deployed, failed: context.failed, message: messages[0], recorded };
+  return { artifacts: [...snapshots.keys()], attempts, uploads, deployed, deployAttempts, pageUrl: publishedPageUrl, failed: context.failed, message: messages[0], recorded };
 }
 
 const first = simulatePublication();
 assert.deepEqual(first.attempts, ['1']);
+assert.deepEqual(first.uploads, ['github-pages-456-1-1']);
 assert.deepEqual(first.deployed, ['github-pages-456-1-1']);
+assert.equal(first.pageUrl, 'https://example.test/site/?1&step=pages-deployment');
 assert.equal(first.recorded, true);
 assert.match(first.message, /^DiscoverCars\n/);
 
-for (const stage of ['pages-site', 'pages-validation', 'pages-configure', 'pages-upload', 'pages-deployment']) {
-  const recovered = simulatePublication({ failures: { '1': stage } });
+// Pages artifact visibility race: first deploy fails, in-attempt retry deploys the SAME uploaded artifact without restaging.
+{
+  const fastRecovered = simulatePublication({ failures: { '1': 'pages-deployment' } });
+  assert.deepEqual(fastRecovered.attempts, ['1']);
+  assert.deepEqual(fastRecovered.uploads, ['github-pages-456-1-1']);
+  assert.deepEqual(fastRecovered.deployed, ['github-pages-456-1-1']);
+  assert.deepEqual(fastRecovered.deployAttempts.map(entry => [entry.id, entry.name, entry.result]), [
+    ['pages-deployment', 'github-pages-456-1-1', 'failure'],
+    ['pages-deployment-retry', 'github-pages-456-1-1', 'success']
+  ]);
+  assert.equal(fastRecovered.pageUrl, 'https://example.test/site/?1&step=pages-deployment-retry');
+  assert.equal(fastRecovered.failed, false);
+  assert.equal(fastRecovered.recorded, true);
+  assert.match(fastRecovered.message, /^DiscoverCars\n/);
+  assert.match(fastRecovered.message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example\.test\/public\/import\?1$/m);
+  console.log('PASS deploy-only retry recovers without restaging and preserves page_url');
+}
+
+for (const [label, stageFailure] of [
+  ['pages-site', 'pages-site'],
+  ['pages-validation', 'pages-validation'],
+  ['pages-configure', 'pages-configure'],
+  ['pages-upload', 'pages-upload'],
+  ['pages-deployment + pages-deployment-retry', ['pages-deployment', 'pages-deployment-retry']]
+]) {
+  const recovered = simulatePublication({ failures: { '1': stageFailure } });
   assert.deepEqual(recovered.attempts, ['1', '2']);
   assert.deepEqual(recovered.deployed, ['github-pages-456-1-2']);
   assert.equal(recovered.failed, false);
@@ -205,15 +259,16 @@ for (const stage of ['pages-site', 'pages-validation', 'pages-configure', 'pages
   assert.match(recovered.message, /^DiscoverCars\n/);
   assert.match(recovered.message, /^Import \(XLSX, najnowszy opublikowany plik\): https:\/\/example\.test\/public\/import\?2$/m);
 
-  const exhausted = simulatePublication({ failures: { '1': stage, '2': stage }, runAttempt: '2', artifacts: first.artifacts });
+  const exhausted = simulatePublication({ failures: { '1': stageFailure, '2': stageFailure }, runAttempt: '2', artifacts: first.artifacts });
   assert.deepEqual(exhausted.attempts, ['1', '2']);
   assert.deepEqual(exhausted.deployed, []);
+  assert.equal(exhausted.pageUrl, '');
   assert.equal(exhausted.failed, true);
   assert.equal(exhausted.recorded, false);
   assert.match(exhausted.message, /^DiscoverCars \| Import gotowy, panel jeszcze nieodświeżony\n/);
   assert.match(exhausted.message, /Import \(ZIP z GitHuba, wymaga logowania\): https:\/\/example\.test\/excel/);
   assert.doesNotMatch(exhausted.message, /example\.test\/public/);
-  console.log(`PASS publication retry accepts recovery or warns once after repeated ${stage} failure`);
+  console.log(`PASS publication retry accepts recovery or warns once after repeated ${label} failure`);
 }
 const resumed = simulatePublication({ runAttempt: '2', artifacts: first.artifacts });
 assert.deepEqual(resumed.deployed, ['github-pages-456-2-1']);
@@ -596,4 +651,171 @@ checkPublication({ outputFiles: { [zoneRates]: 'new-zones' }, runType: 'smoke', 
   assert.ok(index < steps.findIndex(step => step.id === 'upload'));
   assert.ok(steps.find(step => step.id === 'upload').with.path.includes(`output/${zoneRates}`));
 }
-console.log('PASS: publication freshness and isolated production pipeline contracts.');
+
+// CI / Publish transport and dependency contracts.
+{
+  // 1. Unused previous-full-pricing-recommendations.json download is removed.
+  assert.doesNotMatch(workflow, /previous-full-pricing-recommendations\.json/);
+  const brokerStep = pipeline.jobs.scrape.steps.find(step => step.id === 'broker-calibration');
+  const pagesStatusStep = pipeline.jobs.scrape.steps.find(step => step.id === 'pages-status');
+  const pagesSiteStep = publicationAction.runs.steps.find(step => step.id === 'pages-site');
+  for (const [label, script] of [
+    ['scrape/broker-calibration', brokerStep.run],
+    ['scrape/pages-status', pagesStatusStep.run],
+    ['publish-discovercars-pages/pages-site', pagesSiteStep.run]
+  ]) {
+    const uncommented = script.replace(/^\s*#.*$/gm, '');
+    const curls = [...uncommented.matchAll(/\bcurl\s[^\n]*(?:\\\n[^\n]*)*/g)].map(m => m[0]);
+    assert.ok(curls.length > 0, `${label} should invoke curl`);
+    for (const invocation of curls) {
+      assert.match(invocation, /--compressed\b/, `${label} curl download must pass --compressed: ${invocation}`);
+    }
+  }
+
+  // 2. publish job skips npm ci / npm cache and all its Node scripts run cleanly without node_modules.
+  assert.equal(publishSteps.some(step => /\bnpm\s+ci\b/.test(step.run || '')), false, 'publish job must not run npm ci');
+  const publishNodeSetup = publishSteps.find(step => step.uses?.startsWith('actions/setup-node'));
+  assert.ok(publishNodeSetup, 'publish job must configure Node.js');
+  assert.equal(publishNodeSetup.with?.cache, undefined, 'publish job must not cache npm when npm ci is unused');
+
+  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-publish-no-deps-'));
+  try {
+    fs.cpSync(path.join(root, 'src'), path.join(isolatedDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(isolatedDir, 'output'), { recursive: true });
+    fs.writeFileSync(path.join(isolatedDir, 'output/results-latest.json'), JSON.stringify({
+      generated_at: '2026-10-01T12:00:00Z',
+      scenarios: [{
+        start_date: '2026-10-02', rental_days: 2, errors: [],
+        top_3_plus_mm_by_location: {
+          Warsaw: {
+            top_3: [{ provider_name: 'Other', currency: 'PLN', total_price: 200 }],
+            mm_cars_rental: { provider_name: 'MM Cars Rental', currency: 'PLN', total_price: 220 }
+          }
+        }
+      }]
+    }));
+    fs.writeFileSync(path.join(isolatedDir, 'output/run-manifest.json'), JSON.stringify({
+      status: 'success',
+      source_started_at: '2026-10-01T07:00:00Z',
+      generated_at: '2026-10-01T12:00:00Z',
+      run_id: '999',
+      excel_files: {}
+    }));
+    fs.writeFileSync(path.join(isolatedDir, 'output/quality-alerts.json'), JSON.stringify({ status: 'success', alerts: [] }));
+    fs.writeFileSync(path.join(isolatedDir, 'output/report.html'), '<html>ok</html>');
+    fs.writeFileSync(path.join(isolatedDir, 'output/rates-import-ready.xlsx'), 'xlsx-bytes');
+    fs.writeFileSync(path.join(isolatedDir, 'output/rates-updated.xlsx'), 'xlsx-bytes');
+
+    const runNode = (args, extraEnv = {}) => spawnSync(process.execPath, args, {
+      cwd: isolatedDir,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, NODE_PATH: '', ...extraEnv }
+    });
+    assert.equal(fs.existsSync(path.join(isolatedDir, 'node_modules')), false);
+    const pubResults = runNode(['src/publicResults.js', 'output/results-latest.json', 'output/results-public.json']);
+    assert.equal(pubResults.status, 0, pubResults.stderr);
+    const pubPolicy = runNode(['src/publicationPolicy.js', '--candidate=output/run-manifest.json', '--expected-status=success']);
+    assert.equal(pubPolicy.status, 0, pubPolicy.stderr);
+    assert.equal(JSON.parse(pubPolicy.stdout).promote_report, true);
+    const telegram = runNode(['src/telegramSummary.js'], {
+      GITHUB_RUN_ID: '999',
+      QUALITY_STATUS: 'success',
+      ARTIFACT_URL: 'https://example.test/results',
+      EXCEL_ARTIFACT_URL: 'https://example.test/excel',
+      PAGE_URL: 'https://example.test/public/report',
+      PAGES_EXCEL_URL: 'https://example.test/public/import'
+    });
+    assert.equal(telegram.status, 0, telegram.stderr);
+    assert.match(telegram.stdout, /^DiscoverCars\n/);
+    console.log('PASS publish scripts execute cleanly with zero node_modules');
+  } finally {
+    fs.rmSync(isolatedDir, { recursive: true, force: true });
+  }
+}
+
+// Real curl --compressed verification against gzipped JSON, uncompressed JSON, binary XLSX, and HTTP 503.
+(async () => {
+  const jsonBody = Buffer.from(JSON.stringify({ ok: true, items: Array.from({ length: 200 }, (_, i) => ({ i, price: 100 + i })) }));
+  const gzippedJson = zlib.gzipSync(jsonBody);
+  const binaryXlsx = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x08, 0xff, 0x00, 0xfe, 0x7f]);
+  const seenAcceptEncoding = new Map();
+
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    seenAcceptEncoding.set(pathname, req.headers['accept-encoding'] || '');
+    if (pathname === '/gzip.json') {
+      const wantsGzip = /\bgzip\b/i.test(req.headers['accept-encoding'] || '');
+      const payload = wantsGzip ? gzippedJson : jsonBody;
+      const headers = { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) };
+      if (wantsGzip) headers['Content-Encoding'] = 'gzip';
+      res.writeHead(200, headers);
+      res.end(payload);
+      return;
+    }
+    if (pathname === '/plain.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(jsonBody.length) });
+      res.end(jsonBody);
+      return;
+    }
+    if (pathname === '/rates.xlsx') {
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Length': String(binaryXlsx.length)
+      });
+      res.end(binaryXlsx);
+      return;
+    }
+    if (pathname === '/error-503') {
+      res.writeHead(503, { 'Content-Type': 'text/plain' });
+      res.end('Service Unavailable');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const curlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-curl-compressed-'));
+  try {
+    const fetchWithCurl = async (route, outName) => {
+      const dest = path.join(curlDir, outName);
+      const { stdout } = await execFileAsync('curl', [
+        '--silent', '--show-error', '--location', '--compressed', '--max-time', '15',
+        '--write-out', '%{http_code} %{size_download}',
+        `http://127.0.0.1:${port}${route}`, '--output', dest
+      ], { encoding: 'utf8', timeout: 20000 });
+      const [status, wireBytes] = stdout.trim().split(' ');
+      return { status, wireBytes: Number(wireBytes), bytes: fs.readFileSync(dest) };
+    };
+
+    const gz = await fetchWithCurl('/gzip.json', 'gzip.json');
+    assert.equal(gz.status, '200');
+    assert.match(seenAcceptEncoding.get('/gzip.json'), /\bgzip\b/i);
+    assert.equal(gz.wireBytes, gzippedJson.length, 'gzipped JSON must transfer compressed bytes on the wire');
+    assert.ok(gz.wireBytes < jsonBody.length / 3);
+    assert.deepEqual(gz.bytes, jsonBody, 'curl --compressed must transparently decompress gzipped JSON');
+
+    const plain = await fetchWithCurl('/plain.json', 'plain.json');
+    assert.equal(plain.status, '200');
+    assert.equal(plain.wireBytes, jsonBody.length);
+    assert.deepEqual(plain.bytes, jsonBody, 'curl --compressed must handle uncompressed JSON responses');
+
+    const xlsx = await fetchWithCurl('/rates.xlsx', 'rates.xlsx');
+    assert.equal(xlsx.status, '200');
+    assert.equal(xlsx.wireBytes, binaryXlsx.length);
+    assert.deepEqual(xlsx.bytes, binaryXlsx, 'curl --compressed must preserve uncompressed binary XLSX files byte-for-byte');
+
+    const err503 = await fetchWithCurl('/error-503', 'error-503.txt');
+    assert.equal(err503.status, '503', 'curl --compressed must preserve HTTP status reporting on 503');
+    console.log('PASS curl --compressed handles gzipped JSON, plain JSON, binary XLSX, and 503 status');
+    console.log('PASS: publication freshness and isolated production pipeline contracts.');
+  } finally {
+    fs.rmSync(curlDir, { recursive: true, force: true });
+    await new Promise(resolve => server.close(resolve));
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
