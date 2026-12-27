@@ -401,6 +401,7 @@ test("price_top1 reads an anonymous DiscoverCars choice card as a competitor", a
   assert.equal(domEvidence.ranking_goal, "price_top1");
 });
 
+// GOOD TEST: caught a mistake in reading supplier cards during local work (12.2026).
 test("a supplier card without a logo or the choice mark stays unread", async () => {
   const unknownCard = `<div class="SearchList-Card" data-search-list-card-index="0" data-offer-id="unknown-0">
     <article class="SearchCar">

@@ -1,3 +1,4 @@
+// GOOD TEST: caught dates overflowing the rules table on a tablet (13.12.2026).
 import assert from 'node:assert/strict';
 import {chromium} from '../../node_modules/playwright/index.mjs';
 import {createModel,previewPolicy} from '../src/policy.mjs';

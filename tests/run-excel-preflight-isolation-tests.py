@@ -93,6 +93,7 @@ class ProductionValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.validate(self.config_path, self.base)
 
+    # GOOD TEST: guards the 2.12.2026 incident, a price list of another rate package used as the base.
     def test_baseline_of_another_rate_package_blocks_collection(self):
         self.write_config([self.rule])
         # The real tariff with only its header text changed; saving 60 000 rows again would take most of this file's time.

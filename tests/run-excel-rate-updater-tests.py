@@ -638,6 +638,7 @@ def check_import_workbook(path, before_snapshot):
     return import_rows, import_tariff
 
 
+# GOOD TEST: caught an import file above the size limit in CI (12.2026).
 def test_production_baseline():
     """The full production workbook: the slowest case, independent of the fixture cases.
 

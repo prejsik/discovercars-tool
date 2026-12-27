@@ -759,6 +759,7 @@ test("hidden supplier-logo cards cannot complete or confirm the rendered leaderb
   }
 });
 
+// GOOD TEST: caught an offer read without its vehicle and category guards (12.2026).
 test("generic image fallback keeps its vehicle and category guards without a supplier logo", async (browser) => {
   const f = await fixture(browser, {
     extraHtml: `<article class="SearchCar"><h3 class="CarTitle-Name">Toyota Yaris</h3>

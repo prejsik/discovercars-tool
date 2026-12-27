@@ -1,3 +1,4 @@
+// GOOD TEST: guards the 2.12.2026 incident, a price list of another rate package used as the base.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
