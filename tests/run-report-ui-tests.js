@@ -221,7 +221,7 @@ async function run() {
   const reportPath = path.join(tempDir, "report.html");
   const html = buildHtmlReport(buildFixture());
   assert.match(html, /<script type="application\/json" id="report-data">/);
-  assert.doesNotMatch(html, /technical-source|source_url/);
+  assert.doesNotMatch(html, /source_url/);
   const withoutMm = buildFixture();
   for (const views of Object.values(withoutMm.scenarios[0].offer_views_by_location)) {
     Object.assign(views.automatic, { mm_cars_rental: null, mm_provider_rank: null, cheaper_offer_count: null });

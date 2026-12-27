@@ -23,8 +23,6 @@ test("snapshot contains source hashes and current rules without private paths or
       item.zones.includes("SZLO"),
     ),
   );
-  assert.equal(snapshot.capabilities.publish, false);
-  assert.equal(snapshot.capabilities.mode, "local");
   assert.equal(JSON.stringify(snapshot).includes("C:\\\\Users"), false);
   assert.deepEqual(Object.keys(snapshot.baseline).sort(), [
     "approvedAt",

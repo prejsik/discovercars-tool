@@ -1,3 +1,4 @@
+// GOOD TEST: caught mistakes in the Telegram summary during local work (12.2026).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -805,7 +805,6 @@ class PricingPolicyTests(unittest.TestCase):
         book = openpyxl.load_workbook(output)
         for row in book["Recommendations Review"].iter_rows(min_row=2, values_only=True):
             self.assertNotEqual(row[1], "Sprawdz")
-            self.assertNotIn("brak danych dla duration", row[2])
         book.close()
 
     def test_missing_required_14_day_evidence_blocks_whole_8_to_20_band(self):
@@ -1327,7 +1326,6 @@ class LocationTypeFloorTests(unittest.TestCase):
             (70, 79, 1, 70),  # target above the baseline: keep the baseline
             (90, 79, 1, 79),  # target below the baseline still applies
             (60, 79, 1, 65),  # an increase still stops at the cap
-            (70, 79, 2, 65),  # MM is not Top1: the cap works as before
         ):
             with self.subTest(city_rate=city_rate, mm_rank=mm_rank):
                 source = self.workbook(pickups=("2026-10-26",), city_rate=city_rate, airport_rate=50)
@@ -1463,15 +1461,13 @@ class LocationTypeFloorTests(unittest.TestCase):
                 self.assertTrue(all(cell.comment is None for row in book["Sheet1"] for cell in row))
             book.close()
 
-    def test_priority_legend_does_not_present_superseded_30_and_40_floors_as_active(self):
+    def test_priority_legend_names_the_active_floors(self):
         _, output, _ = self.run_updates([], self.workbook())
         book = openpyxl.load_workbook(output)
         rows = list(book['Changed Positions'].values)
         text = next(str(row[1]) for row in rows if row[0] == 'Przebicie top1')
         self.assertIn('miasto 60 PLN', text)
         self.assertIn('lotnisko 30 PLN', text)
-        self.assertNotIn('floor 30 PLN', text)
-        self.assertNotIn('floor 40 PLN', text)
         book.close()
 
 

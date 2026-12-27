@@ -366,6 +366,7 @@ if (fixtureMode) {
       }
     });
 
+    // GOOD TEST: found a real log race in src/runDiscovercarsChunked.js (12.2026).
     test("quiet real CLI keeps collecting partial scenarios beyond the watchdog deadline", async () => {
       await withWatchedCli("partial", [], async ({ dir, error, log, outcomes, elapsedMs }) => {
         assert.ok(outcomes.length > 0, "fixture must settle locations, not time out during startup");
