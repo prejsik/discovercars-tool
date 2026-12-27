@@ -78,7 +78,6 @@ runs:
           latest-full/run-log.txt \
           latest-excel/rates-import-ready.xlsx \
           latest-excel/rates-updated.xlsx \
-          latest-excel/final-pricing-recommendations.json \
           latest-excel/excel-rate-update-summary.json \
           latest-excel/mm-rate-sanity-check.json \
           latest-excel/broker-markup-calibration.json \
@@ -187,7 +186,7 @@ runs:
 
         if [[ "$promote_excel" == "true" && ( "$RUN_TYPE" == "full" || "$RUN_TYPE" == "manual" ) && "$QUALITY_STATUS" != "failure" ]]; then
           mkdir -p pages/latest-excel
-          for name in rates-updated.xlsx rates-import-ready.xlsx final-pricing-recommendations.json \
+          for name in rates-updated.xlsx rates-import-ready.xlsx \
             excel-rate-update-summary.json mm-rate-sanity-check.json broker-markup-calibration.json \
             quality-alerts.json run-manifest.json; do
             rm -f "pages/latest-excel/$name"
@@ -197,9 +196,6 @@ runs:
           fi
           if [[ "$QUALITY_STATUS" != "failure" && -f output/rates-import-ready.xlsx ]]; then
             cp output/rates-import-ready.xlsx pages/latest-excel/rates-import-ready.xlsx
-          fi
-          if [[ -f output/final-pricing-recommendations.json ]]; then
-            cp output/final-pricing-recommendations.json pages/latest-excel/final-pricing-recommendations.json
           fi
           if [[ -f output/excel-rate-update-summary.json ]]; then
             cp output/excel-rate-update-summary.json pages/latest-excel/excel-rate-update-summary.json

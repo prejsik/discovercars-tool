@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { buildPricingRecommendations } = require('../src/pricingRecommendations');
 const { verifyActiveRecommendations, isSourceVerified } = require('../src/verifyActiveRecommendationsDom');
 const { splitActiveRecommendations, mergeVerifiedRecommendationShards } = require('../src/recommendationDomShards');
@@ -115,6 +116,32 @@ test('far live repricing cannot restart the Recommended window inside a shard', 
     assert.equal(merged.decisions[0].dom_verification_status, 'confirmed');
     assert.equal(merged.decisions[1].action, 'hold');
     assert.equal(merged.decisions[1].data_quality_status, 'popularity_outside_window');
+
+    // The published file states the page evidence once, in decisions[], and carries no indentation.
+    const file = (name) => path.join(directory, name);
+    fs.writeFileSync(file('base.json'), JSON.stringify(input));
+    verified.forEach((shard, index) => fs.writeFileSync(file(`shard-${index}-output.json`), JSON.stringify(shard, null, 2)));
+    const mergeCli = () => {
+      execFileSync(process.execPath, [path.join(__dirname, '../src/recommendationDomShards.js'), 'merge', `--base=${file('base.json')}`,
+        `--shards-dir=${directory}`, `--output=${file('final.json')}`, '--shard-count=2'], { stdio: 'pipe' });
+      return fs.readFileSync(file('final.json'), 'utf8');
+    };
+    const text = mergeCli();
+    const published = JSON.parse(text);
+    assert.equal(text, `${JSON.stringify(published)}\n`);
+    assert.equal(merged.recommendations.length, 1);
+    assert.ok(merged.recommendations[0].dom_repricing);
+    const { dom_repricing, ...slim } = merged.recommendations[0];
+    const withoutTimes = ({ generated_at, dom_verification, ...payload }) => payload;
+    assert.deepEqual(withoutTimes(published), JSON.parse(JSON.stringify(withoutTimes({ ...merged, recommendations: [slim] }))));
+
+    // A shard file cut in the middle still blocks its own prices only.
+    const active = verified.findIndex((shard) => shard.decisions.some((item) => item.dom_repricing));
+    fs.writeFileSync(file(`shard-${active}-output.json`), JSON.stringify(verified[active], null, 2).slice(0, 500));
+    const partial = JSON.parse(mergeCli());
+    assert.deepEqual(partial.dom_verification.corrupt_shard_files, [`shard-${active}-output.json`]);
+    assert.equal(partial.decisions[0].dom_verification_status, 'dom_verification_shard_missing');
+    assert.deepEqual(partial.recommendations, []);
   } finally {
     DiscoverCarsScraper.prototype.run = original;
     fs.rmSync(directory, { recursive: true, force: true });

@@ -96,6 +96,20 @@ test("final-only evidence supports Excel changes and freezes unsupported market 
   assert.equal(limited.impact.changedRateCells, 1);
 });
 
+test("reads a full night of decisions, which is over 64 MiB, and keeps the limit for other files", async (t) => {
+  const { request, dir, final, results } = await fixture(t);
+  const pad = async (name, value) => {
+    const path = join(dir, `${name}-large.json`);
+    const bytes = Buffer.from(JSON.stringify(value) + " ".repeat(65 * 1024 * 1024));
+    await writeFile(path, bytes);
+    return { path, sha256: sha(bytes) };
+  };
+  request.artifacts.finalRecommendations = await pad("final", final);
+  assert.equal((await adapter.runImpactPreview(request, { now })).status, "success");
+  request.artifacts.results = await pad("results", results);
+  await assert.rejects(adapter.runImpactPreview(request, { now }), { code: "limit_exceeded" });
+});
+
 test("rejects altered bytes before running the engine", async (t) => {
   const { request } = await fixture(t);
   await writeFile(request.artifacts.finalRecommendations.path, "{}");
