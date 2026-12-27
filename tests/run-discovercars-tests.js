@@ -3073,6 +3073,34 @@ async function runLocationResolutionTests() {
   }
 }
 
+/** The child must outlive a 6 s watchdog, so this case waits 8 s of real time. */
+async function testWatchdogKeepsProgressingChild() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-watchdog-progress-"));
+  try {
+    const progressPath = path.join(dir, "state.json");
+    const progressScript = [
+      "const fs=require('fs')",
+      "const p=process.argv[1]",
+      "let count=0",
+      "const write=()=>fs.writeFileSync(p,String(++count))",
+      "write()",
+      "const timer=setInterval(write,100)",
+      "setTimeout(()=>{clearInterval(timer);process.exit(0)},8000)"
+    ].join(";");
+    await runCommand(process.execPath, ["-e", progressScript, progressPath], {
+      cwd: process.cwd(),
+      logPath: path.join(dir, "run.log"),
+      label: "progress-test",
+      progressPath,
+      stallTimeoutMs: 6000,
+      progressCheckIntervalMs: 100
+    });
+    console.log("PASS chunk watchdog preserves a child with checkpoint progress");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function runAsyncTests() {
   await runLocationResolutionTests();
   const originalScraperRun = DiscoverCarsScraper.prototype.run;
@@ -3203,26 +3231,6 @@ async function runAsyncTests() {
     );
     assert.match(fs.readFileSync(watchdogLog, "utf8"), /terminating process tree/);
     console.log("PASS chunk watchdog terminates a stalled child process");
-
-    const progressPath = path.join(watchdogDir, "state.json");
-    const progressScript = [
-      "const fs=require('fs')",
-      "const p=process.argv[1]",
-      "let count=0",
-      "const write=()=>fs.writeFileSync(p,String(++count))",
-      "write()",
-      "const timer=setInterval(write,100)",
-      "setTimeout(()=>{clearInterval(timer);process.exit(0)},8000)"
-    ].join(";");
-    await runCommand(process.execPath, ["-e", progressScript, progressPath], {
-      cwd: process.cwd(),
-      logPath: watchdogLog,
-      label: "progress-test",
-      progressPath,
-      stallTimeoutMs: 6000,
-      progressCheckIntervalMs: 100
-    });
-    console.log("PASS chunk watchdog preserves a child with checkpoint progress");
   } finally {
     fs.rmSync(watchdogDir, { recursive: true, force: true });
   }
@@ -3317,7 +3325,7 @@ async function runAsyncTests() {
   console.log("PASS missing quick DOM signal preserves networkidle fallback");
 }
 
-runAsyncTests().then(() => {
+Promise.all([runAsyncTests(), testWatchdogKeepsProgressingChild()]).then(() => {
   if (!process.exitCode) {
     console.log("All DiscoverCars tests passed.");
   }

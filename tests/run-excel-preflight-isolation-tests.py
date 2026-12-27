@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,11 +95,14 @@ class ProductionValidationTests(unittest.TestCase):
 
     def test_baseline_of_another_rate_package_blocks_collection(self):
         self.write_config([self.rule])
-        book = engine.openpyxl.load_workbook(self.base)
-        book["Sheet1"]["A1"] = "Rental rates for packages: INCLUSIVE POA"
-        poa = self.directory / "poa.xlsx"
-        book.save(poa)
-        book.close()
+        # The real tariff with only its header text changed; saving 60 000 rows again would take most of this file's time.
+        poa, replaced = self.directory / "poa.xlsx", 0
+        with zipfile.ZipFile(self.base) as source, zipfile.ZipFile(poa, "w", zipfile.ZIP_DEFLATED) as target:
+            for name in source.namelist():
+                content = source.read(name)
+                replaced += content.count(b"INCLUSIVE FP")
+                target.writestr(name, content.replace(b"INCLUSIVE FP", b"INCLUSIVE POA"), compresslevel=1)
+        self.assertEqual(replaced, 1)
         with self.assertRaisesRegex(ValueError, "INCLUSIVE FP.*INCLUSIVE POA"):
             self.validate(self.config_path, poa)
         from tools.validate_excel_inputs import check_rate_package
