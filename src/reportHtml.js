@@ -983,6 +983,14 @@ function buildHtmlReport(payload, options = {}) {
     // The data is {"locations":[...],"scenarios":[{"date":"...",...},{"date":"...",...}]}, in the order of the tables.
     // Reads the scenarios that arrived since the last call; "last" reads the rest and fails when the file was cut.
     function readArrivedScenarios(last = false) {
+      if (last && !scenarios.length) {
+        unreadText = "";
+        readNode = null;
+        for (const scenario of JSON.parse(document.getElementById("report-data").textContent).scenarios) {
+          scenarios.push(scenario);
+        }
+        return true;
+      }
       let node = readNode || document.getElementById("report-data")?.firstChild;
       for (; node; node = node.nextSibling) {
         if (node !== readNode) readLength = 0;
@@ -1004,7 +1012,8 @@ function buildHtmlReport(payload, options = {}) {
         // These characters stood inside a scenario. A later cut, or the end of the file, includes it whole.
         return false;
       }
-      unreadText = unreadText.slice(end + 1);
+      unreadText = last ? "" : unreadText.slice(end + 1);
+      if (last) readNode = null;
       for (const scenario of arrived) scenarios.push(scenario);
       return true;
     }
