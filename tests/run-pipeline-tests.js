@@ -430,9 +430,13 @@ checkPublication({
 });
 checkPublication({
   reportTime: '2026-10-01T06:00:00Z', excelTime: '2026-10-01T06:00:00Z', previousStaging: true,
+  remoteFiles: { 'latest-excel/final-pricing-recommendations.json': 'copy left by an older publication' },
   verify({ result, read, exists }) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(exists('pages/latest-smoke/leftover.json'), false);
+    // The panel reads the 100 MB file from latest-full only; a second copy doubled the published site.
+    assert.equal(exists('pages/latest-full/final-pricing-recommendations.json'), true);
+    assert.equal(exists('pages/latest-excel/final-pricing-recommendations.json'), false);
     assert.equal(read('pages/latest-full/report.html'), 'new');
     assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), 'new');
     assert.match(read('actions-output'), /excel_url=/);

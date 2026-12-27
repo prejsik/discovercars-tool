@@ -99,6 +99,22 @@ test("streaming reduction retains full decisions and verifies duplicate recommen
   assert.deepEqual(reduced.decisions, [item]);
   assert.deepEqual(reduced.recommendationKeys, [["Test Airport", "2026-10-16", 2]]);
   assert.equal(reduced.normalization.originalSha256, createHash("sha256").update(await readFile(path)).digest("hex"));
+  // The daily run publishes recommendations[] without the page evidence; older files repeat it. Both must read the same.
+  const { dom_repricing, ...slim } = item;
+  const check = async (recommendation, decisionsLast = false) => {
+    const { decisions, ...rest } = { ...value, recommendations: [recommendation] };
+    await writeFile(path, JSON.stringify(decisionsLast ? { ...rest, decisions } : { decisions, ...rest }));
+    return spawnSync("python", [command, path, output], { encoding: "utf8", windowsHide: true }).status;
+  };
+  for (const decisionsLast of [false, true]) {
+    assert.equal(await check(slim, decisionsLast), 0);
+    const { normalization, ...content } = JSON.parse(await readFile(output, "utf8"));
+    const { normalization: ignored, ...expected } = reduced;
+    assert.deepEqual(content, expected);
+  }
+  assert.notEqual(await check({ ...slim, suggested_rate_pln_day: 20 }), 0, "a changed rate is still rejected without evidence");
+  assert.notEqual(await check({ ...item, dom_repricing: null }), 0, "present evidence must still match");
+  assert.notEqual(await check({ ...slim, location: "Other Airport" }), 0, "a recommendation needs its decision");
   value.recommendations[0] = { ...item, suggested_rate_pln_day: 20 };
   await writeFile(path, JSON.stringify(value));
   const invalid = spawnSync("python", [command, path, output], { encoding: "utf8", windowsHide: true });

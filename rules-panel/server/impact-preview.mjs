@@ -113,7 +113,9 @@ export async function runImpactPreview(input, { now = new Date() } = {}) {
     check(object(artifact) && typeof artifact.path === "string" && SHA.test(artifact.sha256), "missing_artifact", `Pinned ${name} is required.`);
     let data;
     try {
-      check((await stat(artifact.path)).size <= 64 * 1024 * 1024, "limit_exceeded", "Input artifact exceeds 64 MiB.");
+      // Decisions carry the page evidence: 90 MB for a 45-day run. Same bound as the download in run-preview-job.mjs.
+      const maximumMiB = name === "finalRecommendations" ? 256 : 64;
+      check((await stat(artifact.path)).size <= maximumMiB * 1024 * 1024, "limit_exceeded", `Input artifact exceeds ${maximumMiB} MiB.`);
       data = await readFile(artifact.path);
     } catch (error) {
       if (error.code === "limit_exceeded") throw error;
@@ -156,7 +158,14 @@ export async function runImpactPreview(input, { now = new Date() } = {}) {
   }
   const recommendationKeys = new Set(final.recommendationKeys?.map((value) => JSON.stringify(value))
     ?? final.recommendations.map(key));
-  check((final.recommendations?.every((item) => isDeepStrictEqual(item, decisions.get(key(item)))) ?? true)
+  const recommendationMatchesDecision = (item) => {
+    const decision = decisions.get(key(item));
+    if (!decision) return false;
+    if (Object.hasOwn(item, "dom_repricing")) return isDeepStrictEqual(item, decision);
+    const { dom_repricing, ...slim } = decision;
+    return isDeepStrictEqual(item, slim);
+  };
+  check((final.recommendations?.every(recommendationMatchesDecision) ?? true)
     && [...recommendationKeys].every((value) => decisions.has(value))
     && final.decisions.filter((item) => item.action !== "hold").every((item) => recommendationKeys.has(key(item))),
   "inconsistent_recommendations", "Recommendations and decisions must describe the same final evidence.");

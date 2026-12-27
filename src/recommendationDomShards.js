@@ -426,10 +426,10 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(path.resolve(filePath), "utf8"));
 }
 
-function writeJson(filePath, payload) {
+function writeJson(filePath, payload, indent = 2) {
   const resolved = path.resolve(filePath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  fs.writeFileSync(resolved, `${JSON.stringify(payload, null, indent)}\n`, "utf8");
 }
 
 function listShardOutputFiles(fileNames) {
@@ -489,7 +489,12 @@ function runCli(argv) {
     for (const name of loaded.corruptFiles) {
       process.stderr.write(`Ignoring corrupt DOM shard output: ${name}\n`);
     }
-    writeJson(args.output, output);
+    // Compact, and the page evidence only once (in decisions[]): one JS string cannot exceed 512 MB,
+    // and the indented file with the evidence repeated in recommendations[] was over half of that.
+    writeJson(args.output, {
+      ...output,
+      recommendations: output.recommendations.map(({ dom_repricing, ...item }) => item)
+    }, 0);
     process.stdout.write(`${JSON.stringify(output.dom_verification)}\n`);
     return;
   }

@@ -111,7 +111,7 @@ Pliki w artifact:
 - `report.html` - najlepszy do ogladania wynikow, ma kolorowe tabele jak lokalna konsola,
 - `results-latest.json` - dane techniczne do dalszego przetwarzania,
 - `pricing-recommendations.json` - rekomendacje stawek wygenerowane bezposrednio z danego runa scrapera,
-- `final-pricing-recommendations.json` - finalny zestaw rekomendacji do Excela z aktualnego runa,
+- `final-pricing-recommendations.json` - finalny zestaw rekomendacji do Excela z aktualnego runa; zapis bez wciec, dowody ze strony (`dom_repricing`) sa tylko w `decisions`, a na stronie plik jest w `latest-full` i `latest-smoke` (bez drugiej kopii w `latest-excel`),
 - `rates-import-ready.xlsx` - gotowy plik importowy stawek, tylko `Sheet1`, ze wszystkimi rekomendowanymi zmianami zastosowanymi automatycznie,
 - `rates-updated.xlsx` - pelny workbook kontrolny z `Sheet1`, `Changed Positions`, `Recommendations Review` i `Validation`,
 - `excel-rate-update-summary.json` - podsumowanie zmian zastosowanych w workbooku,
