@@ -648,29 +648,38 @@ async function verifyActiveRecommendations(payload, options = {}) {
           continue;
         }
         const groupStartedAt = Date.now();
-        const repairAttemptAt = new Date(groupStartedAt).toISOString();
-        const repairAttempts = new Set(liveGroup
+        const repairCandidates = new Map(liveGroup
           .filter(({ item }) => isCanonicalApiOnlyConstraintRepair(item, payload.options, groupStartedAt))
-          .map(({ index }) => index));
-        if (repairAttempts.size) {
-          for (const { item, index } of liveGroup) {
-            if (!repairAttempts.has(index)) continue;
+          .map((entry) => [entry.index, entry]));
+        const repairAttempts = new Set();
+        const repairAttemptAtByIndex = new Map();
+        // Record a single-use repair attempt only when that location actually acquires a page slot to read.
+        const recordRepairAttempts = (location) => {
+          const toMark = [...repairCandidates.values()].filter(({ item, index }) =>
+            !repairAttempts.has(index) && (location === undefined || item.location === location));
+          if (!toMark.length) return;
+          const attemptedAt = new Date().toISOString();
+          for (const { item, index } of toMark) {
+            repairAttempts.add(index);
+            repairAttemptAtByIndex.set(index, attemptedAt);
             checkpoint.entries[index] = {
               input_fingerprint: inputFingerprint(item),
               status: "repair_attempted",
               repair_attempted: true,
-              attempted_at: repairAttemptAt
+              attempted_at: attemptedAt
             };
           }
           checkpoint.integrity_hash = writeCheckpoint(checkpointPath, checkpoint);
-          for (const { item, index } of liveGroup) {
-            if (!repairAttempts.has(index)) continue;
+          for (const { item, index } of toMark) {
             repairAttemptProofs.set(index, createRepairAttemptProof(checkpoint, fingerprint, extractorHash, index, item));
           }
-        }
+        };
+        let usedPageSlot = false;
         let output;
         let pageTimeMs = 0;
-        const withPageSlot = (readPage) => pageSlots.run(async () => {
+        const withPageSlot = (readPage, location) => pageSlots.run(async () => {
+          usedPageSlot = true;
+          recordRepairAttempts(location);
           const pageStartedAt = Date.now();
           try {
             return await readPage();
@@ -684,17 +693,23 @@ async function verifyActiveRecommendations(payload, options = {}) {
         } catch (error) {
           output = liveGroup.map(({ item }) => blockRecommendation(item, "dom_recommendation_failed", [error.message || String(error)]));
         }
+        if (!usedPageSlot && repairCandidates.size) recordRepairAttempts(undefined);
         let checkpointChanged = false;
         output.forEach((item, offset) => {
           const { index, item: input } = liveGroup[offset];
-          if (!repairAttempts.has(index)) return;
+          if (!repairCandidates.has(index)) return;
+          if (!repairAttempts.has(index)) {
+            const reason = (item.dom_verification_reasons || []).join(", ") || "dom_repair_not_started";
+            output[offset] = finishApiOnlyConstraintRepair(input, { attempted: false, reason });
+            return;
+          }
           const status = item.dom_verification_status;
           if (status === "confirmed" && item.dom_repricing
             && isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options)) return;
           const reason = (item.dom_verification_reasons || []).join(", ") || "dom_repair_not_confirmed";
           output[offset] = finishApiOnlyConstraintRepair(input, {
             attempted: true,
-            attemptedAt: repairAttemptAt,
+            attemptedAt: repairAttemptAtByIndex.get(index),
             attemptProof: repairAttemptProofs.get(index),
             reason
           });
@@ -709,6 +724,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
         output.forEach((item, offset) => {
           const { index, item: input } = liveGroup[offset];
           const status = item.dom_verification_status;
+          const repairAttemptAt = repairAttemptAtByIndex.get(index) || null;
           verified.set(index, item);
           if (repairAttempts.has(index) && status !== "confirmed") {
             checkpoint.entries[index] = {
