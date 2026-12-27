@@ -1,18 +1,39 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import { SaxesParser } from 'saxes';
+import { xml as parse } from '../src/price-evidence.mjs';
 import { PanelError } from './workspace-service.mjs';
 
 export const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
 const fail = message => { throw new PanelError(422, message); };
 const clean = value => String(value ?? '').trim();
 
-function xml(bytes, handlers = {}) {
-  const parser = new SaxesParser({ xmlns: true });
-  parser.on('doctype', () => fail('Plik zawiera niedozwolone deklaracje XML.'));
-  for (const [event, handler] of Object.entries(handlers)) parser.on(event, handler);
-  const text = strFromU8(bytes);
-  for (let offset = 0; offset < text.length; offset += 65536) parser.write(text.slice(offset, offset + 65536));
-  parser.close();
+const xml = (bytes, handlers = {}, fast) => parse(bytes, { doctype: () => fail('Plik zawiera niedozwolone deklaracje XML.'), ...handlers }, fast);
+
+// Matches one plain cell, or the step from one plain row to the next, in exactly the layouts of our files: openpyxl and
+// Excel (no prefix) and OpenXML (x:). Only printable ASCII without & < >: the strict parser reads everything else.
+const plainCells = (p, height) => new RegExp(String.raw`<${p}c r="([A-Z]+[1-9]\d*)"(?: s="(\d+)")?(?: t="(n|s|str|inlineStr)")?`
+  + String.raw`(?: ?/>|><${p}v>([ -%'-;=?-~]*)</${p}v></${p}c>|><${p}is><${p}t>([ -%'-;=?-~]*)</${p}t></${p}is></${p}c>)`
+  + String.raw`|</${p}row><${p}row r="(\d+)"(?: s="\d+"| spans="\d+:\d+")?(?: hidden="1")?${height}>`, 'y');
+// Excel adds a row height under a prefix of its own, so it is plain only after a row where the parser accepted that prefix.
+const layouts = new Map(['', 'x'].flatMap(prefix => ['', 'x14ac:dyDescent'].map(height =>
+  [`${prefix} ${height}`, plainCells(prefix && 'x:', height && String.raw`(?: ${height}="[\d.]+")?`)])));
+
+// Reads a part with the strict parser, but takes runs of plain cells itself: `plain` gets each match, in file order.
+function xmlWithPlainCells(bytes, { opentag, closetag, ...handlers } = {}, plain) {
+  const open = [];
+  xml(bytes, { ...handlers,
+    opentag: node => { open.push(node); opentag?.(node); },
+    closetag: node => { open.pop(); closetag?.(node); },
+  }, (text, at) => {
+    const row = open.at(-1);
+    // A namespace declared on one row does not reach the next one.
+    if (row?.local !== 'row' || Object.keys(row.ns).length) return at;
+    const next = layouts.get(`${row.prefix} ${row.attributes['x14ac:dyDescent'] ? 'x14ac:dyDescent' : ''}`);
+    if (!next) return at;
+    next.lastIndex = at;
+    if (!plain) while (next.test(text)) at = next.lastIndex;
+    else for (let match; (match = next.exec(text)); at = next.lastIndex) plain(match);
+    return at;
+  });
 }
 const attr = (node, name) => Object.values(node.attributes).find(item => item.name === name || item.local === name)?.value;
 
@@ -60,7 +81,7 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
       if (/vbaProject|externalLinks/i.test(entry.name)) fail('Plik zawiera makra lub zewnetrzne polaczenia.');
       return /\.xml$|\.rels$|\.vml$/.test(entry.name);
     } });
-    for (const data of Object.values(files)) xml(data);
+    for (const data of Object.values(files)) xmlWithPlainCells(data);
   } catch (error) { if (error instanceof PanelError) throw error; fail('Plik XLSX jest uszkodzony. Otworz go w Excelu i zapisz ponownie.'); }
   for (const name of ['[Content_Types].xml', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels']) if (!files[name]) fail('Brakuje wymaganych czesci pliku XLSX.');
   const defaultTypes = new Map(); const overrideTypes = new Map();
@@ -120,7 +141,7 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
   const knownZones = new Set([...expectedZones, ...(documents.excel.fixed_import_zones ?? [])]);
   const headers = ['Group', 'Description', 'Rate code', 'Zone', 'Booking start date', 'Booking end date', 'Pickup start date', 'Pickup end date', ...Array(6).fill('Per day')];
   const minimums = [1, 2, 3, 5, 8, 21]; const maximums = [1, 2, 4, 7, 20, 35];
-  let row = {}; let rowDateStyles = {}; let rowNumber; let cell; let type; let style; let value = ''; let capture = false; let formula = false;
+  let row = {}; let rowDateStyles = {}; let rowNumber; let cell; let column; let type; let style; let value = ''; let capture = false; let formula = false;
   let rowCount = 0; let firstDate; let lastDate; let previousRow = 0; const seenHeaders = new Set(); let packageTitle = ''; let packageChecked = !requiredPackage;
   // A1 reads "Rental rates for packages: INCLUSIVE FP"; checked before any row so a wrong package names itself.
   const checkPackage = () => {
@@ -128,6 +149,13 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
     if (packageTitle.replace(/^.*:/, '').trim().toUpperCase() !== requiredPackage.toUpperCase()) {
       fail(`To nie jest cennik pakietu ${requiredPackage}. Komorka A1: "${packageTitle || '(pusta)'}". Wybierz plik ${requiredPackage}.`);
     }
+  };
+  // The same few dates repeat in every row, so each one is read once.
+  const knownDates = { true: new Map(), false: new Map() };
+  const readDate = (value, styled) => {
+    const known = knownDates[styled === true];
+    if (!known.has(value)) known.set(value, dateValue(value, date1904, styled));
+    return known.get(value);
   };
   const consumeRow = () => {
     if (rowNumber === 1) packageTitle = clean(row.A);
@@ -141,7 +169,7 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
     const group = clean(row.A); const zone = clean(row.D);
     if (!expectedGroups.includes(group)) fail(`Nieznana klasa ${group || '(pusta)'} w wierszu ${rowNumber}. Najpierw uzgodnij klasy w zasadach.`);
     if (!knownZones.has(zone) && !(allowUnknownZones === true && /^[A-Z0-9]{2,12}$/.test(zone))) fail(`Nieznana lokalizacja ${zone || '(pusta)'} w wierszu ${rowNumber}.`);
-    const dates = Object.fromEntries(['E', 'F', 'G', 'H'].map(column => [column, dateValue(row[column], date1904, rowDateStyles[column])]));
+    const dates = Object.fromEntries(['E', 'F', 'G', 'H'].map(column => [column, readDate(row[column], rowDateStyles[column])]));
     for (const column of ['E', 'F', 'G', 'H']) if (!dates[column]) fail(`Nieprawidlowa data w ${column}${rowNumber}.`);
     const pickup = dates.G; const end = dates.H;
     if (pickup > end || dates.E > dates.F) fail(`Poczatek okresu jest pozniejszy od konca w wierszu ${rowNumber}.`);
@@ -151,33 +179,43 @@ export async function inspectBaseline(bytes, documents, { allowUnknownZones = fa
     if (!firstDate || pickup < firstDate) firstDate = pickup;
     if (!lastDate || end > lastDate) lastDate = end;
   };
-  xml(files[sheetPath], {
+  // The parser and the plain cells go through the same steps, so both give the same refusals in the same order.
+  const openRow = number => {
+    row = {}; rowDateStyles = {}; rowNumber = Number(number);
+    if (!Number.isInteger(rowNumber) || rowNumber <= previousRow) fail('Nieprawidlowa kolejnosc wierszy arkusza.');
+    previousRow = rowNumber;
+  };
+  const openCell = (address, cellType, cellStyle) => {
+    cell = address; type = cellType; style = Number(cellStyle ?? 0); value = ''; formula = false;
+    const parts = /^([A-Z]+)([1-9]\d*)$/.exec(cell ?? '');
+    if (!parts || Number(parts[2]) !== rowNumber) fail('Nieprawidlowe adresy komorek.');
+    column = parts[1];
+  };
+  const closeCell = () => {
+    if (formula) fail(`Formula w ${cell}. Baza musi zawierac wartosci.`);
+    if (Object.hasOwn(row, column)) fail('Nieprawidlowe adresy komorek.');
+    if (type === 's' && strings[Number(value)] === undefined) fail(`Nieprawidlowy tekst w ${cell}.`);
+    row[column] = type === 's' ? strings[Number(value)] : value;
+    rowDateStyles[column] = (!type || type === 'n') && dateStyles[style] === true;
+  };
+  xmlWithPlainCells(files[sheetPath], {
     opentag: node => {
-      if (node.local === 'row') {
-        row = {}; rowDateStyles = {}; rowNumber = Number(attr(node, 'r'));
-        if (!Number.isInteger(rowNumber) || rowNumber <= previousRow) fail('Nieprawidlowa kolejnosc wierszy arkusza.');
-        previousRow = rowNumber;
-      }
-      if (node.local === 'c') {
-        cell = attr(node, 'r'); type = attr(node, 't'); style = Number(attr(node, 's') ?? 0); value = ''; formula = false;
-        if (!/^[A-Z]+[1-9]\d*$/.test(cell ?? '') || Number(cell.match(/\d+$/)[0]) !== rowNumber) fail('Nieprawidlowe adresy komorek.');
-      }
+      if (node.local === 'row') openRow(attr(node, 'r'));
+      if (node.local === 'c') openCell(attr(node, 'r'), attr(node, 't'), attr(node, 's'));
       if (node.local === 'f') formula = true;
       if (node.local === 'v' || node.local === 't') capture = true;
     },
     text: text => { if (capture) value += text; },
     closetag: node => {
       if (node.local === 'v' || node.local === 't') capture = false;
-      if (node.local === 'c') {
-        if (formula) fail(`Formula w ${cell}. Baza musi zawierac wartosci.`);
-        const column = cell?.match(/^[A-Z]+/)?.[0];
-        if (!column || Object.hasOwn(row, column)) fail('Nieprawidlowe adresy komorek.');
-        if (type === 's' && strings[Number(value)] === undefined) fail(`Nieprawidlowy tekst w ${cell}.`);
-        row[column] = type === 's' ? strings[Number(value)] : value;
-        rowDateStyles[column] = (!type || type === 'n') && dateStyles[style] === true;
-      }
+      if (node.local === 'c') closeCell();
       if (node.local === 'row') consumeRow();
     },
+  }, ([, address, cellStyle, cellType, number, text = number, nextRow]) => {
+    if (nextRow !== undefined) { consumeRow(); openRow(nextRow); return; }
+    openCell(address, cellType, cellStyle);
+    if (text !== undefined) { value = text; capture = false; }
+    closeCell();
   });
   if (!rowCount || seenHeaders.size !== 3) fail('Brak kompletnych naglowkow lub stawek w Sheet1.');
   if (!packageChecked) checkPackage();
