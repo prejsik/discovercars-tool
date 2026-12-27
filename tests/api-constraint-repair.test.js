@@ -87,6 +87,34 @@ function withScraperRun(run, callback) {
   return Promise.resolve().then(callback).finally(() => { DiscoverCarsScraper.prototype.run = original; });
 }
 
+function withSingleLocation(runLocation, callback) {
+  const original = DiscoverCarsScraper.prototype.runSingleLocation;
+  DiscoverCarsScraper.prototype.runSingleLocation = runLocation;
+  return Promise.resolve().then(callback).finally(() => { DiscoverCarsScraper.prototype.runSingleLocation = original; });
+}
+
+function singleLocationOutcome(loc, { recommendedProvider = "Budget", competitor = "Budget", competitorRate = 200, complete = false } = {}) {
+  const offers = [[competitor, competitorRate], ["MM Cars Rental", 300]].map(([provider, rate]) => ({
+    provider, totalPrice: rate * 9, location: loc, currency: "PLN", transmission: "automatic", source: "dom"
+  }));
+  return {
+    ok: true,
+    results: offers,
+    cheapest: offers[0],
+    domEvidence: {
+      automatic_filter_confirmed: true, price_sort_confirmed: true, ranking_complete: true,
+      ranking_goal: "price_top1",
+      ...(complete ? { listing_complete: true, expected_offer_count: 2, observed_offer_count: 2 } : {})
+    },
+    recommendedRanking: {
+      status: "confirmed", sort: "Recommended", transmission: "automatic",
+      observed_at: new Date().toISOString(),
+      top_offer: { provider_name: recommendedProvider, total_price: 200 * 9,
+        currency: "PLN", transmission: "automatic" }
+    }
+  };
+}
+
 function tempDirectory(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "api-constraint-repair-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -146,7 +174,7 @@ test("failed repair is consumed before the call and checkpoint resume does not r
   const input = pendingInput();
   let calls = 0;
   let preResultCheckpoint;
-  await withScraperRun(async function () {
+  await withSingleLocation(async function () {
     calls += 1;
     const checkpointPath = path.join(directory, "checkpoint.json");
     const checkpointBytes = fs.readFileSync(checkpointPath);
@@ -154,7 +182,7 @@ test("failed repair is consumed before the call and checkpoint resume does not r
     assert.equal(checkpoint.entries[0].status, "repair_attempted");
     assert.equal(checkpoint.entries[0].repair_attempted, true);
     preResultCheckpoint = checkpointBytes;
-    throw new Error("synthetic DOM failure");
+    return { ok: false, error: new Error("synthetic DOM failure") };
   }, async () => {
     const failed = await verifyActiveRecommendations(input, { workDir: directory, concurrency: 1 });
     assert.equal(calls, 1);
@@ -166,6 +194,84 @@ test("failed repair is consumed before the call and checkpoint resume does not r
     assert.equal(calls, 1);
     assert.equal(resumed.decisions[0].action, "hold");
     assert.equal(resumed.decisions[0].api_constraint_repair.status, "failed");
+  });
+});
+
+test("crash after starting 3 of 5 repair reads consumes only started locations, not waiting ones", { timeout: 20_000 }, async t => {
+  const directory = tempDirectory(t);
+  const locationsD1 = ["Gdansk Airport (GDN)", "Gdansk Downtown"];
+  const locationsD2 = ["Bydgoszcz Airport (BZG)", "Bydgoszcz Train Station", "Gdansk Railway Station"];
+  const allLocations = [...locationsD1, ...locationsD2];
+  const date1 = "2026-11-04";
+  const date2 = "2026-11-03";
+  const generatedAt = new Date().toISOString();
+  const days = 9;
+  const offer = (provider_name, rate) => ({ provider_name, total_price: rate * days,
+    rental_days: days, currency: "PLN", transmission: "automatic" });
+  const makeScenario = (startDate, locs) => ({
+    scenario_id: `${startDate}/${days}`, start_date: startDate, pickup_date: startDate,
+    rental_days: days, group: "GRP1",
+    top_3_plus_mm_by_location: Object.fromEntries(locs.map((loc) => [loc, {
+      top_3: [offer("Budget", 200), offer("Avis", 210), offer("Hertz", 220)],
+      mm_cars_rental: offer("MM Cars Rental", 100)
+    }])),
+    source_validation_by_location: Object.fromEntries(locs.map((loc) => [loc, {
+      status: "api_dom_conflict_api_used", reasons: ["api_dom_conflict"]
+    }]))
+  });
+  const input = buildPricingRecommendations({
+    generated_at: generatedAt,
+    run_id: "repair-crash-run",
+    locations: allLocations,
+    scenarios: [makeScenario(date1, locationsD1), makeScenario(date2, locationsD2)]
+  }, pricingOptions({
+    recommendedWindowStartDate: date2,
+    brokerMarkupCalibration: {
+      enabled: true, manualOnly: true, model: "fixed_amount",
+      locationDurationAmounts: Object.fromEntries(allLocations.map((loc) => [loc, { "8-20": 0 }])),
+      groupSupplementsPlnDay: { GRP1: 0 }
+    }
+  }));
+  input.decisions = input.decisions.filter((item) => item.action !== "hold");
+  assert.equal(input.decisions.length, 5);
+  assert.ok(input.decisions.every((item) => item.requires_dom_constraint_repair === true));
+
+  const checkpointPath = path.join(directory, "checkpoint.json");
+  let crashSnapshot;
+  let releaseFirstThree;
+  const firstThreeGate = new Promise((resolve) => { releaseFirstThree = resolve; });
+  const startedBeforeCrash = [];
+  await withSingleLocation(async function (loc) {
+    startedBeforeCrash.push(`${this.config.pickupDate}|${loc}`);
+    if (startedBeforeCrash.length === 3) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      crashSnapshot = fs.readFileSync(checkpointPath);
+      releaseFirstThree();
+    }
+    if (startedBeforeCrash.length <= 3) await firstThreeGate;
+    return { ok: false, error: new Error("simulated crash") };
+  }, async () => {
+    await verifyActiveRecommendations(input, { workDir: directory, concurrency: 1 });
+  });
+
+  const savedAtCrash = JSON.parse(crashSnapshot.toString("utf8"));
+  assert.equal(Object.keys(savedAtCrash.entries).length, 3, "only the 3 started reads should be marked consumed");
+  assert.ok(Object.values(savedAtCrash.entries).every((entry) => entry.status === "repair_attempted" && entry.repair_attempted === true));
+
+  fs.writeFileSync(checkpointPath, crashSnapshot);
+  const resumedReads = [];
+  await withSingleLocation(async function (loc) {
+    resumedReads.push(`${this.config.pickupDate}|${loc}`);
+    return singleLocationOutcome(loc);
+  }, async () => {
+    const resumed = await verifyActiveRecommendations(input, { workDir: directory, concurrency: 1 });
+    assert.equal(resumedReads.length, 2, "only the 2 unstarted waiting reads should run on resume");
+    const confirmed = resumed.decisions.filter((item) => item.api_constraint_repair?.status === "confirmed");
+    const failed = resumed.decisions.filter((item) => item.api_constraint_repair?.status === "failed");
+    assert.equal(confirmed.length, 2);
+    assert.equal(failed.length, 3);
+    assert.ok(confirmed.every((item) => item.action !== "hold"));
+    assert.ok(failed.every((item) => item.action === "hold"));
   });
 });
 
@@ -317,4 +423,93 @@ test("Top1 rereads a partial ranking that lost a cheaper API competitor", async 
       assert.equal(isSourceVerified(decision, input.source_generated_at, Date.now(), input.options), true);
     });
   }
+});
+
+test("second reads of disputed rows wait for the shared page slots and never block them", { timeout: 20_000 }, async (t) => {
+  const d1Locs = ["Gdansk Airport (GDN)"];
+  const d2Locs = ["Bydgoszcz Airport (BZG)", "Bydgoszcz Train Station", "Gdansk Railway Station"];
+  const allLocs = [...d1Locs, ...d2Locs];
+  const date1 = "2026-11-04";
+  const date2 = "2026-11-03";
+  const generatedAt = new Date().toISOString();
+  const days = 9;
+  const offer = (provider_name, rate) => ({ provider_name, total_price: rate * days,
+    rental_days: days, currency: "PLN", transmission: "automatic" });
+  const makeScenario = (startDate, locs) => ({
+    scenario_id: `${startDate}/${days}`, start_date: startDate, pickup_date: startDate,
+    rental_days: days, group: "GRP1",
+    top_3_plus_mm_by_location: Object.fromEntries(locs.map((loc) => [loc, {
+      top_3: [offer("Budget", 200), offer("Avis", 210), offer("Hertz", 220)],
+      mm_cars_rental: offer("MM Cars Rental", 100)
+    }])),
+    source_validation_by_location: Object.fromEntries(locs.map((loc) => [loc, {
+      status: "api_dom_conflict_api_used", reasons: ["api_dom_conflict"]
+    }]))
+  });
+  const input = buildPricingRecommendations({
+    generated_at: generatedAt,
+    run_id: "reread-queue-run",
+    locations: allLocs,
+    scenarios: [makeScenario(date1, d1Locs), makeScenario(date2, d2Locs)]
+  }, pricingOptions({
+    apiOnlyConstraintRentalDays: [],
+    recommendedWindowStartDate: date2,
+    locationTypeFloorsPlnDay: { groups: ["GRP1"], minDays: 8, maxDays: 14, minimumRatesByKind: { airport: 40, city: 40 } },
+    brokerMarkupCalibration: {
+      enabled: true, manualOnly: true, model: "fixed_amount",
+      locationDurationAmounts: Object.fromEntries(allLocs.map((loc) => [loc, { "8-20": 0 }])),
+      groupSupplementsPlnDay: { GRP1: 0 }
+    }
+  }));
+
+  input.decisions = input.decisions.filter((item) => item.action !== "hold");
+  assert.equal(input.decisions.length, 4);
+
+  let open = 0;
+  let mostOpen = 0;
+  let d2FirstStarted = 0;
+  let secondReadEnteredWhileD2Held = 0;
+  let secondReadStartedWhileD2Held = 0;
+  let d2Held = true;
+  let releaseD1;
+  let releaseD2;
+  const d1Gate = new Promise((resolve) => { releaseD1 = resolve; });
+  const d2Gate = new Promise((resolve) => { releaseD2 = resolve; });
+  const reads = [];
+  const realRun = DiscoverCarsScraper.prototype.run;
+  await withScraperRun(async function (...args) {
+    if (this.config.requireCompleteDomListing === true && d2Held) secondReadEnteredWhileD2Held += 1;
+    return realRun.apply(this, args);
+  }, () => withSingleLocation(async function (loc) {
+    mostOpen = Math.max(mostOpen, ++open);
+    const isSecond = this.config.requireCompleteDomListing === true;
+    reads.push(isSecond);
+    if (isSecond && d2Held) secondReadStartedWhileD2Held += 1;
+    if (!isSecond && this.config.pickupDate === date1) {
+      // Hold date1 until date2 has occupied the other two slots and queued its third location.
+      await d1Gate;
+    } else if (!isSecond && this.config.pickupDate === date2) {
+      d2FirstStarted += 1;
+      if (d2FirstStarted === 2) {
+        // Let date2's 3rd worker enter waitingPages before releasing date1's slot.
+        setTimeout(() => releaseD1(), 10);
+      }
+      if (d2FirstStarted === 3) {
+        // All 3 slots now belong to date2 while date1's second read must wait in waitingPages.
+        setTimeout(() => { d2Held = false; releaseD2(); }, 25);
+      }
+      await d2Gate;
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    open -= 1;
+    return singleLocationOutcome(loc, { competitor: "Different supplier", competitorRate: 450, complete: isSecond });
+  }, async () => {
+    const output = await verifyActiveRecommendations(input, { workDir: tempDirectory(t), concurrency: 1 });
+    assert.equal(output.dom_verification.processed_live_dom_group_count, 2);
+    assert.ok(output.decisions.every((d) => d.dom_verification_status === "confirmed"));
+  }));
+  assert.equal(secondReadEnteredWhileD2Held, 1, "second read must queue while all 3 shared slots are busy");
+  assert.equal(secondReadStartedWhileD2Held, 0, "second read must wait while all 3 shared slots are busy");
+  assert.deepEqual([reads.filter((second) => !second).length, reads.filter(Boolean).length, mostOpen], [4, 4, 3]);
 });
