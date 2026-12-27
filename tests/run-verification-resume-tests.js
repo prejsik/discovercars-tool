@@ -654,18 +654,94 @@ test("unfinished groups remain budget-blocked while completed checkpoint survive
   Date.now = () => now;
   try {
     await withScrape(async function () {
-      now += 60;
+      await this.config.withPageSlot(async () => { now += 60; });
       return offers(this.config);
     }, async () => {
       const output = await verifyActiveRecommendations(payload, opts);
       assert.equal(output.dom_verification.processed_live_dom_group_count, 1);
       assert.equal(output.dom_verification.budget_exhausted_count, 1);
       assert.equal(output.dom_verification.elapsed_ms, 60);
-      assert.deepEqual(output.dom_verification.group_timings, [{ group_key: "2026-10-03|2", location_count: 1, elapsed_ms: 60 }]);
+      assert.deepEqual(output.dom_verification.group_timings, [{ group_key: "2026-10-03|2", location_count: 1, elapsed_ms: 20 }]);
       const resumed = await verifyActiveRecommendations(payload, { ...opts, maxDurationMs: 0 });
       assert.equal(resumed.dom_verification.reused_checkpoint_count, 1);
       assert.equal(resumed.decisions[0].dom_verification_status, "dom_verification_budget_exhausted");
       assert.equal(resumed.decisions[1].dom_verification_status, "confirmed");
+    });
+  } finally { Date.now = realNow; }
+});
+
+// Runs the real group and location loops; only the reading of one result page is replaced.
+async function withPages(readPage, body) {
+  const original = DiscoverCarsScraper.prototype.runSingleLocation;
+  DiscoverCarsScraper.prototype.runSingleLocation = async function (location) {
+    await readPage(`${this.config.pickupDate} ${location}`);
+    const rows = offers(this.config).results.filter((offer) => offer.location === location);
+    return { ok: true, results: rows, cheapest: rows[0], offerViews: { automatic: rows }, domEvidence: {
+      automatic_filter_confirmed: true, price_sort_confirmed: true, ranking_complete: true, listing_complete: true } };
+  };
+  try { return await body(); } finally { DiscoverCarsScraper.prototype.runSingleLocation = original; }
+}
+const groupsOf = (...sizes) => ({ decisions: sizes.flatMap((size, group) => Array.from({ length: size }, (_, index) =>
+  item({ start_date: `2026-10-${20 - group}`, location: `Place ${index}` }))) });
+
+test("date groups share three page slots: never a fourth page, never an idle slot while work is left", async () => {
+  const payload = groupsOf(7, 1, 1, 2, 5, 1);
+  const total = payload.decisions.length;
+  const opts = options();
+  const order = [];
+  const openAtStart = [];
+  const waiting = [];
+  const saved = [];
+  let open = 0;
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (String(to).endsWith("checkpoint.json")) saved.push(Object.keys(JSON.parse(fs.readFileSync(from, "utf8")).entries).length);
+    return rename(from, to);
+  };
+  try {
+    await withPages(async (page) => {
+      open += 1;
+      order.push(page.slice(0, 10));
+      openAtStart.push(open);
+      await new Promise((resolve) => waiting.push(resolve));
+      open -= 1;
+    }, async () => {
+      const run = verifyActiveRecommendations(payload, opts);
+      for (let finished = 0; finished < total; finished += 1) {
+        for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(open, Math.min(3, total - finished), `open pages after ${finished} finished`);
+        // The newest page ends first, so an old group is still open when later ones start.
+        waiting.pop()();
+      }
+      const output = await run;
+      assert.equal(output.recommendation_count, total);
+      assert.equal(output.dom_verification.processed_live_dom_group_count, 6);
+    });
+  } finally { fs.renameSync = rename; }
+  assert.equal(Math.max(...openAtStart), 3);
+  assert.deepEqual(order, payload.decisions.map((row) => row.start_date), "a later group starts only after the last page of the earlier one");
+  assert.equal(saved.length, 6, "one checkpoint write per group");
+  assert.equal(saved.at(-1), total);
+});
+
+test("a spent time budget lets only the open groups finish", async () => {
+  const payload = groupsOf(4, 3, 3);
+  const realNow = Date.now;
+  const now = realNow();
+  let late = 0;
+  let pages = 0;
+  Date.now = () => now + late;
+  try {
+    await withPages(async () => {
+      pages += 1;
+      if (pages === 5) late = 2000;
+      await new Promise((resolve) => setImmediate(resolve));
+    }, async () => {
+      const output = await verifyActiveRecommendations(payload, options({ maxDurationMs: 1000 }));
+      assert.equal(pages, 7);
+      assert.equal(output.dom_verification.budget_exhausted, true);
+      assert.deepEqual(output.decisions.map((row) => row.dom_verification_status),
+        [...Array(7).fill("confirmed"), ...Array(3).fill("dom_verification_budget_exhausted")]);
     });
   } finally { Date.now = realNow; }
 });

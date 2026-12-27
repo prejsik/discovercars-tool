@@ -318,3 +318,30 @@ test("Top1 rereads a partial ranking that lost a cheaper API competitor", async 
     });
   }
 });
+
+test("second reads of disputed rows wait for the shared page slots and never block them", { timeout: 20_000 }, async (t) => {
+  const input = pendingInput({ apiOnlyConstraintRentalDays: [],
+    locationTypeFloorsPlnDay: { groups: ["GRP1"], minDays: 8, maxDays: 14, minimumRatesByKind: { airport: 40, city: 40 } } });
+  const nextDay = (days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  input.decisions = Array.from({ length: 5 }, (_, days) => ({ ...input.decisions[0], start_date: nextDay(days) }));
+  let open = 0;
+  let mostOpen = 0;
+  const reads = [];
+  await withScraperRun(async function () {
+    return this.config.withPageSlot(async () => {
+      mostOpen = Math.max(mostOpen, ++open);
+      reads.push(this.config.requireCompleteDomListing === true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open -= 1;
+      const output = domOutput();
+      output.results = output.results.map((offer) => ({ ...offer,
+        provider: offer.provider === "Budget" ? "Different supplier" : offer.provider,
+        totalPrice: offer.provider === "Budget" ? 450 * 9 : 100 * 9 }));
+      return output;
+    });
+  }, async () => {
+    const output = await verifyActiveRecommendations(input, { workDir: tempDirectory(t), concurrency: 1 });
+    assert.equal(output.dom_verification.processed_live_dom_group_count, 5);
+  });
+  assert.deepEqual([reads.filter((second) => !second).length, reads.filter(Boolean).length, mostOpen], [5, 5, 3]);
+});

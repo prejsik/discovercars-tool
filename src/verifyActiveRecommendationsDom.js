@@ -10,6 +10,7 @@ const MAX_VERIFICATION_AGE_MS = 2 * 60 * 60 * 1000;
 const MAX_CURRENT_RUN_AGE_MS = 12 * 60 * 60 * 1000;
 const CHECKPOINT_VERSION = 1;
 const MAX_GROUP_TIMINGS = 5000;
+const PAGES_PER_WORKER = 3;
 
 function groupTimingMetadata(groupTimings, extractorHash, truncatedCount = 0) {
   const timings = [...groupTimings].sort((left, right) => left.group_key.localeCompare(right.group_key));
@@ -380,7 +381,8 @@ async function verifyGroup(group, options) {
     // Own MM point can sit on result page 8, behind cheaper offers of other MM points; the defaults (30 s, 24 passes) stop before it.
     domReadTimeoutMs: 55_000,
     domReadMaxPasses: 32,
-    locationConcurrency: Math.min(3, locations.length),
+    locationConcurrency: Math.min(PAGES_PER_WORKER, locations.length),
+    withPageSlot: options.withPageSlot,
     directCandidateLimit: 2,
     directOffersWaitMs: 1000,
     apiFirst: false,
@@ -480,6 +482,38 @@ async function verifyGroup(group, options) {
   }
 }
 
+// All date groups share these slots, so at most `limit` result pages are open at once.
+function createPageSlots(limit) {
+  let free = limit;
+  const waitingPages = [];
+  let waitingGroups = [];
+  return {
+    // Resolves when the open groups leave a slot idle.
+    async spare() {
+      for (;;) {
+        // The group that has just closed a page takes the slot back for its next one before anybody else looks.
+        await new Promise((resolve) => setImmediate(resolve));
+        if (free > 0) return;
+        await new Promise((resolve) => waitingGroups.push(resolve));
+      }
+    },
+    async run(readPage) {
+      if (free > 0) free -= 1;
+      else await new Promise((resolve) => waitingPages.push(resolve));
+      try {
+        return await readPage();
+      } finally {
+        if (waitingPages.length) waitingPages.shift()();
+        else {
+          free += 1;
+          waitingGroups.forEach((wake) => wake());
+          waitingGroups = [];
+        }
+      }
+    }
+  };
+}
+
 async function verifyActiveRecommendations(payload, options = {}) {
   const verificationStartedAt = Date.now();
   const configuredMaxDuration = Number(options.maxDurationMs);
@@ -573,11 +607,16 @@ async function verifyActiveRecommendations(payload, options = {}) {
   let truncatedTimingCount = 0;
   let budgetExhausted = false;
   let preCallBudgetBlockedCount = 0;
-  const workerCount = Math.max(1, Math.min(Number(options.concurrency) || 2, groupItems.length || 1));
+  const pageLimit = PAGES_PER_WORKER * Math.max(1, Number(options.concurrency) || 2);
+  const pageSlots = createPageSlots(pageLimit);
+  const openGroupLimit = Math.max(1, Math.min(pageLimit, groupItems.length || 1));
   const browserProvider = createSharedBrowserProvider();
   try {
-    const workers = await Promise.allSettled(Array.from({ length: workerCount }, async () => {
+    const workers = await Promise.allSettled(Array.from({ length: openGroupLimit }, async () => {
       while (next < groupItems.length) {
+        // The next group opens only to fill a slot the open groups leave idle, so it starts as late as possible.
+        await pageSlots.spare();
+        if (next >= groupItems.length) break;
         if (Date.now() >= verificationDeadline) {
           budgetExhausted = true;
           break;
@@ -630,8 +669,18 @@ async function verifyActiveRecommendations(payload, options = {}) {
           }
         }
         let output;
+        let pageTimeMs = 0;
+        const withPageSlot = (readPage) => pageSlots.run(async () => {
+          const pageStartedAt = Date.now();
+          try {
+            return await readPage();
+          } finally {
+            pageTimeMs += Date.now() - pageStartedAt;
+          }
+        });
         try {
-          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, pricingOptions: payload.options, verificationDeadline });
+          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, withPageSlot,
+            pricingOptions: payload.options, verificationDeadline });
         } catch (error) {
           output = liveGroup.map(({ item }) => blockRecommendation(item, "dom_recommendation_failed", [error.message || String(error)]));
         }
@@ -653,7 +702,8 @@ async function verifyActiveRecommendations(payload, options = {}) {
         if (groupIndex < MAX_GROUP_TIMINGS) {
           groupTimings.push({ group_key: groupKeyOf(liveGroup[0].item),
             location_count: new Set(liveGroup.map(({ item }) => item.location)).size,
-            elapsed_ms: Math.max(1, Date.now() - groupStartedAt) });
+            // Groups overlap, so a group costs its share of the worker's page slots, not the time it stayed open.
+            elapsed_ms: Math.max(1, Math.round(pageTimeMs / PAGES_PER_WORKER)) });
         } else truncatedTimingCount += 1;
         processedLiveGroupCount += 1;
         output.forEach((item, offset) => {

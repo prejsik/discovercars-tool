@@ -206,7 +206,8 @@ class DiscoverCarsScraper {
           }
 
           const location = locations[currentIndex];
-          outcomes[currentIndex] = await this.runSingleLocation(location, getBrowser);
+          const readLocation = () => this.runSingleLocation(location, getBrowser);
+          outcomes[currentIndex] = await (this.config.withPageSlot ? this.config.withPageSlot(readLocation) : readLocation());
           this.config.onLocationCompleted?.({ location, ok: outcomes[currentIndex]?.ok === true });
         }
       });

@@ -49,7 +49,8 @@ async function verify(shard, elapsed = 100) {
     static now() { return now; }
   };
   DiscoverCarsScraper.prototype.run = async function () {
-    now += elapsed;
+    // The group's searches together keep its page slots busy for this long.
+    await this.config.withPageSlot(async () => { now += elapsed; });
     return { results: this.config.locations.flatMap((location) => [["Budget", 100], ["Avis", 105], ["Hertz", 110], ["MM Cars Rental", 130]]
       .map(([provider, rate]) => ({ location, provider, totalPrice: rate * 2,
         currency: "PLN", transmission: "automatic", source: "dom" }))) };
@@ -151,11 +152,12 @@ for (const corruption of ["hash", "code", "negative", "nonfinite", "zero locatio
   });
 }
 
-test("verifier measures only actual processed groups and carries bounded hashed timing metadata", async () => {
+test("verifier measures only the page time of processed groups and carries bounded hashed timing metadata", async () => {
   const current = base([2, 1]);
   const result = await verify(current, 450);
+  // A worker has three page slots, so 450 ms of one page cost it 150 ms.
   assert.deepEqual(result.dom_verification.group_timings,
-    [measurement("2026-10-02|2", 2, 450), measurement("2026-10-03|2", 1, 450)]);
+    [measurement("2026-10-02|2", 2, 150), measurement("2026-10-03|2", 1, 150)]);
   assert.equal(result.dom_verification.group_timing_version, 1);
   assert.equal(result.dom_verification.group_timings_hash, history(result.dom_verification.group_timings).group_timings_hash);
   const zeroBudget = await verifyActiveRecommendations(current, { maxDurationMs: 0, workDir: path.join(root, String(sequence++)) });
