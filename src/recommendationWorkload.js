@@ -62,7 +62,7 @@ function buildRecommendationWorkload({
   const totalCostMs = [...weights.values()].reduce((total, group) => total + group.estimated_cost_ms, 0);
   const observedSecondsPerGroup = pendingGroups.size ? totalCostMs / 1000 / pendingGroups.size : defaultLocationCost / 1000;
   const targetWorkerSeconds = 5400;
-  const maxParallel = 4;
+  const maxParallel = 6; // the same as max-parallel of the verify job
   const adaptiveShardCount = Math.min(16, pendingGroups.size || 1, Math.max(Math.min(4, pendingGroups.size || 1),
     Math.ceil(totalCostMs / 1000 / targetWorkerSeconds)));
   const normalizedShardCount = shardCount === undefined ? adaptiveShardCount : Number(shardCount);

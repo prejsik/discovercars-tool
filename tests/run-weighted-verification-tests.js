@@ -96,7 +96,7 @@ test("queued verification waves leave shards with nearest dates until last witho
   const report = buildRecommendationWorkload({ current, shardCount: 8 });
   assert.deepEqual(report.matrix.shard, [7, 6, 5, 4, 3, 2, 1, 0]);
   assert.deepEqual(report.cost_plan.shards.map((shard) => shard.estimated_cost_ms), Array(8).fill(30000));
-  assert.equal(report.max_parallel, 4);
+  assert.equal(report.max_parallel, 6);
   assert.equal(report.estimated_runner_waves, 2);
 });
 
