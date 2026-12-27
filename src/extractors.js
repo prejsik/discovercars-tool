@@ -176,6 +176,9 @@ function firstStringByPaths(candidate, paths) {
 }
 
 function normalizeTransmission(value) {
+  if (value === "automatic" || value === "manual") {
+    return value;
+  }
   const compactCode = normalizeWhitespace(value).toUpperCase().replace(/[^A-Z]/g, "");
   if (/^[A-Z]{4}$/.test(compactCode)) {
     if (compactCode[2] === "A") {

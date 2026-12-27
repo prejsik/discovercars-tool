@@ -1,7 +1,13 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { chromium } = require("playwright");
+let _chromium = null;
+function getChromium() {
+  if (!_chromium) {
+    _chromium = require("playwright").chromium;
+  }
+  return _chromium;
+}
 const {
   buildMmStationsByLocation,
   buildPinnedLocationIds,
@@ -56,7 +62,21 @@ const SHARED_API_DOM_DRIFT_STATE = {
   by_location: {}
 };
 
-function createSharedBrowserProvider(launchBrowser = (options) => chromium.launch(options)) {
+function buildMmStationLookupMap(stations) {
+  const map = new Map();
+  for (const [label, station] of Object.entries(stations || {})) {
+    const key = normalizeWhitespace(label).toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, station);
+    }
+  }
+  return map;
+}
+
+const DEFAULT_MM_STATION_MAP = buildMmStationLookupMap(DEFAULT_MM_STATIONS);
+const IDEMPOTENT_DEDUPED_OFFERS = new WeakSet();
+
+function createSharedBrowserProvider(launchBrowser = (options) => getChromium().launch(options)) {
   let browserPromise = null;
   const provider = {
     async getBrowser(launchOptions = {}) {
@@ -179,7 +199,7 @@ class DiscoverCarsScraper {
         return await sharedBrowserProvider.getBrowser(this.resolveLaunchOptions());
       }
       if (!ownedBrowserPromise) {
-        ownedBrowserPromise = chromium.launch(this.resolveLaunchOptions());
+        ownedBrowserPromise = getChromium().launch(this.resolveLaunchOptions());
       }
       return await ownedBrowserPromise;
     };
@@ -787,7 +807,8 @@ class DiscoverCarsScraper {
       throw new Error("DiscoverCars search API returned offers for an unexpected rental period.");
     }
 
-    const allApiOffers = this.dropForeignMmOffers(extractOffersFromSearchApiPayload(payload, location, sourceUrl), location);
+    const extractedOffers = extractOffersFromSearchApiPayload(payload, location, sourceUrl);
+    const allApiOffers = this.dropForeignMmOffers(extractedOffers, location);
     const apiOffers = this.filterOffersByConfiguredTransmission(allApiOffers);
     const locationOffers = selectBestOffersByProvider(
       apiOffers,
@@ -802,7 +823,9 @@ class DiscoverCarsScraper {
       ok: true,
       cheapest: locationOffers[0],
       results: locationOffers,
-      offerViews: this.buildOfferViews(allApiOffers, location)
+      offerViews: this.buildOfferViews(allApiOffers, location, {
+        alreadyDeduped: IDEMPOTENT_DEDUPED_OFFERS.has(extractedOffers)
+      })
     };
   }
 
@@ -810,9 +833,18 @@ class DiscoverCarsScraper {
   isOwnMmOffer(offer, location) {
     if (!isMmCarsRentalProvider(offer?.provider)) return false;
     // Location labels resolve case-insensitively, like pinned place IDs.
-    const key = normalizeWhitespace(location).toLowerCase();
-    const expected = Object.entries(this.config.mmStationByLocation || {})
-      .find(([label]) => normalizeWhitespace(label).toLowerCase() === key)?.[1];
+    const stations = this.config.mmStationByLocation;
+    let stationMap;
+    if (stations === DEFAULT_MM_STATIONS) {
+      stationMap = DEFAULT_MM_STATION_MAP;
+    } else {
+      if (this._mmStationMapSource !== stations) {
+        this._mmStationMapSource = stations;
+        this._mmStationMap = buildMmStationLookupMap(stations);
+      }
+      stationMap = this._mmStationMap;
+    }
+    const expected = stationMap.get(normalizeWhitespace(location).toLowerCase());
     return !expected || normalizeStationName(offer.pickupStation) === expected;
   }
 
@@ -820,8 +852,9 @@ class DiscoverCarsScraper {
     return (offers || []).filter((offer) => !isMmCarsRentalProvider(offer?.provider) || this.isOwnMmOffer(offer, location));
   }
 
-  buildOfferViews(offers, location) {
-    const allOffers = dedupeOffers(Array.isArray(offers) ? offers.filter(Boolean) : []);
+  buildOfferViews(offers, location, options = {}) {
+    const filtered = Array.isArray(offers) ? offers.filter(Boolean) : [];
+    const allOffers = options.alreadyDeduped ? filtered : dedupeOffers(filtered);
     const automaticOffers = filterOffersByTransmission(allOffers, "automatic");
     return {
       automatic: automaticOffers,
@@ -3216,9 +3249,35 @@ function monthName(dateParts) {
   }).format(new Date(Date.UTC(dateParts.year, dateParts.month - 1, dateParts.day)));
 }
 
+function addIndexToBucketMap(map, mapKey, idx) {
+  const list = map.get(mapKey);
+  if (!list) {
+    map.set(mapKey, [idx]);
+    return;
+  }
+  const last = list[list.length - 1];
+  if (idx > last) {
+    list.push(idx);
+    return;
+  }
+  if (idx === last) {
+    return;
+  }
+  let pos = list.length - 1;
+  while (pos > 0 && list[pos - 1] > idx) {
+    pos -= 1;
+  }
+  if (pos > 0 && list[pos - 1] === idx) {
+    return;
+  }
+  list.splice(pos, 0, idx);
+}
+
 function dedupeOffers(offers) {
   const seen = new Map();
   const unique = [];
+  const meta = [];
+  let mutatedMatchKey = false;
 
   for (const offer of offers) {
     const provider = normalizeWhitespace(offer.provider);
@@ -3226,43 +3285,151 @@ function dedupeOffers(offers) {
       continue;
     }
 
-    const key = JSON.stringify([provider.toLowerCase(), normalizeWhitespace(offer.location).toLowerCase(),
-      normalizeCurrency(offer.currency), normalizeTransmission(offer.transmission),
-      normalizeWhitespace(offer.carName || offer.car_name).toLowerCase()]);
+    const location = normalizeWhitespace(offer.location);
+    const key = `${provider.toLowerCase()}\0${location.toLowerCase()}\0${normalizeCurrency(offer.currency)}\0${normalizeTransmission(offer.transmission)}\0${normalizeWhitespace(offer.carName || offer.car_name).toLowerCase()}`;
     const offerId = offer.offerId ?? null;
-    const candidates = seen.get(key) || [];
-    const duplicate = candidates.find((index) => {
+    const offerIdStr = offerId != null ? String(offerId) : null;
+    const offerSipp = offer.sipp ? normalizeWhitespace(offer.sipp).toUpperCase() : null;
+    let offerStationNorm;
+    const getOfferStationNorm = () => {
+      if (offerStationNorm === undefined) {
+        offerStationNorm = offer.pickupStation ? normalizeStationName(offer.pickupStation) : "";
+      }
+      return offerStationNorm;
+    };
+
+    let bucket = seen.get(key);
+    if (!bucket) {
+      bucket = { byOfferId: new Map(), byPrice: new Map() };
+      seen.set(key, bucket);
+    }
+
+    const matchesCandidate = (index) => {
       const existing = unique[index];
-      const compatibleSipp = !offer.sipp || !existing.sipp || normalizeWhitespace(offer.sipp).toUpperCase() === normalizeWhitespace(existing.sipp).toUpperCase();
-      const sameId = offerId != null && existing.offerId != null && String(existing.offerId) === String(offerId);
-      // Two MM points can show the same car at the same price; only a matching or unknown pickup point is the same offer.
-      const compatibleStation = !offer.pickupStation || !existing.pickupStation
-        || normalizeStationName(offer.pickupStation) === normalizeStationName(existing.pickupStation);
-      return compatibleSipp && (sameId || (compatibleStation && offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
-    });
+      const m = meta[index];
+      if (offerSipp !== null && m.sipp !== null && offerSipp !== m.sipp) {
+        return false;
+      }
+      if (offerIdStr !== null && m.offerIdStr !== null && m.offerIdStr === offerIdStr) {
+        return true;
+      }
+      if (offer.totalPrice !== existing.totalPrice) {
+        return false;
+      }
+      if (offerIdStr !== null && m.offerIdStr !== null) {
+        return false;
+      }
+      if (offer.pickupStation && existing.pickupStation) {
+        if (m.stationNorm === undefined) {
+          m.stationNorm = normalizeStationName(existing.pickupStation);
+        }
+        if (getOfferStationNorm() !== m.stationNorm) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    let duplicate = null;
+    if (offerIdStr !== null) {
+      const idList = bucket.byOfferId.get(offerIdStr);
+      if (idList) {
+        for (let i = 0; i < idList.length; i += 1) {
+          if (matchesCandidate(idList[i])) {
+            duplicate = idList[i];
+            break;
+          }
+        }
+      }
+      const priceList = bucket.byPrice.get(offer.totalPrice);
+      if (priceList) {
+        for (let i = 0; i < priceList.length; i += 1) {
+          const idx = priceList[i];
+          if (duplicate !== null && idx >= duplicate) {
+            break;
+          }
+          if (meta[idx].offerIdStr === null && matchesCandidate(idx)) {
+            duplicate = idx;
+            break;
+          }
+        }
+      }
+    } else {
+      const priceList = bucket.byPrice.get(offer.totalPrice);
+      if (priceList) {
+        for (let i = 0; i < priceList.length; i += 1) {
+          if (matchesCandidate(priceList[i])) {
+            duplicate = priceList[i];
+            break;
+          }
+        }
+      }
+    }
+
     if (duplicate != null) {
       const existing = unique[duplicate];
+      const prevPrice = existing.totalPrice;
+      const prevOfferIdStr = meta[duplicate].offerIdStr;
+      const prevSipp = meta[duplicate].sipp;
+      const prevPickupStation = existing.pickupStation;
       // A rendered observation takes precedence over auxiliary data for the same offer.
       if (offer.source === "dom" || existing.source !== "dom") {
-        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId,
-          // A rendered card without a recognised pickup point does not inherit one from auxiliary data.
-          pickupStation: offer.pickupStation || (offer.source === "dom" && existing.source !== "dom" ? null : existing.pickupStation) || null };
+        const mergedOfferId = offerId ?? existing.offerId;
+        const mergedPickupStation = offer.pickupStation
+          || (offer.source === "dom" && existing.source !== "dom" ? null : existing.pickupStation)
+          || null;
+        const merged = {
+          ...existing,
+          ...offer,
+          provider,
+          location,
+          offerId: mergedOfferId,
+          pickupStation: mergedPickupStation
+        };
+        unique[duplicate] = merged;
+        const nextOfferIdStr = mergedOfferId != null ? String(mergedOfferId) : null;
+        const nextSipp = merged.sipp ? normalizeWhitespace(merged.sipp).toUpperCase() : null;
+        meta[duplicate] = {
+          sipp: nextSipp,
+          offerIdStr: nextOfferIdStr,
+          stationNorm: undefined
+        };
+        if (nextOfferIdStr !== prevOfferIdStr || merged.totalPrice !== prevPrice || nextSipp !== prevSipp || mergedPickupStation !== prevPickupStation) {
+          mutatedMatchKey = true;
+        }
+        if (nextOfferIdStr !== null && nextOfferIdStr !== prevOfferIdStr) {
+          addIndexToBucketMap(bucket.byOfferId, nextOfferIdStr, duplicate);
+        }
+        if (merged.totalPrice !== prevPrice) {
+          addIndexToBucketMap(bucket.byPrice, merged.totalPrice, duplicate);
+        }
       } else if (existing.offerId == null && offerId != null) {
         existing.offerId = offerId;
+        meta[duplicate].offerIdStr = offerIdStr;
+        mutatedMatchKey = true;
+        addIndexToBucketMap(bucket.byOfferId, offerIdStr, duplicate);
       }
       continue;
     }
-    candidates.push(unique.length);
-    seen.set(key, candidates);
+
+    const idx = unique.length;
     unique.push({
       ...offer,
       provider,
       providerRating: Number.isFinite(offer.providerRating) ? Number(offer.providerRating) : null,
-      location: normalizeWhitespace(offer.location),
+      location,
       offerId
     });
+    meta.push({ sipp: offerSipp, offerIdStr, stationNorm: offerStationNorm });
+    if (offerIdStr !== null) {
+      addIndexToBucketMap(bucket.byOfferId, offerIdStr, idx);
+    }
+    addIndexToBucketMap(bucket.byPrice, offer.totalPrice, idx);
   }
 
+  if (!mutatedMatchKey) {
+    IDEMPOTENT_DEDUPED_OFFERS.add(unique);
+  }
   return unique;
 }
 
@@ -3436,6 +3603,7 @@ function normalizeCountryCode(value) {
 module.exports = {
   buildGeoSearchPayload,
   createSharedBrowserProvider,
+  dedupeOffers,
   DiscoverCarsScraper,
   extractOffersFromSearchApiPayload,
   normalizeProviderForComparison,

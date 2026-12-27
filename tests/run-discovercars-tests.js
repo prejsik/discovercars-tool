@@ -6,10 +6,11 @@ const { spawnSync } = require("node:child_process");
 const { chromium } = require("playwright");
 
 const { loadConfig } = require("../src/discovercars/config");
-const { parseMoney, toCsv } = require("../src/discovercars/utils");
+const { normalizeWhitespace, parseMoney, toCsv } = require("../src/discovercars/utils");
 const {
   buildGeoSearchPayload,
   createSharedBrowserProvider,
+  dedupeOffers,
   DiscoverCarsScraper,
   extractOffersFromSearchApiPayload,
   resolveGeoLocationOverride,
@@ -38,7 +39,7 @@ const {
   isScenarioCheckpointComplete,
   resolveGlobalConcurrency
 } = require("../src/executionPolicy");
-const { buildGeoLocationOverrides, buildLocationZones, buildMmStationsByLocation, buildPinnedLocationIds, getDailyLocations, selectLocationCandidates } = require("../src/locationRegistry");
+const { buildGeoLocationOverrides, buildLocationZones, buildMmStationsByLocation, buildPinnedLocationIds, getDailyLocations, normalizeStationName, selectLocationCandidates } = require("../src/locationRegistry");
 const {
   filterOffersByTransmission,
   findTransmissionInCandidate,
@@ -3100,6 +3101,273 @@ async function testWatchdogKeepsProgressingChild() {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+function referenceDedupeOffers(offers) {
+  const seen = new Map();
+  const unique = [];
+  const normCurrency = (value) => {
+    if (!value) return "";
+    const normalized = String(value).toUpperCase();
+    if (normalized === "ZŁ" || normalized === "ZĹ " || normalized === "ZL") return "PLN";
+    if (value === "$") return "USD";
+    if (value === "€" || value === "â‚¬") return "EUR";
+    if (value === "£" || value === "ÂŁ") return "GBP";
+    return normalized;
+  };
+  for (const offer of offers) {
+    const provider = normalizeWhitespace(offer.provider);
+    if (!provider || !Number.isFinite(offer.totalPrice)) continue;
+    const key = JSON.stringify([provider.toLowerCase(), normalizeWhitespace(offer.location).toLowerCase(),
+      normCurrency(offer.currency), normalizeTransmission(offer.transmission),
+      normalizeWhitespace(offer.carName || offer.car_name).toLowerCase()]);
+    const offerId = offer.offerId ?? null;
+    const candidates = seen.get(key) || [];
+    const duplicate = candidates.find((index) => {
+      const existing = unique[index];
+      const compatibleSipp = !offer.sipp || !existing.sipp || normalizeWhitespace(offer.sipp).toUpperCase() === normalizeWhitespace(existing.sipp).toUpperCase();
+      const sameId = offerId != null && existing.offerId != null && String(existing.offerId) === String(offerId);
+      const compatibleStation = !offer.pickupStation || !existing.pickupStation
+        || normalizeStationName(offer.pickupStation) === normalizeStationName(existing.pickupStation);
+      return compatibleSipp && (sameId || (compatibleStation && offer.totalPrice === existing.totalPrice && (offerId == null || existing.offerId == null)));
+    });
+    if (duplicate != null) {
+      const existing = unique[duplicate];
+      if (offer.source === "dom" || existing.source !== "dom") {
+        unique[duplicate] = { ...existing, ...offer, provider, location: normalizeWhitespace(offer.location), offerId: offerId ?? existing.offerId,
+          pickupStation: offer.pickupStation || (offer.source === "dom" && existing.source !== "dom" ? null : existing.pickupStation) || null };
+      } else if (existing.offerId == null && offerId != null) {
+        existing.offerId = offerId;
+      }
+      continue;
+    }
+    candidates.push(unique.length);
+    seen.set(key, candidates);
+    unique.push({
+      ...offer,
+      provider,
+      providerRating: Number.isFinite(offer.providerRating) ? Number(offer.providerRating) : null,
+      location: normalizeWhitespace(offer.location),
+      offerId
+    });
+  }
+  return unique;
+}
+
+runTest("dedupeOffers O(1) index matches reference across tricky edge cases and tie-breakers", () => {
+  const base = {
+    provider: "MM Cars Rental",
+    location: "Warsaw Chopin Airport (WAW)",
+    currency: "PLN",
+    transmission: "automatic",
+    carName: "Toyota Corolla",
+    providerRating: 8.8,
+    source: "api"
+  };
+
+  const scenarios = [
+    // Duplicate offerId (string and numeric 0) with price change and DOM/API precedence
+    [
+      { ...base, offerId: "id-1", totalPrice: 200, pickupStation: "Warsaw Chopin Airport (WAW)", sipp: "CDAR" },
+      { ...base, offerId: "id-1", totalPrice: 215, source: "dom", pickupStation: null, sipp: "CDAR" },
+      { ...base, offerId: "id-1", totalPrice: 180, source: "api", pickupStation: "Warsaw Downtown", sipp: "CDAR" },
+      { ...base, offerId: 0, totalPrice: 300, sipp: "EDAR" },
+      { ...base, offerId: "0", totalPrice: 310, sipp: "EDAR" }
+    ],
+    // Earliest-index tie-breaker: earlier null-offerId price match beats later same-offerId match
+    [
+      { ...base, offerId: null, totalPrice: 200, sipp: "CDAR" },
+      { ...base, offerId: "id-tie", totalPrice: 250, sipp: "CDAR" },
+      { ...base, offerId: "id-tie", totalPrice: 200, sipp: "CDAR", source: "dom" }
+    ],
+    // Sorted index invariant after an earlier entry's totalPrice changes on merge
+    [
+      { ...base, offerId: "id-shift", totalPrice: 100, sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 200, sipp: "CDAR" },
+      { ...base, offerId: "id-shift", totalPrice: 200, source: "dom", sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 200, source: "dom", sipp: "CDAR", carLabel: "second-merge" }
+    ],
+    // Compatible vs incompatible SIPP, including whitespace-only SIPP and null SIPP
+    [
+      { ...base, offerId: null, totalPrice: 220, sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 220, sipp: "EDAR" },
+      { ...base, offerId: null, totalPrice: 220, sipp: "   " },
+      { ...base, offerId: null, totalPrice: 220, sipp: null },
+      { ...base, offerId: "sipp-id", totalPrice: 220, sipp: "EDAR" }
+    ],
+    // Accented Polish station names (NFC vs NFD) compatible vs incompatible
+    [
+      { ...base, offerId: null, totalPrice: 240, pickupStation: "Łódź Centrum", sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 240, pickupStation: "L\u006fdz\u0301  Centrum", sipp: "CDAR", source: "dom" },
+      { ...base, offerId: null, totalPrice: 240, pickupStation: "Kraków  Balice", sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 240, pickupStation: "Krakow Balice", sipp: "CDAR" },
+      { ...base, offerId: null, totalPrice: 240, pickupStation: "Gdańsk Lotnisko", sipp: "CDAR" }
+    ],
+    // DOM offer with null offerId backfills offerId from later API offer without overwriting DOM fields
+    [
+      { ...base, offerId: null, totalPrice: 260, source: "dom", pickupStation: null, sipp: "CDAR" },
+      { ...base, offerId: "backfilled-99", totalPrice: 260, source: "api", pickupStation: "Warsaw Downtown", sipp: "CDAR" },
+      { ...base, offerId: "backfilled-99", totalPrice: 270, source: "api", pickupStation: "Warsaw Downtown", sipp: "CDAR" }
+    ]
+  ];
+
+  for (const input of scenarios) {
+    const actual = dedupeOffers(input.map((item) => ({ ...item })));
+    const expected = referenceDedupeOffers(input.map((item) => ({ ...item })));
+    assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  }
+
+  // Deterministic pseudo-random fuzzing across dense colliding buckets
+  let seed = 1337;
+  const nextInt = (max) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed % max;
+  };
+  const offerIds = [null, null, "id-a", "id-b", "id-c", 0];
+  const sipps = [null, "CDAR", "EDAR", "   "];
+  const stations = [null, "Łódź Centrum", "L\u006fdz\u0301 Centrum", "Kraków Centrum", "Warsaw Downtown"];
+  const prices = [100, 120, 150];
+  const sources = ["api", "dom"];
+  const fuzzed = Array.from({ length: 250 }, (_, idx) => ({
+    ...base,
+    provider: idx % 2 === 0 ? "MM Cars Rental" : "Alamo",
+    offerId: offerIds[nextInt(offerIds.length)],
+    totalPrice: prices[nextInt(prices.length)],
+    sipp: sipps[nextInt(sipps.length)],
+    pickupStation: stations[nextInt(stations.length)],
+    source: sources[nextInt(sources.length)],
+    seq: idx
+  }));
+  assert.equal(
+    JSON.stringify(dedupeOffers(fuzzed.map((item) => ({ ...item })))),
+    JSON.stringify(referenceDedupeOffers(fuzzed.map((item) => ({ ...item }))))
+  );
+});
+
+runTest("dedupeOffers and buildApiOutcome stay byte-identical on 1200-offer payloads", () => {
+  const suppliers = ["MM Cars Rental", "Alamo", "Sixt", "Hertz", "Avis", "Budget", "Europcar", "Enterprise"];
+  const cars = ["Toyota Corolla", "Skoda Octavia", "VW Golf", "Hyundai i30", "Kia Ceed"];
+  const stations = ["Warsaw Chopin Airport (WAW)", "Kraków Balice", "Łódź Centrum", "Gdańsk Lotnisko"];
+  const rawOffers = Array.from({ length: 1200 }, (_, i) => ({
+    offerId: i % 19 === 0 ? null : `offer-${i % 1080}`,
+    supplier: { name: suppliers[i % suppliers.length], rating: { score: 8.5 } },
+    price: { raw: 200 + (i % 300) * 1.5, currency: "PLN" },
+    location: { name: i % 8 === 0 ? "Warsaw Chopin Airport (WAW)" : stations[i % stations.length], city: "Warsaw" },
+    vehicle: {
+      carName: cars[i % cars.length],
+      sipp: i % 3 === 0 ? "CDMR" : "CDAR",
+      specifications: { isAutomaticTransmission: i % 3 === 0 ? 0 : 1 }
+    },
+    pickupClosingInfo: {
+      pickupDatetime: "2026-12-28T11:00:00",
+      dropoffDatetime: "2027-01-02T11:00:00"
+    }
+  }));
+
+  const extracted = extractOffersFromSearchApiPayload({ data: { offers: rawOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  assert.equal(
+    JSON.stringify(dedupeOffers(extracted)),
+    JSON.stringify(referenceDedupeOffers(extracted))
+  );
+
+  const scraper = new DiscoverCarsScraper({
+    pickupDate: "2026-12-28",
+    pickupTime: "11:00",
+    dropoffDate: "2027-01-02",
+    dropoffTime: "11:00",
+    currency: "PLN",
+    transmissionFilter: "automatic",
+    maxProvidersPerLocation: 30
+  });
+  const outcome = scraper.buildApiOutcome({ data: { offers: rawOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  assert.equal(outcome.ok, true);
+  assert.equal(
+    JSON.stringify(outcome.offerViews),
+    JSON.stringify(scraper.buildOfferViews(extracted, "Warsaw Chopin Airport (WAW)"))
+  );
+
+  // Standard payload without mutated match keys takes the idempotent single-dedupe fast path
+  const uniqueIdOffers = rawOffers.map((item, idx) => ({ ...item, offerId: `unique-${idx}` }));
+  const extractedUnique = extractOffersFromSearchApiPayload({ data: { offers: uniqueIdOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  const uniqueOutcome = scraper.buildApiOutcome({ data: { offers: uniqueIdOffers } }, "Warsaw Chopin Airport (WAW)", "https://api");
+  assert.equal(uniqueOutcome.ok, true);
+  assert.equal(uniqueOutcome.offerViews.all.length, extractedUnique.length);
+  assert.equal(
+    JSON.stringify(uniqueOutcome.offerViews),
+    JSON.stringify(scraper.buildOfferViews(extractedUnique, "Warsaw Chopin Airport (WAW)"))
+  );
+});
+
+runTest("normalizeWhitespace and normalizeTransmission fast-paths preserve Unicode and edge-case parity", () => {
+  const wsInputs = [
+    "",
+    "clean",
+    "Warsaw Chopin Airport (WAW)",
+    "  leading",
+    "trailing  ",
+    "double  space",
+    "tab\there",
+    "line\nbreak",
+    "nbsp\u00a0here",
+    "narrow\u202fnbsp",
+    "thin\u2009space",
+    "\ufeffbom",
+    null,
+    undefined,
+    12345
+  ];
+  for (const input of wsInputs) {
+    const expected = String(input ?? "").replace(/\s+/g, " ").trim();
+    assert.equal(normalizeWhitespace(input), expected, `normalizeWhitespace mismatch for ${JSON.stringify(input)}`);
+  }
+
+  assert.equal(normalizeTransmission("automatic"), "automatic");
+  assert.equal(normalizeTransmission("manual"), "manual");
+  assert.equal(normalizeTransmission("AUTOMATIC"), "automatic");
+  assert.equal(normalizeTransmission("Automatyczna"), "automatic");
+  assert.equal(normalizeTransmission("Ręczna"), "manual");
+  assert.equal(normalizeTransmission("CDAR"), "automatic");
+  assert.equal(normalizeTransmission("CDMR"), "manual");
+  assert.equal(normalizeTransmission(""), "");
+  assert.equal(normalizeTransmission(null), "");
+});
+
+runTest("requiring scraper and non-browser CLI modules does not eagerly load playwright", () => {
+  const probeScript = `
+    const path = require("node:path");
+    const root = process.argv[1];
+    const { DiscoverCarsScraper } = require(path.join(root, "src/discovercars/scraper.js"));
+    require(path.join(root, "src/recommendationDomShards.js"));
+    require(path.join(root, "src/recommendationWorkload.js"));
+    require(path.join(root, "src/mergePricingRecommendations.js"));
+    const scraper = new DiscoverCarsScraper({
+      pickupDate: "2026-12-28",
+      pickupTime: "11:00",
+      dropoffDate: "2027-01-02",
+      dropoffTime: "11:00",
+      currency: "PLN",
+      transmissionFilter: "automatic"
+    });
+    const out = scraper.buildApiOutcome({
+      data: {
+        offers: [{
+          offerId: "probe-1",
+          supplier: { name: "Alamo", rating: { score: 8.5 } },
+          price: { raw: 200, currency: "PLN" },
+          location: { name: "Warsaw Chopin Airport (WAW)" },
+          vehicle: { carName: "Toyota Corolla", sipp: "CDAR", specifications: { isAutomaticTransmission: 1 } },
+          pickupClosingInfo: { pickupDatetime: "2026-12-28T11:00:00", dropoffDatetime: "2027-01-02T11:00:00" }
+        }]
+      }
+    }, "Warsaw Chopin Airport (WAW)", "api");
+    const loadedPlaywright = Object.keys(require.cache).some((entry) =>
+      entry.includes(path.sep + "node_modules" + path.sep + "playwright")
+    );
+    console.log(JSON.stringify({ ok: out.ok, loadedPlaywright }));
+  `;
+  const probe = spawnSync(process.execPath, ["-e", probeScript, path.resolve(__dirname, "..")], { encoding: "utf8" });
+  assert.equal(probe.status, 0, probe.stderr || probe.stdout);
+  assert.deepEqual(JSON.parse(probe.stdout.trim()), { ok: true, loadedPlaywright: false });
+});
 
 async function runAsyncTests() {
   await runLocationResolutionTests();
