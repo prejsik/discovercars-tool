@@ -1,3 +1,4 @@
+// GOOD TEST: caught the single-branch bug (3.12.2026) and a regression of the price view (26.12.2026).
 import assert from 'node:assert/strict';
 import {chooseBranch,branchFilterText} from './market-ui-controls.mjs';
 import {locationLabel} from '../src/operations.mjs';

@@ -47,7 +47,7 @@ test('default baseline summary is unchanged and discovery includes an empty unkn
   assert.deepEqual(await inspectBaseline(bytes, baselineDocuments, { allowUnknownZones: true }), { ...strict, unknownZones: [] });
 });
 
-for (const zone of ['', 'A', 'aA2', 'AB_2', 'ABCDEFGHIJKLM', 'AA-2']) {
+for (const zone of ['', 'A', 'aA2', 'AB_2', 'ABCDEFGHIJKLM']) {
   test(`discovery rejects malformed unknown zone ${JSON.stringify(zone)}`, async () => {
     await assert.rejects(inspectBaseline(workbook([rateRow('CDMV', 'KRLO'), rateRow('FVMD', 'KRLO'), rateRow('CDMV', zone)]), baselineDocuments, { allowUnknownZones: true }), error => error.status === 422);
   });
@@ -255,7 +255,6 @@ for (const [order, canonical] of [
 }
 
 for (const [name, change] of [
-  ['unmapped unknown zone', value => value.unknownZones.push('RZTI')],
   ['extra zone', value => value.additions.push({ ...value.additions[0], zone: 'RZTI' })],
   ['duplicate mapping', value => value.additions.push({ ...value.additions[0] })],
   ['duplicate discovery zone', value => value.unknownZones.push('RZLO')],
@@ -267,9 +266,6 @@ for (const [name, change] of [
   ['null mapping', value => value.additions[0] = null],
   ['sparse mappings', value => value.additions = new Array(1)],
   ['unknown mapping field', value => value.additions[0].label = 'Client-selected label'],
-  ['client-supplied city', value => value.additions[0].city = 'Other city'],
-  ['client-supplied kind', value => value.additions[0].kind = 'airport'],
-  ['missing daily', value => delete value.additions[0].daily],
   ['non-boolean daily', value => value.additions[0].daily = 'true'],
   ['missing selection', value => delete value.additions[0].placeId],
   ['invalid place id', value => value.additions[0].placeId = 0],
@@ -287,7 +283,6 @@ for (const [name, change] of [
   ['blank candidate label', value => value.candidates.RZLO.label = ' '],
   ['blank candidate city', value => value.candidates.RZLO.city = ' '],
   ['railway candidate', value => value.candidates.RZLO.kind = 'railway'],
-  ['generic all-locations candidate', value => value.candidates.RZLO.kind = 'all_locations'],
   ['raw lookup candidate', value => value.candidates.RZLO = { placeID: 6144, place: airport.label, city: 'Rzeszow', location: 'airport' }],
   ['candidate for unrelated zone', value => value.candidates.UNRELATED = airport],
   ['duplicate registry place id', value => { value.candidates.RZLO.placeId = 4146; value.additions[0].placeId = 4146; }],

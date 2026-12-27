@@ -59,10 +59,20 @@ const DATA_TAG = '<script type="application/json" id="report-data">';
 const resultsHtml = (page) => page.locator("#report-results").evaluate((element) => element.innerHTML);
 const resultsVisible = (page) => page.locator("#report-results").evaluate((element) => getComputedStyle(element).visibility === "visible");
 
-// Sends the page up to the middle of the embedded data and holds the rest until finish() or drop().
-async function openHalfLoaded(browser, html, query = "", options = {}) {
+const LOADING = /raport się wczytuje/;
+const statusText = (page) => page.locator("#results-status").innerText();
+const pageText = (page) => page.locator("body").evaluate((body) => {
+  const copy = body.cloneNode(true);
+  copy.querySelectorAll("script").forEach((script) => script.remove());
+  return copy.innerHTML;
+});
+
+// Sends the page with only the first scenarios of the embedded data and holds the rest until finish() or drop().
+async function openHalfLoaded(browser, html, query = "", { arrived = 7, ...options } = {}) {
   const bytes = Buffer.from(html);
-  const half = bytes.indexOf(DATA_TAG) + 2000;
+  let half = bytes.indexOf(DATA_TAG);
+  for (let index = 0; index <= arrived; index += 1) half = bytes.indexOf('{"date":"', half + 1);
+  half += 200;
   let response;
   const server = http.createServer((request, reply) => {
     response = reply;
@@ -79,6 +89,7 @@ async function openHalfLoaded(browser, html, query = "", options = {}) {
   const settled = () => page.waitForFunction(() => document.readyState !== "loading");
   return {
     page,
+    send: (length) => { response.write(bytes.subarray(half, half + length)); half += length; },
     finish: async () => { response.end(bytes.subarray(half)); await settled(); },
     drop: () => new Promise((resolve) => { page.once("requestfailed", resolve); response.socket.destroy(); }),
     close: async () => { await page.close(); server.closeAllConnections(); server.close(); }
@@ -127,47 +138,73 @@ async function testFirstTables(browser) {
   assert.deepEqual(half.page.errors, []);
   await half.close();
 
-  // A filter used too early is kept, never shown over the wrong tables, and applied when the data arrives.
+  // A filter used too early answers from the scenarios that have arrived, without any counts, and grows to the full view.
   half = await openHalfLoaded(browser, html);
+  const summary = half.page.locator(".summary");
+  const defaultSummary = await summary.innerText();
   await half.page.locator("#filter-duration > summary").click();
   await half.page.locator("#filter-duration input[value='5']").check();
-  assert.equal(await resultsVisible(half.page), false);
-  assert.match(await half.page.locator("#results-status").innerText(), /gdy raport wczyta się do końca/);
-  await half.page.locator("#filter-duration input[value='5']").uncheck();
+  await half.page.waitForFunction(() => document.querySelectorAll(".scenario").length === 2);
   assert.equal(await resultsVisible(half.page), true);
-  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 20\/30/);
+  assert.match(await statusText(half.page), LOADING);
+  assert.doesNotMatch(await statusText(half.page), /\d/);
+  assert.equal(await summary.isVisible(), false);
+  await half.page.locator("#filter-duration input[value='5']").uncheck();
+  assert.equal(await half.page.locator(".scenario").count(), 20, "Clearing the filter brings the first tables back");
+  assert.match(await statusText(half.page), /Scenariusze: 20\/30/);
+  assert.equal(await summary.innerText(), defaultSummary);
+  // Nothing matches yet: that is not "no results".
+  await half.page.locator("#filter-date-from").fill("2026-08-25");
+  assert.equal(await half.page.locator(".scenario").count(), 0);
+  assert.match(await statusText(half.page), LOADING);
+  assert.equal(await half.page.locator("#empty-state").isVisible(), false);
+  await half.page.locator("#filter-date-from").fill("");
   await half.page.locator("#filter-duration input[value='5']").check();
   await half.finish();
-  assert.equal(await resultsVisible(half.page), true);
-  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 10\/10/);
+  assert.match(await statusText(half.page), /Scenariusze: 10\/10/);
+  assert.equal(await summary.isVisible(), true);
   assert.deepEqual(await half.page.locator(".scenario").evaluateAll((items) => [...new Set(items.map((item) => item.dataset.duration))]), ["5"]);
   assert.equal(await half.page.evaluate(() => document.activeElement.value), "5");
   assert.deepEqual(half.page.errors, []);
   await half.close();
 
+  // More than one page of matches: the button works before the end and names no number.
+  half = await openHalfLoaded(browser, html, "?branches=all", { arrived: 25 });
+  await half.page.waitForFunction(() => !document.getElementById("load-more").hidden);
+  assert.equal(await half.page.locator("#load-more").innerText(), "Pokaż kolejne");
+  assert.equal(await half.page.locator(".scenario").count(), 20);
+  await half.page.locator("#load-more").click();
+  assert.equal(await half.page.locator(".scenario").count(), 25);
+  await half.finish();
+  assert.match(await statusText(half.page), /Scenariusze: 30\/30/);
+  await half.close();
+
   // A link with filters never shows the default view; a link without report filters does.
   half = await openHalfLoaded(browser, html, "?view=automatic&days=5");
-  assert.equal(await resultsVisible(half.page), false);
   assert.equal(await half.page.locator(transmission).inputValue(), "automatic");
+  await half.page.waitForFunction(() => document.querySelectorAll(".scenario").length === 2);
+  assert.equal(await half.page.locator(".offer-view-all").count(), 0);
   await half.finish();
   assert.equal(await resultsVisible(half.page), true);
-  assert.match(await half.page.locator("#results-status").innerText(), /Scenariusze: 10\/10/);
+  assert.match(await statusText(half.page), /Scenariusze: 10\/10/);
   assert.equal(await half.page.locator(".offer-view-all").count(), 0);
   await half.close();
   half = await openHalfLoaded(browser, html, "?runId=1");
   assert.equal(await resultsVisible(half.page), true);
+  assert.equal(await half.page.locator(".scenario").count(), 20);
   await half.close();
 
-  // Connection lost: the first tables stay, and a filter says what it waits for until it is cleared.
+  // Connection lost: the first tables stay, and a filtered view never claims to be complete.
   half = await openHalfLoaded(browser, html);
   await half.drop();
   assert.equal(await resultsVisible(half.page), true);
   assert.equal(await half.page.locator(".scenario").count(), 20);
   await half.page.selectOption(transmission, "automatic");
-  assert.equal(await resultsVisible(half.page), false);
-  assert.match(await half.page.locator("#results-status").innerText(), /gdy raport wczyta się do końca/);
+  assert.equal(await half.page.locator(".scenario").count(), 7);
+  assert.match(await statusText(half.page), LOADING);
+  assert.equal(await half.page.locator(".summary").isVisible(), false);
   await half.page.locator("#reset-filters").click();
-  assert.equal(await resultsVisible(half.page), true);
+  assert.equal(await half.page.locator(".scenario").count(), 20);
   assert.deepEqual(half.page.errors, []);
   await half.close();
 
@@ -204,10 +241,35 @@ async function testFirstTables(browser) {
   assert.equal(await page.evaluate(() => window.hacked), undefined);
   await page.close();
 
+  // Text that looks like the end of a scenario, in data arriving in small pieces: same page as when opened whole.
+  const lookalike = '"},{"date":"2026-08-16","scenarios":[]}';
+  const nested = [{ date: "2026-08-16" }, { date: "2026-08-17" }];
+  for (const scenario of hostile.scenarios) {
+    scenario.offer_views_by_location[hostileLocation].all.top_3[0].provider_name = lookalike;
+    scenario.errors = [{ location: nested, error: lookalike }];
+  }
+  const lookalikeHtml = buildHtmlReport(hostile);
+  for (const [query, arrived] of [["?branches=all", 0], ["?from=2026-08-24", 1]]) {
+    half = await openHalfLoaded(browser, lookalikeHtml, query, { arrived });
+    for (let index = 0; index < 8; index += 1) {
+      half.send(3001);
+      await half.page.waitForTimeout(100);
+    }
+    await half.finish();
+    const whole = await openHalfLoaded(browser, lookalikeHtml, query, { arrived: 0 });
+    await whole.finish();
+    assert.equal(await pageText(half.page), await pageText(whole.page), `Different page after loading in pieces: ${query}`);
+    assert.doesNotMatch(await statusText(half.page), LOADING);
+    assert.deepEqual([...half.page.errors, ...whole.page.errors], []);
+    await half.close();
+    await whole.close();
+  }
+
   // The rules panel rewrites these exact lines so that filters live in its own address.
   const { protectedReportHtml } = await import("../rules-panel/server/report-viewer.mjs");
   const panel = await openHalfLoaded(browser, Buffer.from(protectedReportHtml(Buffer.from(html))).toString(), "?runId=1#view=automatic");
-  assert.equal(await resultsVisible(panel.page), false);
+  await panel.page.waitForFunction(() => document.querySelectorAll(".scenario").length === 7);
+  assert.equal(await panel.page.locator(".offer-view-all").count(), 0);
   await panel.finish();
   assert.match(panel.page.url(), /\?runId=1#view=automatic$/);
   assert.equal(await panel.page.locator(".offer-view-all").count(), 0);
@@ -221,7 +283,7 @@ async function run() {
   const reportPath = path.join(tempDir, "report.html");
   const html = buildHtmlReport(buildFixture());
   assert.match(html, /<script type="application\/json" id="report-data">/);
-  assert.doesNotMatch(html, /technical-source|source_url/);
+  assert.doesNotMatch(html, /source_url/);
   const withoutMm = buildFixture();
   for (const views of Object.values(withoutMm.scenarios[0].offer_views_by_location)) {
     Object.assign(views.automatic, { mm_cars_rental: null, mm_provider_rank: null, cheaper_offer_count: null });

@@ -15,7 +15,8 @@ const plainCells = p => new RegExp(String.raw`<${p}c r="([A-Z]+)\d+"(?: s="\d+")
 const plain = new Map([['',plainCells('')],['x',plainCells('x:')]]);
 // `fast` (optional) may read ahead of the parser. It is called where a row start
 // or a cell end was just parsed, and returns where the parser should continue.
-function xml(bytes, handlers, fast) {
+// The price list check (server/baseline.mjs) reads through this loop as well.
+export function xml(bytes, handlers, fast) {
   if (!bytes) fail('Brak wymaganej części XLSX.');
   const parser=new SaxesParser({xmlns:true});
   parser.on('doctype',()=>fail('Niedozwolona deklaracja XML.'));

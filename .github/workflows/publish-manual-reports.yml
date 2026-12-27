@@ -117,7 +117,6 @@ jobs:
             latest-full/run-log.txt \
             latest-excel/rates-import-ready.xlsx \
             latest-excel/rates-updated.xlsx \
-            latest-excel/final-pricing-recommendations.json \
             latest-excel/excel-rate-update-summary.json \
             latest-excel/mm-rate-sanity-check.json \
             latest-excel/broker-markup-calibration.json \

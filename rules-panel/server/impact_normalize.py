@@ -68,6 +68,7 @@ def normalize(source, target):
             digest.update(chunk)
     metadata = {}
     decision_hashes = {}
+    slim_hashes = {}
     recommendation_hashes = {}
     seen = set()
     first = True
@@ -84,6 +85,7 @@ def normalize(source, target):
             if key in decision_hashes:
                 raise ValueError("Duplicate decision")
             decision_hashes[key] = fingerprint(item)
+            slim_hashes[key] = fingerprint({name: value for name, value in item.items() if name != "dom_repricing"})
             if not first:
                 output.write(",")
             json.dump(item, output, ensure_ascii=False, separators=(",", ":"))
@@ -93,7 +95,8 @@ def normalize(source, target):
             key = key_of(item)
             if key in recommendation_hashes:
                 raise ValueError("Duplicate recommendation")
-            recommendation_hashes[key] = fingerprint(item)
+            # Files published since 27.12.2026 keep the page evidence (dom_repricing) only in decisions[].
+            recommendation_hashes[key] = (fingerprint(item), "dom_repricing" in item)
 
         reader.expect("{")
         while reader.peek() != "}":
@@ -115,7 +118,8 @@ def normalize(source, target):
         reader.expect("}")
         if reader.peek() or not {"decisions", "recommendations"} <= seen:
             raise ValueError("Incomplete JSON document")
-        if any(decision_hashes.get(key) != value for key, value in recommendation_hashes.items()):
+        if any((decision_hashes if with_evidence else slim_hashes).get(key) != value
+               for key, (value, with_evidence) in recommendation_hashes.items()):
             raise ValueError("Inconsistent recommendations")
         metadata["recommendationKeys"] = list(recommendation_hashes)
         metadata["normalization"] = {"originalSha256": digest.hexdigest(), "originalBytes": source.stat().st_size,

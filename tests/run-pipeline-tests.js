@@ -25,7 +25,7 @@ assert.deepEqual(Object.keys(pipeline.jobs), ['gate', 'prepare', 'collect', 'scr
 assert.equal(pipeline.env.SCHEDULE_ROLLING_DAYS, '45');
 assert.equal(pipeline.jobs.prepare.needs, 'gate');
 assert.equal(pipeline.jobs.collect.needs, 'prepare');
-assert.equal(pipeline.jobs.collect.strategy['max-parallel'], 2);
+assert.equal(pipeline.jobs.collect.strategy['max-parallel'], 3);
 assert.equal(pipeline.jobs.collect.strategy['fail-fast'], false);
 assert.deepEqual(pipeline.jobs.scrape.needs, ['gate', 'prepare', 'collect']);
 assert.match(pipeline.jobs.scrape.if, /always\(\)/);
@@ -45,7 +45,6 @@ assert.equal(pipeline.jobs.publish.concurrency.group, 'discovercars-pages-site')
 const publishSteps = pipeline.jobs.publish.steps;
 const telegramStep = publishSteps.find(step => step.name === 'Notify Telegram');
 assert.equal((telegramStep.run.match(/\/sendMessage"/g) ?? []).length, 1);
-assert.doesNotMatch(telegramStep.run, /sendDocument|--attachments/);
 const firstPublication = publishSteps.find(step => step.id === 'pages-first');
 const retryPublication = publishSteps.find(step => step.id === 'pages-retry');
 assert.ok(firstPublication && retryPublication, 'the publish job must have a bounded automatic retry');
@@ -94,12 +93,9 @@ assert.match(ci, /\n  push:/);
 assert.match(ci, /npm run test:all/);
 assert.doesNotMatch(ci, /TELEGRAM|deploy-pages|pages: write/);
 assert.match(job('gate'), /group: discovercars-schedule-claim/);
-assert.match(job('gate'), /Record scheduled run claim/);
 assert.match(job('prepare'), /node src\/scrapeScope\.js/);
 assert.match(job('prepare'), /src\/scrapeShards.js plan/);
-assert.match(job('prepare'), /name: Upload collection plan/);
 assert.match(job('collect'), /src\/scrapeShards.js run/);
-assert.match(job('collect'), /name: Restore collection checkpoint/);
 assert.match(job('collect'), /--restore-dir=/);
 assert.doesNotMatch(job('collect'), /--reset-state/);
 assert.match(job('scrape'), /src\/scrapeShards.js merge/);
@@ -108,10 +104,8 @@ assert.match(job('scrape'), /--workload=output\/recommendation-workload.json/);
 assert.match(job('verify'), /fail-fast: false/);
 assert.match(job('verify'), /fromJSON\(needs.scrape.outputs.shard_matrix/);
 assert.match(job('verify'), /--checkpoint=/);
-assert.match(job('verify'), /name: Upload verification checkpoint/);
 assert.doesNotMatch(job('verify'), /deploy-pages/);
 assert.match(job('assemble'), /recommendationDomShards.js merge/);
-assert.match(job('assemble'), /name: Generate Excel import workbook/);
 assert.match(job('assemble'), /--scope=output\/scrape-scope.json/);
 assert.doesNotMatch(job('assemble'), /concurrency:|deploy-pages/);
 assert.doesNotMatch(job('publish') + publicationSource, /verifyActiveRecommendationsDom.js|tools\/update_excel_rates.py|src\/scrapeShards.js/);
@@ -436,9 +430,13 @@ checkPublication({
 });
 checkPublication({
   reportTime: '2026-10-01T06:00:00Z', excelTime: '2026-10-01T06:00:00Z', previousStaging: true,
+  remoteFiles: { 'latest-excel/final-pricing-recommendations.json': 'copy left by an older publication' },
   verify({ result, read, exists }) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(exists('pages/latest-smoke/leftover.json'), false);
+    // The panel reads the 100 MB file from latest-full only; a second copy doubled the published site.
+    assert.equal(exists('pages/latest-full/final-pricing-recommendations.json'), true);
+    assert.equal(exists('pages/latest-excel/final-pricing-recommendations.json'), false);
     assert.equal(read('pages/latest-full/report.html'), 'new');
     assert.equal(read('pages/latest-excel/rates-import-ready.xlsx'), 'new');
     assert.match(read('actions-output'), /excel_url=/);

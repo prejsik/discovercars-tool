@@ -1,3 +1,4 @@
+// GOOD TEST: caught mistakes in our code during local work (12.2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

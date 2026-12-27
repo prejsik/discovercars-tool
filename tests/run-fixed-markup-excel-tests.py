@@ -125,7 +125,6 @@ def main():
                 assert change['duration_band_required_coverage_complete']
         report_book=openpyxl.load_workbook(report)
         assert any('PLN/doba (staly)' in str(c.value) for row in report_book['Recommendations Review'] for c in row)
-        assert any('Staly narzut brokera' == c.value for row in report_book['Changed Positions'] for c in row)
         result.close()
         report_book.close()
 

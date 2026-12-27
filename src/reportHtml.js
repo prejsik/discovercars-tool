@@ -692,7 +692,7 @@ function buildHtmlReport(payload, options = {}) {
     .quality-success { border-color: #a9d3bb; background: #e8f5ee; color: #17633c; }
     .quality-failure { border-color: #e2a39c; background: #fdeeec; color: #8a1f17; }
 
-    body[data-pending-view] :is(.summary, #report-results) { visibility:hidden; }
+    body[data-pending-view] .summary, body[data-pending-view="all"] #report-results { visibility:hidden; }
     .scenario-heading th { text-align:left; background:#f1f2f2; padding:6px; border-top:1px solid var(--line); }
     .scenario:first-of-type .scenario-heading th { border-top:0; }
     .scenario-heading h2 { display:flex; align-items:baseline; gap:10px; margin:0; font-size:13px; font-weight:400; color:var(--muted); }
@@ -961,7 +961,7 @@ function buildHtmlReport(payload, options = {}) {
     document.getElementById("legend").open = !matchMedia("(max-width: ${COMPACT_LAYOUT_MAX_WIDTH}px)").matches;
     document.getElementById("report-filters").hidden = !document.getElementById("legend").open;
     if (location.search) {
-      document.body.dataset.pendingView = "";
+      document.body.dataset.pendingView = "all";
       document.getElementById("results-status").textContent = "";
     }
   </script>
@@ -972,8 +972,61 @@ function buildHtmlReport(payload, options = {}) {
   <script>
     ${REPORT_VIEW_SOURCE}
 
-    // This script stands before the data, so the controls respond while the data still loads.
-    let reportData = null;
+    // This script stands before the data. While the data still loads, filters answer from the
+    // scenarios that have already arrived; counts wait for the whole report.
+    const scenarios = [];
+    let reportComplete = false;
+    let started = false;
+    let unreadText = "";
+    let readNode = null;
+    let readLength = 0;
+
+    // The data is {"locations":[...],"scenarios":[{"date":"...",...},{"date":"...",...}]}, in the order of the tables.
+    // Reads the scenarios that arrived since the last call; "last" reads the rest and fails when the file was cut.
+    function readArrivedScenarios(last = false) {
+      if (last && !scenarios.length) {
+        started = true;
+        unreadText = "";
+        readNode = null;
+        for (const scenario of JSON.parse(document.getElementById("report-data").textContent).scenarios) {
+          scenarios.push(scenario);
+        }
+        return true;
+      }
+      let added = false;
+      let node = readNode || document.getElementById("report-data")?.firstChild;
+      for (; node; node = node.nextSibling) {
+        if (node !== readNode) readLength = 0;
+        if (node.length > readLength) {
+          unreadText += node.substringData(readLength, node.length - readLength);
+          added = true;
+        }
+        readNode = node;
+        readLength = node.length;
+      }
+      if (!added && !last) return false;
+      if (!started) {
+        const start = unreadText.indexOf('"scenarios":[');
+        if (start < 0) return false;
+        unreadText = unreadText.slice(start + 13);
+        started = true;
+      }
+      const end = last ? unreadText.length : unreadText.lastIndexOf('},{"date":"') + 1;
+      if (!end) return false;
+      let arrived;
+      try {
+        arrived = JSON.parse('{"scenarios":[' + unreadText.slice(0, end) + (last ? "" : "]}")).scenarios;
+      } catch (error) {
+        if (last) throw error;
+        // These characters stood inside a scenario. A later cut, or the end of the file, includes it whole.
+        return false;
+      }
+      unreadText = last ? "" : unreadText.slice(end + 1);
+      if (last) readNode = null;
+      for (const scenario of arrived) scenarios.push(scenario);
+      return true;
+    }
+
     const transmissionControl = document.getElementById("filter-transmission");
     const locationTypeControl = document.getElementById("filter-location-type");
     const dateFromControl = document.getElementById("filter-date-from");
@@ -1007,8 +1060,13 @@ function buildHtmlReport(payload, options = {}) {
     let matchingScenariosCache = [];
     let matchingRowsCache = 0;
     let renderedScenarioCount = 0;
-    let firstTablesUntouched = reportResults.childElementCount > 0;
-    if (firstTablesUntouched) headerObserver?.observe(reportResults.querySelector("thead"));
+    let rowsOfScenario = null;
+    let filteredScenarioCount = 0;
+    let missingCount = 0;
+    let highCount = 0;
+    let firstTables = reportResults.firstElementChild;
+    let firstTablesUntouched = Boolean(firstTables);
+    if (firstTablesUntouched) headerObserver?.observe(firstTables.tHead);
     let feedbackTimer;
 
     function activeFilterSuffix() {
@@ -1091,6 +1149,12 @@ function buildHtmlReport(payload, options = {}) {
       dateFromControl.max = dateToControl.value || reportMaxDate;
     }
 
+    function clearTables() {
+      const head = reportResults.querySelector("thead");
+      if (head) headerObserver?.unobserve(head);
+      reportResults.replaceChildren();
+    }
+
     function renderScenarioPage(append = false) {
       const shownSections = Math.min(visibleScenarioLimit, matchingScenariosCache.length);
       const startIndex = append ? renderedScenarioCount : 0;
@@ -1098,28 +1162,32 @@ function buildHtmlReport(payload, options = {}) {
         .slice(startIndex, shownSections)
         .map((item) => buildScenarioBody(item, transmissionControl.value))
         .join("");
-      if (append) {
+      if (append && startIndex) {
         reportResults.querySelector("table").insertAdjacentHTML("beforeend", html);
       } else if (!firstTablesUntouched || !isDefaultView()) {
-        const previousHead = reportResults.querySelector("thead");
-        if (previousHead) headerObserver?.unobserve(previousHead);
+        clearTables();
         reportResults.innerHTML = html ? tableHeader + html + "</table>" : "";
         if (html) headerObserver?.observe(reportResults.querySelector("thead"));
       }
       firstTablesUntouched = false;
       renderedScenarioCount = shownSections;
-      emptyState.hidden = matchingScenariosCache.length > 0;
+      const loading = !reportComplete && dateError.hidden;
+      emptyState.hidden = loading || matchingScenariosCache.length > 0;
       document.getElementById("empty-message").textContent = dateError.hidden
         ? "Brak wyników dla wybranych filtrów."
         : "Nie można wyświetlić wyników dla nieprawidłowego zakresu dat.";
       loadMoreControl.hidden = shownSections >= matchingScenariosCache.length;
-      loadMoreControl.textContent = "Pokaż kolejne " + Math.min(
+      loadMoreControl.textContent = loading ? "Pokaż kolejne" : "Pokaż kolejne " + Math.min(
         scenarioPageSize,
         matchingScenariosCache.length - shownSections
       );
-      resultsStatus.textContent = matchingScenariosCache.length
+      const status = loading
+        ? (shownSections ? "Pierwsze wyniki" : "Szukam wyników") + " · raport się wczytuje"
+        : matchingScenariosCache.length
         ? "Scenariusze: " + shownSections + "/" + matchingScenariosCache.length + " · pasujące wiersze: " + matchingRowsCache
         : dateError.hidden ? "Brak pasujących scenariuszy" : "Nieprawidłowy zakres dat";
+      // Screen readers announce every write to this line.
+      if (resultsStatus.textContent !== status) resultsStatus.textContent = status;
     }
 
     function validateDates() {
@@ -1158,26 +1226,20 @@ function buildHtmlReport(payload, options = {}) {
       const selectedStates = selectedValues(multiControls[2]);
       const selectedTop1States = selectedValues(multiControls[3]);
       multiControls.forEach(updateMultiSummary);
-      document.body.toggleAttribute("data-pending-view", !reportData && !isDefaultView());
-      if (!reportData) {
-        resultsStatus.textContent = isDefaultView() ? ${JSON.stringify(defaultStatus)}
-          : "Filtry zadziałają, gdy raport wczyta się do końca.";
-        updateCompactFilterToggle(toolbar.hidden);
-        updateShareableUrl();
+      updateCompactFilterToggle(toolbar.hidden);
+      updateShareableUrl();
+      if (!reportComplete && isDefaultView()) {
+        showFirstTables();
         return;
       }
 
-      const matchingScenarios = [];
-      let matchingRows = 0;
-      let missingCount = 0;
-      let highCount = 0;
-      for (const scenario of reportData.scenarios) {
+      rowsOfScenario = (scenario) => {
         const scenarioMatch = datesValid && (!dateFrom || scenario.date >= dateFrom)
           && (!dateTo || scenario.date <= dateTo)
           && (!selectedDurations.size || selectedDurations.has(scenario.duration));
-        if (!scenarioMatch) continue;
+        if (!scenarioMatch) return [];
 
-        const rows = scenario.rows.filter((row) => {
+        return scenario.rows.filter((row) => {
           const view = offerView === "all" ? row[3] : row[2];
           const mmState = view[15];
           const top1State = view[16] ? "high" : "normal";
@@ -1187,9 +1249,42 @@ function buildHtmlReport(payload, options = {}) {
           const stateMatch = !selectedStates.size || selectedStates.has(mmState);
           return locationTypeMatch && locationMatch && stateMatch && top1Match;
         });
+      };
+      matchingScenariosCache = [];
+      matchingRowsCache = 0;
+      filteredScenarioCount = 0;
+      missingCount = 0;
+      highCount = 0;
+      if (!reportComplete) readArrivedScenarios();
+      showMatches(false);
+    }
+
+    // The view the file opens with, with its counts: shown again when filters are cleared before the data arrives.
+    function showFirstTables() {
+      rowsOfScenario = null;
+      if (!firstTablesUntouched) {
+        clearTables();
+        if (firstTables) {
+          reportResults.append(firstTables);
+          headerObserver?.observe(firstTables.tHead);
+          firstTablesUntouched = true;
+        }
+      }
+      delete document.body.dataset.pendingView;
+      emptyState.hidden = true;
+      loadMoreControl.hidden = true;
+      resultsStatus.textContent = ${JSON.stringify(defaultStatus)};
+    }
+
+    // Filters the scenarios not filtered yet. Later ones only add tables at the end.
+    function showMatches(append) {
+      const offerView = transmissionControl.value;
+      for (; filteredScenarioCount < scenarios.length; filteredScenarioCount += 1) {
+        const scenario = scenarios[filteredScenarioCount];
+        const rows = rowsOfScenario(scenario);
         if (rows.length > 0) {
-          matchingScenarios.push({ scenario, rows });
-          matchingRows += rows.length;
+          matchingScenariosCache.push({ scenario, rows });
+          matchingRowsCache += rows.length;
           rows.forEach((row) => {
             const view = offerView === "all" ? row[3] : row[2];
             missingCount += Number(view[15] === "missing");
@@ -1197,21 +1292,29 @@ function buildHtmlReport(payload, options = {}) {
           });
         }
       }
+      renderScenarioPage(append);
+      if (!reportComplete) {
+        document.body.dataset.pendingView = "counts";
+        return;
+      }
 
-      matchingScenariosCache = matchingScenarios;
-      matchingRowsCache = matchingRows;
+      delete document.body.dataset.pendingView;
+      const matchingScenarios = matchingScenariosCache.length;
       document.getElementById("summary-view").textContent = transmissionControl.selectedOptions[0].textContent
         + " · " + locationTypeControl.selectedOptions[0].textContent + activeFilterSuffix();
-      document.getElementById("summary-scenarios").textContent = matchingScenarios.length;
-      document.getElementById("summary-scenarios-label").textContent = polishPlural(matchingScenarios.length, "scenariusz", "scenariusze", "scenariuszy");
-      document.getElementById("summary-checks").textContent = matchingRows;
-      document.getElementById("summary-checks-label").textContent = polishPlural(matchingRows, "sprawdzenie", "sprawdzenia", "sprawdzeń") + " lokalizacji";
+      document.getElementById("summary-scenarios").textContent = matchingScenarios;
+      document.getElementById("summary-scenarios-label").textContent = polishPlural(matchingScenarios, "scenariusz", "scenariusze", "scenariuszy");
+      document.getElementById("summary-checks").textContent = matchingRowsCache;
+      document.getElementById("summary-checks-label").textContent = polishPlural(matchingRowsCache, "sprawdzenie", "sprawdzenia", "sprawdzeń") + " lokalizacji";
       document.getElementById("summary-missing").textContent = missingCount;
       document.getElementById("summary-high").textContent = highCount;
-      renderedScenarioCount = 0;
-      renderScenarioPage(false);
-      updateCompactFilterToggle(toolbar.hidden);
-      updateShareableUrl();
+    }
+
+    function readWhileLoading() {
+      if (reportComplete) return;
+      // Without a filter the first tables are enough, and the data is read once, at the end.
+      if (rowsOfScenario && readArrivedScenarios()) showMatches(true);
+      setTimeout(readWhileLoading, 300);
     }
 
     function resetDateBounds() {
@@ -1316,9 +1419,13 @@ function buildHtmlReport(payload, options = {}) {
     compactViewport.addEventListener("change", syncCompactLayout);
     restoreFiltersFromUrl();
     syncCompactLayout();
+    readWhileLoading();
     document.addEventListener("DOMContentLoaded", () => {
-      reportData = JSON.parse(document.getElementById("report-data").textContent);
-      applyFilters(false, true);
+      readArrivedScenarios(true);
+      reportComplete = true;
+      firstTables = null;
+      if (rowsOfScenario) showMatches(true);
+      else applyFilters(false, true);
     });
   </script>
   <script type="application/json" id="report-data">${serializeInlineJson(reportData)}</script>

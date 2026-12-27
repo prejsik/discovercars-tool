@@ -1,3 +1,4 @@
+// GOOD TEST: caught mistakes in our code during local work (12.2026).
 // Opening the panel against a fake GitHub: what may be reused, what must be read again and what may never be retried.
 import test from 'node:test';
 import assert from 'node:assert/strict';

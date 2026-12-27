@@ -70,26 +70,28 @@ test("plan partitions dates deterministically with exact scenario and location u
   assert.deepEqual(p, plan());
 });
 
-test("45-day interleaved runners both retain nearest dates for their final chunk", () => {
+test("45-day interleaved runners all retain nearest dates for their final chunk", () => {
   const fullScope = buildScrapeScope({ now: NOW, rollingDays: 45, durations: [2, 14], locations: ["Warsaw"] });
-  const p = api().buildPlan({ scope: fullScope, runId: "run-123", shardCount: 2, now: NOW });
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates.length), [23, 22]);
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates[0]), ["2026-10-02", "2026-10-03"]);
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates.at(-1)), ["2026-11-15", "2026-11-14"]);
+  const p = api().buildPlan({ scope: fullScope, runId: "run-123", shardCount: 3, now: NOW });
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates.length), [15, 15, 15]);
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates[0]).sort(), ["2026-10-02", "2026-10-03", "2026-10-04"]);
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates.at(-1)), ["2026-11-15", "2026-11-14", "2026-11-13"]);
   assert.deepEqual(p.shards.flatMap((shard) => shard.start_dates).sort(), fullScope.start_dates);
   assert.deepEqual(p.scope, fullScope);
 });
 
-test("two runners stay within eight global pages and immutable plan rejects tampering", () => {
-  const p = plan();
-  assert.equal(p.shards.length * p.options.chunkConcurrency * p.options.scenarioConcurrency * p.options.locationConcurrency, 8);
+test("three runners stay within twelve global pages and immutable plan rejects tampering", () => {
+  const p = api().buildPlan({ scope: scope(), runId: "run-123", shardCount: 3, now: NOW });
+  assert.equal(p.shards.length * p.options.chunkConcurrency * p.options.scenarioConcurrency * p.options.locationConcurrency, 12);
+  assert.equal(p.global_concurrency_budget, 12);
+  assert.equal(api().validatePlan(p, { runId: "run-123" }), p);
   assert.equal(p.options.maxActivePages, 4);
   for (const change of [(v) => { v.run_id = "other"; }, (v) => { v.scope.locations.push("Poznan"); },
     (v) => { v.options.maxActivePages = 20; }, (v) => { v.shards[1].start_dates = v.shards[0].start_dates; }]) {
     const bad = clone(p); change(bad); assert.throws(() => api().validatePlan(bad));
   }
   assert.throws(() => api().buildPlan({ scope: scope(), runId: "", shardCount: 2 }));
-  assert.throws(() => api().buildPlan({ scope: scope(), runId: "x", shardCount: 3 }));
+  assert.throws(() => api().buildPlan({ scope: scope(), runId: "x", shardCount: 4 }));
 });
 
 test("inherited run identity rejects a foreign collection plan", () => {

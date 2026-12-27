@@ -110,7 +110,7 @@ test("captures only requested Recommended first cards without changing price res
     currency: "PLN",
     headless: true,
     locations: ["Warsaw", "Gdansk", "Lodz", "Szczecin", "Gdynia", "Rzeszow", "Torun", "Bydgoszcz", "Olsztyn", "Poznan", "Krakow"],
-    locationConcurrency: 1,
+    locationConcurrency: 5,
     maxProvidersPerLocation: 2,
     pickupDate: "2026-11-10",
     dropoffDate: "2026-11-11",
@@ -216,7 +216,9 @@ test("captures only requested Recommended first cards without changing price res
   const output = await scraper.run();
 
   assert.deepEqual(apiCalls, ["Krakow"]);
-  assert.deepEqual(recommendationChecks, ["Warsaw", "Gdansk", "Lodz", "Szczecin", "Gdynia", "Rzeszow", "Torun", "Bydgoszcz", "Olsztyn", "Poznan"].map((location) => ({
+  // Five locations run at once, so only the set of calls is fixed, not their order.
+  recommendationChecks.sort((a, b) => a.location.localeCompare(b.location));
+  assert.deepEqual(recommendationChecks, ["Bydgoszcz", "Gdansk", "Gdynia", "Lodz", "Olsztyn", "Poznan", "Rzeszow", "Szczecin", "Torun", "Warsaw"].map((location) => ({
     location,
     priceOffers: [
       ["Price First", 70, "dom"],
