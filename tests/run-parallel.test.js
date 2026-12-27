@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 const YAML = require("yaml");
 const { expandScript, runAll, selectShard, slowestFirst } = require("./run-parallel.js");
+const { excelTestNeeded } = require("./excel-test-needed.js");
 const { scripts } = require("../package.json");
 
 test("nested scripts are expanded, node --test files are split and repeats run once", () => {
@@ -38,6 +39,16 @@ test("the CI machines together run every command exactly once", () => {
   for (const shard of ["0/3", "4/3", "3", "excel", "1/0", `1/${all.length + 1}`]) {
     assert.throws(() => selectShard(all, shard), /Invalid SHARD/, shard);
   }
+});
+
+test("the Excel test is skipped only when every changed file is unrelated to it", () => {
+  assert.equal(excelTestNeeded(["rules-panel/src/App.jsx", "src/reportHtml.js", "tests/run-pipeline-tests.js", "README.md"]), false);
+  for (const file of ["tools/update_excel_rates.py", "input/mm-cars-rental-rates-inclusive-fp.xlsx", "excel-rate-update.config.example.json",
+    "locations.config.json", "package.json", "tests/run-excel-rate-updater-tests.py", "tests/excel_test_fixtures.py",
+    ".github/workflows/discovercars-ci.yml", "new-folder/file.js", "input/README.md"]) {
+    assert.equal(excelTestNeeded(["src/reportHtml.js", file]), true, file);
+  }
+  assert.equal(excelTestNeeded([]), true, "an empty comparison runs the test");
 });
 
 test("a failing or missing command is reported and does not stop the others", async () => {
