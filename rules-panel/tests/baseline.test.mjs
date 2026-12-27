@@ -67,7 +67,7 @@ function layoutBook({p,row,none,date,text,shared}) {
       const open=`<${p}c r="${String.fromCharCode(65+index)}${number}"`;
       return value===''?open+none:typeof value==='string'?open+write(value):`${open}${value>46000?date:''}><${p}v>${value}</${p}v></${p}c>`;
     }).join('')}</${p}row>`).join('');
-  const sheet=`<${p}worksheet xmlns${p&&':x'}="urn:m" xmlns:x14ac="urn:a"><${p}sheetData>${rows}</${p}sheetData></${p}worksheet>`;
+  const sheet=`<${p}worksheet xmlns${p&&':x'}="urn:m"${row(5).includes('x14ac:')?' xmlns:x14ac="urn:a"':''}><${p}sheetData>${rows}</${p}sheetData></${p}worksheet>`;
   const extra={'xl/styles.xml':'<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>',...(shared?{'xl/sharedStrings.xml':`<sst>${strings.map(value=>`<si><t>${value}</t></si>`).join('')}</sst>`}:{})};
   return {sheet,verdict:async text=>{
     try{const {sha256,...summary}=await inspectBaseline(fixture(()=>text,extra),documents);return summary;}catch(error){return `${error.status}: ${error.message}`;}
@@ -99,6 +99,7 @@ for(const [name,layout] of Object.entries(layouts)) {
     await same(number('N6',''),/Brak dodatniej stawki w N6/);
     await same(number('G5','46311'),/Nieprawidlowa data w G5/);
     await same(number('G5','46311.5',' s="1"'),/Nieprawidlowa data w G5/);
+    await same(number('G6','46311'),/Nieprawidlowa data w G6/); // the same number is a date in G5, by its style
     await same(number('A6','99',' t="s"'),/Nieprawidlowy tekst w A6/);
     await same(number('A6','HACK',' t="str"'),/Nieznana klasa HACK w wierszu 6/);
     await same(number('D6','WA2',' t="str"'),/Nieznana lokalizacja WA2 w wierszu 6/);
@@ -110,9 +111,15 @@ for(const [name,layout] of Object.entries(layouts)) {
     const inner=address=>`<${p}row r="6"><${p}c r="${address}"><${p}v>1</${p}v></${p}c></${p}row>`;
     await same(edit(cellOf('N5'),`<${p}c r="N5">${inner('B6')}</${p}c>`));
     await same(edit(cellOf('A5'),`<${p}c r="A5"><${p}v>1${inner('B6')}2</${p}v></${p}c>`));
-    await same(edit(cellOf('A5'),`<${p}f>${cellOf('A5')}</${p}f>`));
-    await same(sheet.replace(`</${p}sheetData>`,`<constructor:row xmlns:constructor="urn:c" r="7"/>$&`));
-    await same(sheet.replace(`</${p}sheetData>`,`<q:rows xmlns:q="urn:q"><q:row r="7"><q:c r="A7"/></q:row></q:rows>$&`));
+    await same(edit(cellOf('A5'),`<${p}f>${cellOf('A5')}</${p}f>`),/^\[object/);
+    await same(edit(cellOf('N6'),`<${p}c r="N6"><${p}v>1<${p}row r="7"><${p}c r="B7"><${p}v></${p}v></${p}c></${p}row><${p}row r="8"/>2</${p}v></${p}c>`),/Brakuje klas/);
+    await same(sheet.replace(`</${p}sheetData>`,`<constructor:row xmlns:constructor="urn:c" r="7"/>$&`),/^\[object/);
+    await same(sheet.replace(`</${p}sheetData>`,`<q:rows xmlns:q="urn:q"><q:row r="7"><q:c r="A7"/></q:row></q:rows>$&`),/^\[object/);
+    // Rows that only look closed, and a prefix that nobody declared.
+    const cell=`<${p}c r="O6"><${p}v>1</${p}v></${p}c>`,step=`</${p}row><${p}row r="7">`;
+    await same(edit(cellOf('N6'),`$&<${p}is>${cell}${step}</${p}is>`),/uszkodzony/);
+    await same(sheet.replace(`</${p}sheetData>`,`<q:rows xmlns:q="urn:q"><q:row r="7"><${p}c r="A7"/></${p}row><${p}row r="8"></q:row></q:rows>$&`),/uszkodzony/);
+    if(name!=='Excel')await same(sheet.replace(/r="6"[^>]*/,'$& x14ac:dyDescent="0.25"'),/uszkodzony/);
   });
   test(`${name}: a damaged or unusual fragment at any place gives the strict parser's verdict`,async()=>{
     const from=sheet.indexOf(`<${p}c r="N5"`),to=sheet.indexOf(`<${p}c r="E6"`);
