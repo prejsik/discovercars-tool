@@ -652,3 +652,5 @@ Uwagi:
 
 - Lista lokalizacji pochodzi z profilu `daily` w `locations.config.json`.
 - Przerwany run moze wznowic prace z `output\state.json`.
+
+<!-- pomiar -->
