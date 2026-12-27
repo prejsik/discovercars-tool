@@ -34,7 +34,7 @@ test("the CI machines together run every command exactly once", () => {
   const shards = YAML.parse(workflow).jobs.test.strategy.matrix.shard;
   assert.deepEqual(shards, shards.map((_, index) => `${index + 1}/${shards.length}`), "the workflow starts every part");
   assert.deepEqual(shards.flatMap((shard) => selectShard(all, shard)).sort(), [...all].sort());
-  assert.deepEqual(selectShard(all, "1/3"), ["python tests/run-excel-rate-updater-tests.py baseline"], "the machine without a browser gets only the full tariff test");
+  assert.deepEqual(selectShard(all, "1/3"), ["python tests/run-excel-rate-updater-tests.py"], "the machine without a browser gets only the Excel test");
   assert.deepEqual(selectShard(all), slowestFirst(all));
   for (const shard of ["0/3", "4/3", "3", "excel", "1/0", `1/${all.length + 1}`]) {
     assert.throws(() => selectShard(all, shard), /Invalid SHARD/, shard);
