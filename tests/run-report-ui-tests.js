@@ -276,6 +276,48 @@ async function testFirstTables(browser) {
   await panel.page.selectOption("#filter-location-type", "all");
   assert.match(panel.page.url(), /\?runId=1#view=automatic&branches=all$/);
   await panel.close();
+
+  // Exact Polish daily-rate rounding (half-cent boundaries and >= 10 000 PLN/d NBSP grouping)
+  // and desktop content-visibility block layout with sticky scenario headers.
+  const roundingFixture = buildFixture();
+  roundingFixture.scenarios = [roundingFixture.scenarios[0]];
+  const loc0 = roundingFixture.locations[0];
+  roundingFixture.scenarios[0].offer_views_by_location[loc0].all = {
+    top_3: [
+      { provider_name: "HalfCentA", total_price: 686.31, currency: "PLN", rental_days: 2 },
+      { provider_name: "HalfCentB", total_price: 8645.13, currency: "PLN", rental_days: 2 },
+      { provider_name: "HugeRate", total_price: 24691.34, currency: "PLN", rental_days: 2 }
+    ],
+    mm_cars_rental: { provider_name: "MM Cars Rental", total_price: 20000, currency: "PLN", rental_days: 2 },
+    mm_provider_rank: 3,
+    cheaper_offer_count: 2
+  };
+  const roundingData = buildReportData(roundingFixture);
+  const roundingView = roundingData.scenarios[0].rows[0][3];
+  assert.equal(roundingView[2], "343,16 PLN/d");
+  assert.equal(roundingView[7], "4322,57 PLN/d");
+  assert.equal(roundingView[10], "12\u00a0345,67 PLN/d");
+  assert.equal(roundingView[11], "10\u00a0000,00 PLN/d");
+
+  const desktopPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await desktopPage.setContent(html);
+  const desktopChecks = await desktopPage.evaluate(() => {
+    const tbody = document.querySelector("#report-results tbody.scenario");
+    const heading = tbody.querySelector("tr.scenario-heading");
+    const tbodyStyle = getComputedStyle(tbody);
+    const headingStyle = getComputedStyle(heading);
+    return {
+      tbodyDisplay: tbodyStyle.display,
+      contentVisibility: tbodyStyle.contentVisibility,
+      headingPosition: headingStyle.position,
+      overflow: document.body.scrollWidth > window.innerWidth
+    };
+  });
+  assert.equal(desktopChecks.tbodyDisplay, "block");
+  assert.equal(desktopChecks.contentVisibility, "auto");
+  assert.equal(desktopChecks.headingPosition, "sticky");
+  assert.equal(desktopChecks.overflow, false);
+  await desktopPage.close();
 }
 
 async function run() {

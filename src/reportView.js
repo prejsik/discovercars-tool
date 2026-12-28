@@ -8,8 +8,17 @@ function polishPlural(value, one, few, many) {
   return lastDigit >= 2 && lastDigit <= 4 && !(lastTwoDigits >= 12 && lastTwoDigits <= 14) ? few : many;
 }
 
+const HTML_ESCAPE_RE = /[&<>"]/;
+const GAP_FORMATTER = new Intl.NumberFormat("pl-PL", {
+  signDisplay: "exceptZero",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+});
+
 function escapeHtml(value) {
-  return String(value ?? "")
+  const text = String(value ?? "");
+  if (!HTML_ESCAPE_RE.test(text)) return text;
+  return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -17,7 +26,8 @@ function escapeHtml(value) {
 }
 
 function statusTitleForClass(className) {
-  const classes = String(className || "").split(/\s+/);
+  if (!className) return "";
+  const classes = String(className).split(/\s+/);
   if (classes.includes("mm-top1-gap-30")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o co najmniej 30 PLN/d.";
   if (classes.includes("mm-top1-gap-20")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o 20-29,99 PLN/d.";
   if (classes.includes("mm-top1-gap")) return "MM Cars Rental jest Top1; kolejna firma jest droższa o 10-19,99 PLN/d.";
@@ -27,14 +37,18 @@ function statusTitleForClass(className) {
 }
 
 function viewSpan(mode, content, className = "", title = "") {
-  const classes = ["offer-view", "offer-view-" + mode, className].filter(Boolean).join(" ");
+  const classes = className
+    ? "offer-view offer-view-" + mode + " " + className
+    : "offer-view offer-view-" + mode;
   const resolvedTitle = title || statusTitleForClass(className);
   const safeContent = escapeHtml(content);
   const titleAttributes = resolvedTitle
     ? ' title="' + escapeHtml(resolvedTitle) + '" aria-label="' + safeContent + ". " + escapeHtml(resolvedTitle) + '"'
     : "";
   // Column headers already name the unit; other currencies stay visible.
-  const visibleContent = safeContent.replace(/ PLN\/d$/, '<span class="unit"> PLN/d</span>');
+  const visibleContent = safeContent.endsWith(" PLN/d")
+    ? safeContent.slice(0, -6) + '<span class="unit"> PLN/d</span>'
+    : safeContent;
   return '<span class="' + classes + '"' + titleAttributes + ">" + visibleContent + "</span>";
 }
 
@@ -44,25 +58,56 @@ function viewCell(mode, content, className = "", title = "", cellClass = "") {
     + "</td>";
 }
 
+function parsePlnGrosze(text) {
+  if (typeof text !== "string" || !text.endsWith(" PLN/d")) return null;
+  let value = 0;
+  let comma = -1;
+  const limit = text.length - 6;
+  for (let i = 0; i < limit; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      value = value * 10 + (code - 48);
+    } else if (code === 44 && comma < 0) {
+      comma = i;
+    } else if (code === 32 || code === 160 || code === 8239 || code === 9) {
+      continue;
+    } else {
+      return null;
+    }
+  }
+  return comma > 0 && limit - comma === 3 ? value : null;
+}
+
+function formatGapCents(gap) {
+  const abs = gap < 0 ? -gap : gap;
+  if (abs < 1000000) {
+    const whole = Math.floor(abs / 100);
+    const frac = abs % 100;
+    const sign = gap > 0 ? "+" : gap < 0 ? "-" : "";
+    return sign + whole + (frac < 10 ? ",0" : ",") + frac;
+  }
+  return GAP_FORMATTER.format(gap / 100);
+}
+
 // Compare the displayed daily PLN amounts in grosze. Other currencies
 // and missing quotes are not comparable. The embedded report stays unchanged.
 function gapCell(view) {
-  function grosze(text) {
-    const match = String(text).replace(/\s/g, "").match(/^(\d+),(\d{2})PLN\/d$/);
-    return match ? Number(match[1] + match[2]) : null;
-  }
-  const mm = grosze(view[11]);
+  const mm = parsePlnGrosze(view[11]);
+  if (!(mm > 0)) return '<td class="gap muted">—</td>';
   // buildReportView already marks MM in the class field after each name.
-  const others = [0,5,8]
-    .filter(name => view[name] && !view[name + 1])
-    .map(name => grosze(view[name + 2])).filter(value => value > 0);
-  if (!(mm > 0) || !others.length) return '<td class="gap muted">—</td>';
-  const gap = mm - Math.min(...others);
+  let cheapestOther = Infinity;
+  for (const name of [0, 5, 8]) {
+    if (!view[name] || view[name + 1]) continue;
+    const value = parsePlnGrosze(view[name + 2]);
+    if (value > 0 && value < cheapestOther) cheapestOther = value;
+  }
+  if (cheapestOther === Infinity) return '<td class="gap muted">—</td>';
+  const gap = mm - cheapestOther;
   // Same thresholds as the rules panel: +/-5 PLN stays neutral, stronger from 20 and 40 PLN.
-  const size = Math.abs(gap) <= 500 ? 0 : Math.abs(gap) < 2000 ? 1 : Math.abs(gap) < 4000 ? 2 : 3;
+  const absGap = gap < 0 ? -gap : gap;
+  const size = absGap <= 500 ? 0 : absGap < 2000 ? 1 : absGap < 4000 ? 2 : 3;
   const tone = size ? (gap > 0 ? "positive-gap" : "negative-gap") + " gap-" + size : "";
-  const value = (gap / 100).toLocaleString("pl-PL", {signDisplay:"exceptZero",minimumFractionDigits:2,maximumFractionDigits:2});
-  return '<td class="gap ' + tone + '"><span class="' + tone + '">' + value + '</span></td>';
+  return '<td class="gap ' + tone + '"><span class="' + tone + '">' + formatGapCents(gap) + '</span></td>';
 }
 
 function buildRow(row, index, mode) {
