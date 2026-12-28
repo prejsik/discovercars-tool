@@ -300,7 +300,14 @@ async function testFirstTables(browser) {
   assert.equal(roundingView[11], "10\u00a0000,00 PLN/d");
 
   const desktopPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await desktopPage.setContent(html);
+  const desktopPageErrors = [];
+  desktopPage.on("pageerror", (error) => desktopPageErrors.push(error.message));
+  await desktopPage.route("http://report.test/report.html*", (route) => route.fulfill({
+    status: 200,
+    contentType: "text/html; charset=utf-8",
+    body: html
+  }));
+  await desktopPage.goto("http://report.test/report.html");
   const desktopChecks = await desktopPage.evaluate(() => {
     const tbody = document.querySelector("#report-results tbody.scenario");
     const heading = tbody.querySelector("tr.scenario-heading");
@@ -317,6 +324,11 @@ async function testFirstTables(browser) {
   assert.equal(desktopChecks.contentVisibility, "auto");
   assert.equal(desktopChecks.headingPosition, "sticky");
   assert.equal(desktopChecks.overflow, false);
+  await desktopPage.selectOption("#filter-location-type", "all");
+  await desktopPage.selectOption(transmission, "automatic");
+  await desktopPage.evaluate(() => window.scrollTo(0, 320));
+  assert.equal(await desktopPage.evaluate(() => document.body.scrollWidth > window.innerWidth), false);
+  assert.deepEqual(desktopPageErrors, []);
   await desktopPage.close();
 }
 
