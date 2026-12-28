@@ -79,11 +79,22 @@ function resolveLocationTypeFloorPlnDay(kind, rentalDays, pricingRules, group) {
 
 const SCOPED_FLOOR_BANDS = [[1, 1], [2, 2], [3, 4], [5, 7], [8, 20], [21, 35]];
 const SCOPED_FLOOR_KEYS = ['endDate', 'groups', 'maxDays', 'minDays', 'minimumRatePlnDay', 'overrideProtected', 'startDate', 'zones'];
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 function realDate(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000')
-    && Number.isFinite(Date.parse(`${value}T00:00:00Z`))
-    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  if (typeof value !== 'string' || value.length !== 10) return false;
+  const match = ISO_DATE_RE.exec(value);
+  if (!match) return false;
+  const year = +match[1];
+  if (year === 0) return false;
+  const month = +match[2];
+  if (month < 1 || month > 12) return false;
+  const day = +match[3];
+  if (day < 1) return false;
+  const maxDay = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)
+    ? 29 : DAYS_IN_MONTH[month];
+  return day <= maxDay;
 }
 
 function validateMandatoryScopedFloorsPlnDay(floors, known = {}) {
@@ -136,6 +147,100 @@ function prepareMandatoryScopedFloors(pricingRules, registry) {
   return excel;
 }
 
+function compileMandatoryZoneFloors(pricingRules) {
+  const floors = pricingRules?.mandatoryZoneFloorsPlnDay;
+  if (!floors) return null;
+  const zoneFloorsByZone = new Map();
+  for (const [zone, bands] of Object.entries(floors)) {
+    const table = new Float64Array(36);
+    for (const band of bands) {
+      for (let d = band.minDays; d <= band.maxDays; d++) table[d] = band.minimumRatePlnDay;
+    }
+    zoneFloorsByZone.set(zone, table);
+  }
+  return zoneFloorsByZone;
+}
+
+function compileMandatoryScopedFloors(pricingRules) {
+  const floors = pricingRules?.mandatoryScopedFloorsPlnDay;
+  validateMandatoryScopedFloorsPlnDay(floors);
+  if (!floors?.length) return null;
+  const protectedPeriods = pricingRules.excelPolicy?.protected_rate_periods;
+  validateScopedFloorProtection(protectedPeriods);
+  const byZoneGroup = new Map();
+  for (const rule of floors) {
+    for (const zone of rule.zones) {
+      let byGroup = byZoneGroup.get(zone);
+      if (!byGroup) {
+        byGroup = new Map();
+        byZoneGroup.set(zone, byGroup);
+      }
+      for (const group of rule.groups) {
+        let list = byGroup.get(group);
+        if (!list) {
+          list = [];
+          byGroup.set(group, list);
+        }
+        list.push(rule);
+      }
+    }
+  }
+  const omittedByZone = new Map();
+  for (const [zone, groups] of Object.entries(pricingRules.excelPolicy?.omitted_group_zones || {})) {
+    omittedByZone.set(zone, new Set(groups));
+  }
+  return { byZoneGroup, omittedByZone, protectedPeriods };
+}
+
+function resolveCompiledScopedFloorPlnDay(compiled, zone, rentalDays, group, pickupDate, protectedDate) {
+  if (!compiled) return 0;
+  const omitted = compiled.omittedByZone.get(zone);
+  if (omitted && omitted.has(group)) return 0;
+  const byGroup = compiled.byZoneGroup.get(zone);
+  if (!byGroup) return 0;
+  const rules = byGroup.get(group);
+  if (!rules) return 0;
+  let max = 0;
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    if (rule.minDays <= rentalDays && rentalDays <= rule.maxDays
+      && rule.startDate <= pickupDate && pickupDate <= rule.endDate
+      && (!protectedDate || rule.overrideProtected === true)) {
+      if (rule.minimumRatePlnDay > max) max = rule.minimumRatePlnDay;
+    }
+  }
+  return max;
+}
+
+function resolveCompiledGroupFloorPlnDay(group, rentalDays, pricingRules, pickupDate, protectedDate) {
+  const floors = pricingRules.mandatoryGroupFloorsPlnDay;
+  if (!floors) return 0;
+  let max = 0;
+  const gBands = floors[group];
+  if (gBands) {
+    for (let i = 0; i < gBands.length; i++) {
+      const band = gBands[i];
+      if (band.minDays <= rentalDays && rentalDays <= band.maxDays
+        && (!band.start_date || (band.start_date <= pickupDate && pickupDate <= band.end_date))
+        && (!protectedDate || band.override_protected_dates === true)) {
+        if (band.minimumRatePlnDay > max) max = band.minimumRatePlnDay;
+      }
+    }
+  }
+  const wildBands = floors['*'];
+  if (wildBands) {
+    for (let i = 0; i < wildBands.length; i++) {
+      const band = wildBands[i];
+      if (band.minDays <= rentalDays && rentalDays <= band.maxDays
+        && (!band.start_date || (band.start_date <= pickupDate && pickupDate <= band.end_date))
+        && (!protectedDate || band.override_protected_dates === true)) {
+        if (band.minimumRatePlnDay > max) max = band.minimumRatePlnDay;
+      }
+    }
+  }
+  return max;
+}
+
 function resolveMandatoryScopedFloorPlnDay(zone, rentalDays, pricingRules, group, pickupDate, protectedPeriods) {
   const floors = pricingRules.mandatoryScopedFloorsPlnDay;
   validateMandatoryScopedFloorsPlnDay(floors);
@@ -179,8 +284,13 @@ function loadPricingRules(configPath = process.env.PRICING_RULES_CONFIG) {
 
 module.exports = {
   DEFAULT_PRICING_RULES,
+  compileMandatoryScopedFloors,
+  compileMandatoryZoneFloors,
   loadPricingRules,
   prepareMandatoryScopedFloors,
+  realDate,
+  resolveCompiledGroupFloorPlnDay,
+  resolveCompiledScopedFloorPlnDay,
   resolveLocationTypeFloorPlnDay,
   resolveMandatoryScopedFloorPlnDay,
   resolveMandatoryGroupFloorPlnDay,

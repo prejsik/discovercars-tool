@@ -2,11 +2,14 @@ const fs = require("fs");
 const path = require("path");
 const {
   mergeBrokerMarkupCalibration,
+  prepareBrokerMarkupCalibration,
   resolveBrokerMarkupCalibration,
   siteToImportRate, importToSiteRate, fixedMarkupFields
 } = require("./brokerMarkupCalibration");
 const {
-  DEFAULT_PRICING_RULES, resolveMandatoryZoneFloorPlnDay, validateMandatoryZoneFloorsPlnDay,
+  DEFAULT_PRICING_RULES, compileMandatoryScopedFloors, compileMandatoryZoneFloors, realDate,
+  resolveCompiledGroupFloorPlnDay, resolveCompiledScopedFloorPlnDay,
+  resolveMandatoryZoneFloorPlnDay, validateMandatoryZoneFloorsPlnDay,
   resolveLocationTypeFloorPlnDay, validateLocationTypeFloorsPlnDay,
   resolveMandatoryScopedFloorPlnDay, validateMandatoryScopedFloorsPlnDay, prepareMandatoryScopedFloors,
   resolveMandatoryGroupFloorPlnDay
@@ -54,9 +57,10 @@ function normalizeScenarios(payload) {
 
 function pickupDay(value) {
   const date = String(value || '').slice(0, 10);
-  const timestamp = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date
-    ? timestamp / 86400000 : null;
+  if (!realDate(date)) return null;
+  const y = +date.slice(0, 4);
+  if (y < 100) return Date.parse(`${date}T00:00:00Z`) / 86400000;
+  return Date.UTC(y, +date.slice(5, 7) - 1, +date.slice(8, 10)) / 86400000;
 }
 
 function isRecommendedDateInScope(date, options) {
@@ -313,8 +317,8 @@ function listScenarioLocations(rootPayload, scenario) {
   return Object.keys(scenario?.top_3_plus_mm_by_location || {}).sort((a, b) => a.localeCompare(b));
 }
 
-function buildNoopRecommendation(base, reason, options, siteCapRate = null, dataQualityStatus = "ok") {
-  const calibration = resolveBrokerMarkupCalibration(base, options.brokerMarkupCalibration);
+function buildNoopRecommendation(base, reason, options, siteCapRate = null, dataQualityStatus = "ok", preparedCalibration = null) {
+  const calibration = resolveBrokerMarkupCalibration(base, preparedCalibration || options.brokerMarkupCalibration);
   if (dataQualityStatus === 'floor_blocks_top3' && base.markup_evidence && base.markup_evidence.status !== 'supported') {
     dataQualityStatus = 'markup_needs_review';
     reason = 'Historyczny narzut blokuje cel rankingowy, ale nie zostal potwierdzony dla aktualnej klasy i taryfy. Zachowaj stawke bazowa i zweryfikuj przelicznik.';
@@ -354,14 +358,14 @@ function buildNoopRecommendation(base, reason, options, siteCapRate = null, data
   };
 }
 
-function buildActiveRecommendation({ base, options, action, recommendationType, targetRank, reason, benchmarkOffer, siteTarget }) {
+function buildActiveRecommendation({ base, options, action, recommendationType, targetRank, reason, benchmarkOffer, siteTarget, preparedCalibration = null }) {
   const benchmarkRate = toDailyRate(benchmarkOffer);
-  const calibration = resolveBrokerMarkupCalibration(base, options.brokerMarkupCalibration);
+  const calibration = resolveBrokerMarkupCalibration(base, preparedCalibration || options.brokerMarkupCalibration);
   const suggestedImportRate = roundRate(siteToImportRate(siteTarget, calibration), options);
   if (base.mandatory_minimum_rate_pln_day > 0 && suggestedImportRate < base.mandatory_minimum_rate_pln_day) {
     return buildNoopRecommendation(base,
       "Cel rankingowy jest ponizej obowiazkowego minimum strefy po przeliczeniu narzutu brokera; brak osiagalnego celu.",
-      options, null, "mandatory_floor_blocks_target");
+      options, null, "mandatory_floor_blocks_target", preparedCalibration);
   }
   const predictedSiteRate = Number(importToSiteRate(suggestedImportRate, calibration).toFixed(2));
   const mmRate = base.mm_rate_pln_day == null ? null : Number(base.mm_rate_pln_day);
@@ -406,7 +410,7 @@ function priceTop1Target(competitor, minimumImport, calibration, options) {
   return roundRate(siteToImportRate(target, calibration), options) >= minimumImport ? target : null;
 }
 
-function buildRecommendationForLocation({ rootPayload, scenario, location, options, locationZones, zoneKinds, top1SignalIndex, markupEvidence }) {
+function buildRecommendationForLocation({ rootPayload, scenario, location, options, locationZones, zoneKinds, top1SignalIndex, markupEvidence, prepared }) {
   const priorityRule = (options.priorityTop1Rules || []).find((rule) =>
     (rule.locations.includes("*") || rule.locations.includes(location))
     && scenario.start_date >= rule.startDate && scenario.start_date <= rule.endDate
@@ -430,21 +434,63 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
   const top3Rate = toDailyRate(top3);
   const top1Signal = top1SignalIndex?.get(buildObservationKey(scenario, location)) || null;
   const sourceValidation = scenario?.source_validation_by_location?.[location] || { status: "api_unverified", reasons: [] };
-  const locationTypeMinimum = Math.max(0, ...(locationZones?.[location] || [location]).map((zone) =>
-    resolveLocationTypeFloorPlnDay(zoneKinds?.[zone], scenario.rental_days, options, scenario.group)
-  ));
-  const mandatoryMinimum = Math.max(locationTypeMinimum, ...(locationZones?.[location] || [location]).map((zone) => {
-    const rawPickup = scenario.pickup_date || scenario.start_date;
-    // Floors use the pickup's local calendar day, not its UTC date.
-    const pickup = typeof rawPickup === "string" && /^\d{4}-\d{2}-\d{2}T/.test(rawPickup)
-      && Number.isFinite(Date.parse(rawPickup)) ? rawPickup.slice(0, 10) : rawPickup;
-    const periods = options.excelPolicy?.protected_rate_periods;
-    const groups = options.bestAvailableRank && !scenario.group ? options.excelPolicy?.apply_groups || [] : [scenario.group];
-    const scoped = Math.max(0, ...groups.map(group => resolveMandatoryScopedFloorPlnDay(zone, scenario.rental_days, options, group, pickup, periods)));
+  const zones = locationZones?.[location] || [location];
+  let locationTypeMinimum = 0;
+  for (let zi = 0; zi < zones.length; zi++) {
+    const v = resolveLocationTypeFloorPlnDay(zoneKinds?.[zones[zi]], scenario.rental_days, options, scenario.group);
+    if (v > locationTypeMinimum) locationTypeMinimum = v;
+  }
+  const compiledScoped = prepared?.compiledScoped || null;
+  const zoneFloorsByZone = prepared?.zoneFloorsByZone || null;
+  const rawPickup = scenario.pickup_date || scenario.start_date;
+  // Floors use the pickup's local calendar day, not its UTC date.
+  const pickup = typeof rawPickup === "string" && /^\d{4}-\d{2}-\d{2}T/.test(rawPickup)
+    && Number.isFinite(Date.parse(rawPickup)) ? rawPickup.slice(0, 10) : rawPickup;
+  const periods = options.excelPolicy?.protected_rate_periods;
+  const groups = options.bestAvailableRank && !scenario.group ? options.excelPolicy?.apply_groups || [] : [scenario.group];
+  let protectedDate = false;
+  if (compiledScoped && zones.length && groups.length) {
+    if (!realDate(pickup)) throw new Error('mandatoryScopedFloorsPlnDay requires a valid pickup date.');
+    if (periods) {
+      for (let pi = 0; pi < periods.length; pi++) {
+        if (periods[pi].start_date <= pickup && pickup <= periods[pi].end_date) {
+          protectedDate = true;
+          break;
+        }
+      }
+    }
+  }
+  const rentalDaysNum = Number(scenario.rental_days);
+  const intDaysInRange = Number.isInteger(rentalDaysNum) && rentalDaysNum >= 1 && rentalDaysNum <= 35;
+  let mandatoryMinimum = locationTypeMinimum;
+  for (let zi = 0; zi < zones.length; zi++) {
+    const zone = zones[zi];
+    let scoped = 0;
+    if (compiledScoped) {
+      for (let gi = 0; gi < groups.length; gi++) {
+        const v = resolveCompiledScopedFloorPlnDay(compiledScoped, zone, scenario.rental_days, groups[gi], pickup, protectedDate);
+        if (v > scoped) scoped = v;
+      }
+    } else if (options.mandatoryScopedFloorsPlnDay?.length) {
+      for (let gi = 0; gi < groups.length; gi++) {
+        const v = resolveMandatoryScopedFloorPlnDay(zone, scenario.rental_days, options, groups[gi], pickup, periods);
+        if (v > scoped) scoped = v;
+      }
+    }
     // Keep the legacy recommendation path unchanged outside the new matrix scope.
-    const group = scoped > 0 ? resolveMandatoryGroupFloorPlnDay(scenario.group, scenario.rental_days, options, pickup, periods) : 0;
-    return Math.max(resolveMandatoryZoneFloorPlnDay(zone, scenario.rental_days, options), scoped, group);
-  }));
+    const groupFloor = scoped > 0
+      ? (compiledScoped
+        ? resolveCompiledGroupFloorPlnDay(scenario.group, scenario.rental_days, options, pickup, protectedDate)
+        : resolveMandatoryGroupFloorPlnDay(scenario.group, scenario.rental_days, options, pickup, periods))
+      : 0;
+    const zoneTable = zoneFloorsByZone?.get(zone);
+    const zoneFloor = zoneTable && intDaysInRange
+      ? zoneTable[rentalDaysNum]
+      : resolveMandatoryZoneFloorPlnDay(zone, scenario.rental_days, options);
+    if (zoneFloor > mandatoryMinimum) mandatoryMinimum = zoneFloor;
+    if (scoped > mandatoryMinimum) mandatoryMinimum = scoped;
+    if (groupFloor > mandatoryMinimum) mandatoryMinimum = groupFloor;
+  }
 
   const base = {
     ...(mandatoryMinimum > 0 ? { mandatory_minimum_rate_pln_day: mandatoryMinimum } : {}),
@@ -478,9 +524,10 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       || rootPayload.run_id
       || null
   };
+  const preparedCalibration = prepared?.calibration || null;
   if (markupEvidence) {
     base.markup_evidence = { ...markupEvidence,
-      historical_multiplier: resolveBrokerMarkupCalibration({location, rental_days:base.rental_days}, options.brokerMarkupCalibration).multiplier };
+      historical_multiplier: resolveBrokerMarkupCalibration({location, rental_days:base.rental_days}, preparedCalibration || options.brokerMarkupCalibration).multiplier };
   }
 
   const maxRecommendationRentalDays = Number(options.maxRecommendationRentalDays);
@@ -494,12 +541,13 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       `Duration od ${maxRecommendationRentalDays + 1} dni nie podlega rekomendacjom ani zmianom stawek.`,
       options,
       mmRate,
-      "duration_excluded"
+      "duration_excluded",
+      preparedCalibration
     );
   }
 
   if (!top1 || top1Rate == null) {
-    return buildNoopRecommendation(base, "Brak dostepnej oferty top1.", options, null, "missing_top1");
+    return buildNoopRecommendation(base, "Brak dostepnej oferty top1.", options, null, "missing_top1", preparedCalibration);
   }
 
   const currencies = listOfferCurrencies([...topOffers, mmOffer]);
@@ -509,49 +557,50 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       `Rekomendacja zablokowana: oczekiwano jednej waluty PLN, otrzymano ${currencies.join(", ") || "brak waluty"}.`,
       options,
       null,
-      "invalid_currency"
+      "invalid_currency",
+      preparedCalibration
     );
   }
 
   if (hasMarkupConflict(base.markup_evidence)) {
     return buildNoopRecommendation(base,
       'Cena MM na stronie nie potwierdza zgodnosci klasy/taryfy z baza. Narzut wymaga wyjasnienia; zachowaj stawke bazowa.',
-      options, null, 'markup_needs_review');
+      options, null, 'markup_needs_review', preparedCalibration);
   }
 
   if (options.recommendedFallbackToMinimum) {
     const policy = options.excelPolicy;
     const date = String(scenario.start_date || scenario.pickup_date || '').slice(0, 10);
     if (!policy || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return buildNoopRecommendation(base, 'Brak konfiguracji ochrony cen.', options, null, 'missing_policy');
+      return buildNoopRecommendation(base, 'Brak konfiguracji ochrony cen.', options, null, 'missing_policy', preparedCalibration);
     }
     if (policy.protected_rate_periods?.some(period => period.start_date <= date && date <= period.end_date)) {
-      return buildNoopRecommendation(base, 'Chroniony termin: zachowaj stawke bazowa.', options, null, 'protected_date');
+      return buildNoopRecommendation(base, 'Chroniony termin: zachowaj stawke bazowa.', options, null, 'protected_date', preparedCalibration);
     }
     if (scenario.group && (!policy.apply_groups?.includes(scenario.group) || policy.excluded_groups?.includes(scenario.group))) {
-      return buildNoopRecommendation(base, 'Klasa nie jest dopuszczona do zmian rynkowych.', options, null, 'class_excluded');
+      return buildNoopRecommendation(base, 'Klasa nie jest dopuszczona do zmian rynkowych.', options, null, 'class_excluded', preparedCalibration);
     }
   }
 
   if (options.bestAvailableRank && (!mmOffer || mmRate == null)) {
-    return buildNoopRecommendation(base, "Nie znaleziono MM Cars Rental dla tego scenariusza/lokalizacji.", options, null, "missing_mm");
+    return buildNoopRecommendation(base, "Nie znaleziono MM Cars Rental dla tego scenariusza/lokalizacji.", options, null, "missing_mm", preparedCalibration);
   }
 
   if (priorityRule || options.bestAvailableRank) {
-    const calibration = resolveBrokerMarkupCalibration(base, options.brokerMarkupCalibration);
+    const calibration = resolveBrokerMarkupCalibration(base, preparedCalibration || options.brokerMarkupCalibration);
     const reserve = priorityRule ? priorityRule.premiumReservePlnDay || 0
-      : Math.max(0, ...Object.values(options.excelPolicy?.group_price_parity?.premium_adjustments_pln_day || {}));
+      : (prepared ? prepared.maxPremiumReserve : Math.max(0, ...Object.values(options.excelPolicy?.group_price_parity?.premium_adjustments_pln_day || {})));
     const minimumImport = Math.max(locationTypeMinimum || priorityRule?.minimumRatePlnDay || 0, mandatoryMinimum) + reserve;
     const competitors = topOffers.filter((offer) => !isMmCarsProvider(offer.provider_name));
     if (options.recommendedFallbackToMinimum) {
       const competitor = competitors[0];
       const rate = toDailyRate(competitor);
       if (!competitor || rate == null) {
-        return buildNoopRecommendation(base, 'Brak benchmarku konkurencji.', options, null, 'missing_top1_benchmark');
+        return buildNoopRecommendation(base, 'Brak benchmarku konkurencji.', options, null, 'missing_top1_benchmark', preparedCalibration);
       }
       const siteTarget = priceTop1Target(competitor, minimumImport, calibration, options);
       if (siteTarget != null) {
-        return buildActiveRecommendation({ base, options,
+        return buildActiveRecommendation({ base, options, preparedCalibration,
           action: siteTarget > mmRate ? 'increase' : 'decrease',
           recommendationType: mmRank === 1 ? 'force_top1_maintain' : 'force_top1_undercut',
           targetRank: 1, reason: 'Top1 cenowo w automatach przy obowiazujacym minimum.', benchmarkOffer: competitor, siteTarget });
@@ -559,10 +608,10 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       if (!isRecommendedDateInScope(scenario.start_date || scenario.pickup_date, options)) {
         return buildNoopRecommendation(base,
           'Top1 cenowo niemozliwe. Poza pierwszymi 20 dniami zakresu nie sprawdzamy Najpopularniejsze; zachowaj baze.',
-          options, null, 'popularity_outside_window');
+          options, null, 'popularity_outside_window', preparedCalibration);
       }
       if (mandatoryMinimum <= 0) {
-        return buildNoopRecommendation(base, 'Brak zatwierdzonego minimum.', options, null, 'missing_minimum');
+        return buildNoopRecommendation(base, 'Brak zatwierdzonego minimum.', options, null, 'missing_minimum', preparedCalibration);
       }
       const recommended = scenario.recommended_ranking_by_location?.[location];
       if (recommended) {
@@ -574,15 +623,15 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
           || typeof first?.provider_name !== 'string' || !first.provider_name.trim()
           || first.currency !== 'PLN' || first.transmission !== 'automatic'
           || !Number.isFinite(first.total_price) || first.total_price <= 0) {
-          return buildNoopRecommendation(base, 'Nie potwierdzono widoku Najpopularniejsze; zachowaj baze.', options, null, 'popularity_unavailable');
+          return buildNoopRecommendation(base, 'Nie potwierdzono widoku Najpopularniejsze; zachowaj baze.', options, null, 'popularity_unavailable', preparedCalibration);
         }
         // Any MM point leading the list keeps the baseline: the customer books MM either way, and going to the minimum would only undercut our own point.
         if (isMmCarsProvider(first.provider_name)) {
-          return { ...buildNoopRecommendation(base, 'MM jest Top1 w Najpopularniejsze; zachowaj stawke bazowa.', options, null, 'popular_top1_preserved'),
+          return { ...buildNoopRecommendation(base, 'MM jest Top1 w Najpopularniejsze; zachowaj stawke bazowa.', options, null, 'popular_top1_preserved', preparedCalibration),
             recommended_ranking: recommended };
         }
       }
-      const result = buildActiveRecommendation({ base, options,
+      const result = buildActiveRecommendation({ base, options, preparedCalibration,
         action: importToSiteRate(minimumImport, calibration) > mmRate ? 'increase' : 'decrease',
         recommendationType: 'minimum_fallback', targetRank: null,
         reason: 'Top1 cenowo niemozliwe i MM nie jest pierwsze w Najpopularniejsze: ustaw obowiazujace minimum, bez gwarancji rankingu.',
@@ -598,14 +647,14 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       const siteTarget = roundRate(rate - options.undercutBufferPlnDay, options);
       if (roundRate(siteToImportRate(siteTarget, calibration), options) < minimumImport) continue;
       const targetRank = index + 1;
-      return buildActiveRecommendation({base, options,
+      return buildActiveRecommendation({base, options, preparedCalibration,
         action: mmRate != null && siteTarget > mmRate ? "increase" : "decrease",
         recommendationType: targetRank === 1 ? (mmRank === 1 ? "force_top1_maintain" : "force_top1_undercut") : "priority_top3",
         targetRank,
         reason: `Najwyzsza osiagalna pozycja przy floor: top${targetRank}; cel 1 PLN ponizej konkurenta, bez limitu obnizki 10 PLN.`,
         benchmarkOffer: competitor, siteTarget});
     }
-    return buildNoopRecommendation(base, "Brak potwierdzonego celu w top3 przy wymaganym floor i narzucie brokera; zachowaj stawke bazowa.", options, null, "floor_blocks_top3");
+    return buildNoopRecommendation(base, "Brak potwierdzonego celu w top3 przy wymaganym floor i narzucie brokera; zachowaj stawke bazowa.", options, null, "floor_blocks_top3", preparedCalibration);
   }
 
   if (options.forceTop1) {
@@ -619,20 +668,22 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
           : "Brak dostepnego benchmarku pozwalajacego wyliczyc cel top1.",
         options,
         mmRate,
-        "missing_top1_benchmark"
+        "missing_top1_benchmark",
+        preparedCalibration
       );
     }
 
     const target = roundRate(benchmarkRate - options.undercutBufferPlnDay, options);
     const change = mmRate == null ? null : target - mmRate;
     if (!priorityRule && change != null && Math.abs(change) < options.minChangePlnDay) {
-      return buildNoopRecommendation(base, "MM Cars Rental jest juz w wymaganym przedziale top1.", options, target);
+      return buildNoopRecommendation(base, "MM Cars Rental jest juz w wymaganym przedziale top1.", options, target, "ok", preparedCalibration);
     }
 
     const alreadyTop1 = mmRank === 1;
     return buildActiveRecommendation({
       base,
       options,
+      preparedCalibration,
       action: change != null && change > 0 ? "increase" : "decrease",
       recommendationType: alreadyTop1 ? "force_top1_maintain" : "force_top1_undercut",
       targetRank: 1,
@@ -647,12 +698,12 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
   }
 
   if (!mmOffer || mmRate == null) {
-    return buildNoopRecommendation(base, "Nie znaleziono MM Cars Rental dla tego scenariusza/lokalizacji.", options, null, "missing_mm");
+    return buildNoopRecommendation(base, "Nie znaleziono MM Cars Rental dla tego scenariusza/lokalizacji.", options, null, "missing_mm", preparedCalibration);
   }
 
   if (mmRank === 1) {
     if (!top2 || top2Rate == null) {
-      return buildNoopRecommendation(base, "MM Cars Rental jest top1, ale oferta top2 nie jest dostepna.", options, mmRate, "missing_top2");
+      return buildNoopRecommendation(base, "MM Cars Rental jest top1, ale oferta top2 nie jest dostepna.", options, mmRate, "missing_top2", preparedCalibration);
     }
 
     const gap = top2Rate - mmRate;
@@ -661,19 +712,22 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
         base,
         `MM Cars Rental jest top1, ale roznica do top2 jest mniejsza niz ${options.top1GapThresholdPlnDay} PLN/dzien.`,
         options,
-        top2Rate - options.top1RaiseBufferPlnDay
+        top2Rate - options.top1RaiseBufferPlnDay,
+        "ok",
+        preparedCalibration
       );
     }
 
     const target = roundRate(top2Rate - options.top1RaiseBufferPlnDay, options);
     const change = target - mmRate;
     if (change < options.minChangePlnDay) {
-      return buildNoopRecommendation(base, "Wyliczona podwyzka jest ponizej minimalnego progu zmiany.", options, target);
+      return buildNoopRecommendation(base, "Wyliczona podwyzka jest ponizej minimalnego progu zmiany.", options, target, "ok", preparedCalibration);
     }
 
     return buildActiveRecommendation({
       base,
       options,
+      preparedCalibration,
       action: "increase",
       recommendationType: "top1_gap",
       targetRank: 1,
@@ -694,6 +748,7 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       return buildActiveRecommendation({
         base,
         options,
+        preparedCalibration,
         action: "decrease",
         recommendationType: "top1_undercut",
         targetRank: 1,
@@ -707,7 +762,9 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       base,
       `MM Cars Rental jest top2, ale przebicie top1 wymaga obnizki co najmniej ${options.top1UndercutThresholdPlnDay} PLN/dzien.`,
       options,
-      mmRate
+      mmRate,
+      "ok",
+      preparedCalibration
     );
   }
 
@@ -735,6 +792,7 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
       return buildActiveRecommendation({
         base,
         options,
+        preparedCalibration,
         action: "decrease",
         recommendationType: "top3_small_decrease",
         targetRank: smallDecreaseTargetRank,
@@ -749,21 +807,15 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
     base,
     "MM Cars Rental nie spelnia warunkow aktywnej rekomendacji cenowej dla tego scenariusza.",
     options,
-    mmRate
+    mmRate,
+    "ok",
+    preparedCalibration
   );
 }
 
-function buildPricingRecommendations(payload, rawOptions = {}) {
+function preparePricingContext(rawOptions = {}) {
   const options = { ...DEFAULT_OPTIONS, ...(rawOptions || {}) };
   const apiOnlyConstraintRentalDays = new Set(validateApiOnlyConstraintRentalDays(options.apiOnlyConstraintRentalDays));
-  const scenarios = normalizeScenarios(payload);
-  if (options.recommendedFallbackToMinimum && options.recommendedWindowStartDate === undefined) {
-    // Persist the full run's anchor so isolated shards and DOM repricing cannot move the window.
-    const dates = [...(Array.isArray(payload?.start_dates) ? payload.start_dates : []),
-      ...scenarios.map(item => item.start_date || item.pickup_date)]
-      .filter(value => pickupDay(value) !== null).map(value => String(value).slice(0, 10)).sort();
-    options.recommendedWindowStartDate = dates[0] || null;
-  }
   if (options.bestAvailableRank && !options.excelPolicy) {
     options.excelPolicy = JSON.parse(fs.readFileSync(path.resolve(options.excelPolicyFile || path.join(__dirname, '..', 'excel-rate-update.config.example.json')), 'utf8'));
   }
@@ -781,6 +833,37 @@ function buildPricingRecommendations(payload, rawOptions = {}) {
   const zoneKinds = registry ? Object.fromEntries(registry.locations.flatMap((entry) =>
     entry.zones.map((zone) => [zone, entry.kind])
   )) : null;
+  const compiledScoped = compileMandatoryScopedFloors(options);
+  const zoneFloorsByZone = compileMandatoryZoneFloors(options);
+  const calibration = prepareBrokerMarkupCalibration(options.brokerMarkupCalibration);
+  const maxPremiumReserve = Math.max(0, ...Object.values(options.excelPolicy?.group_price_parity?.premium_adjustments_pln_day || {}));
+  return {
+    __preparedPricingContext: true,
+    options,
+    apiOnlyConstraintRentalDays,
+    locationZones,
+    zoneKinds,
+    compiledScoped,
+    zoneFloorsByZone,
+    calibration,
+    maxPremiumReserve
+  };
+}
+
+function buildPricingRecommendations(payload, rawOptions = {}, preparedContext = null) {
+  const scenarios = normalizeScenarios(payload);
+  const prepared = preparedContext?.__preparedPricingContext
+    ? preparedContext
+    : preparePricingContext(rawOptions);
+  let options = prepared.options;
+  if (options.recommendedFallbackToMinimum && options.recommendedWindowStartDate === undefined) {
+    // Persist the full run's anchor so isolated shards and DOM repricing cannot move the window.
+    const dates = [...(Array.isArray(payload?.start_dates) ? payload.start_dates : []),
+      ...scenarios.map(item => item.start_date || item.pickup_date)]
+      .filter(value => pickupDay(value) !== null).map(value => String(value).slice(0, 10)).sort();
+    options = { ...options, recommendedWindowStartDate: dates[0] || null };
+  }
+  const { apiOnlyConstraintRentalDays, locationZones, zoneKinds } = prepared;
   const evidence = options.brokerMarkupCalibration?.manualOnly === true
     ? new Map() : buildCurrentMarkupEvidence(payload, options.currentBaseline, options.calibrationNow);
   const top1SignalIndex = buildTop1RateSignalIndex(payload, options);
@@ -798,7 +881,8 @@ function buildPricingRecommendations(payload, rawOptions = {}) {
         locationZones,
         zoneKinds,
         top1SignalIndex,
-        markupEvidence: evidence.get(markupKey(location, scenario.start_date, scenario.rental_days))
+        markupEvidence: evidence.get(markupKey(location, scenario.start_date, scenario.rental_days)),
+        prepared
       });
       if (options.recommendedFallbackToMinimum === true
         && apiOnlyConstraintRentalDays.has(recommendation.rental_days)
@@ -914,5 +998,6 @@ module.exports = {
   isCanonicalApiOnlyConstraintRepairPending,
   isMmCarsProvider,
   isRecommendedDateInScope,
+  preparePricingContext,
   priceTop1Target,
 };

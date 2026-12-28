@@ -3,9 +3,12 @@ const path = require("path");
 const {
   blockRecommendation,
   MAX_CURRENT_RUN_AGE_MS,
+  createRebuildContext,
   extractorCodeHash,
   finishApiOnlyConstraintRepair,
   isCanonicalApiOnlyConstraintRepair,
+  isSourceVerifiedMetadata,
+  jsonEqualWithSharedRef,
   groupTimingMetadata,
   inputFingerprint,
   isFreshVerification,
@@ -46,10 +49,10 @@ function hasPortableRepairAttemptProof(proof, input, summary, inputIndex, attemp
     && ["repair_attempted", "repair_failed", "confirmed"].includes(proof.checkpoint_status));
 }
 
-function pendingRecommendationGroups(payload, now = Date.now()) {
+function pendingRecommendationGroups(payload, now = Date.now(), rebuildCtx = null) {
   const groups = new Map();
   for (const item of listDecisions(payload)) {
-    if (!isActive(item) || isSourceVerified(item, payload?.source_generated_at, now, payload?.options)) continue;
+    if (!isActive(item) || isSourceVerified(item, payload?.source_generated_at, now, payload?.options, rebuildCtx)) continue;
     const groupKey = dateDurationKey(item);
     if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push(item);
@@ -91,7 +94,7 @@ function reconstructApiOnlyConstraintRepairBlock(input, output, summary, complet
   return inputFingerprint(output) === inputFingerprint(expected) ? expected : null;
 }
 
-function createCostPlan(payload, count, groups, createdAt, weights) {
+function createCostPlan(payload, count, groups, createdAt, weights, precomputedBaseFingerprint = null, precomputedExtractorHash = null) {
   if (!Number.isFinite(Date.parse(createdAt))) throw new Error("Invalid DOM verification cost plan timestamp");
   const groupCosts = [...groups.entries()].sort(([left], [right]) => left.localeCompare(right))
     .map(([groupKey, items]) => {
@@ -115,7 +118,8 @@ function createCostPlan(payload, count, groups, createdAt, weights) {
     right.slice(0, 10).localeCompare(left.slice(0, 10)) || Number(left.split("|")[1]) - Number(right.split("|")[1]));
   if (shards.some((shard) => !Number.isSafeInteger(shard.estimated_cost_ms))) throw new Error("Invalid DOM verification cost plan total");
   const plan = { version: 1, algorithm: "weighted-greedy-v1", created_at: createdAt,
-    base_input_fingerprint: inputFingerprint(payload), extractor_hash: extractorCodeHash(),
+    base_input_fingerprint: precomputedBaseFingerprint || inputFingerprint(payload),
+    extractor_hash: precomputedExtractorHash || extractorCodeHash(),
     shard_count: count, groups: groupCosts, shards };
   return { ...plan, integrity_hash: inputFingerprint(plan) };
 }
@@ -133,7 +137,7 @@ function verificationShardMatrix(plan) {
     closestDate(right).localeCompare(closestDate(left)) || left.index - right.index).map((shard) => shard.index) };
 }
 
-function validateCostPlan(payload, count, groups, splitTime, plan) {
+function validateCostPlan(payload, count, groups, splitTime, plan, precomputedBaseFingerprint = null, precomputedExtractorHash = null) {
   if (!plan || plan.version !== 1 || plan.algorithm !== "weighted-greedy-v1" || plan.shard_count !== count
     || !isFreshVerification(plan.created_at, splitTime, MAX_CURRENT_RUN_AGE_MS)
     || !Array.isArray(plan.groups) || plan.groups.length !== groups.size || !Array.isArray(plan.shards)) {
@@ -149,14 +153,14 @@ function validateCostPlan(payload, count, groups, splitTime, plan) {
     }
     weights.set(group.group_key, group);
   }
-  const expected = createCostPlan(payload, count, groups, plan.created_at, weights);
+  const expected = createCostPlan(payload, count, groups, plan.created_at, weights, precomputedBaseFingerprint, precomputedExtractorHash);
   if (inputFingerprint(plan) !== inputFingerprint(expected)) {
     throw new Error("Invalid DOM verification cost plan integrity or allocation");
   }
   return expected;
 }
 
-function splitActiveRecommendations(payload, shardCount = 4, createdAt = new Date().toISOString(), workload) {
+function splitActiveRecommendations(payload, shardCount = 4, createdAt = new Date().toISOString(), workload, internalOpts = null) {
   const count = Number(shardCount);
   if (!Number.isInteger(count) || count < 1 || count > 16) {
     throw new Error("shardCount must be an integer between 1 and 16");
@@ -164,13 +168,14 @@ function splitActiveRecommendations(payload, shardCount = 4, createdAt = new Dat
   const splitTime = Date.parse(createdAt);
   if (!Number.isFinite(splitTime)) throw new Error("Invalid DOM shard split timestamp");
 
+  const fingerprint = internalOpts?.baseFingerprint || inputFingerprint(payload);
+  const extractorHash = internalOpts?.extractorHash || extractorCodeHash();
+  const rebuildCtx = internalOpts?.rebuildCtx || createRebuildContext(payload?.options);
   const membershipTime = workload === undefined ? splitTime : Date.parse(workload?.cost_plan?.created_at);
-  const groups = pendingRecommendationGroups(payload, membershipTime);
-  const plan = workload === undefined ? createCostPlan(payload, count, groups, createdAt)
-    : validateCostPlan(payload, count, groups, splitTime, workload?.cost_plan);
-
-  const fingerprint = inputFingerprint(payload);
-  const extractorHash = extractorCodeHash();
+  const groups = pendingRecommendationGroups(payload, membershipTime, rebuildCtx);
+  const plan = workload === undefined
+    ? createCostPlan(payload, count, groups, createdAt, undefined, fingerprint, extractorHash)
+    : validateCostPlan(payload, count, groups, splitTime, workload?.cost_plan, fingerprint, extractorHash);
   const shards = Array.from({ length: count }, (_, index) => ({
     ...payload,
     decisions: [],
@@ -207,11 +212,28 @@ function splitActiveRecommendations(payload, shardCount = 4, createdAt = new Dat
 
 function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options = {}) {
   const baseDecisions = listDecisions(basePayload);
-  const pendingByKey = new Map(
-    baseDecisions
-      .filter((item) => isActive(item) && !isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options))
-      .map((item) => [keyOf(item), item])
-  );
+  const rebuildCtx = createRebuildContext(basePayload?.options);
+  const baseFingerprint = inputFingerprint(basePayload);
+  const extractorHash = extractorCodeHash();
+  const baseSourceVerified = new Array(baseDecisions.length);
+  const pendingByKey = new Map();
+  let activeInputCount = 0;
+  let reusedExistingDomCount = 0;
+  for (let i = 0; i < baseDecisions.length; i++) {
+    const item = baseDecisions[i];
+    if (!isActive(item)) {
+      baseSourceVerified[i] = false;
+      continue;
+    }
+    activeInputCount += 1;
+    const verifiedExisting = isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options, rebuildCtx);
+    baseSourceVerified[i] = verifiedExisting;
+    if (verifiedExisting) {
+      reusedExistingDomCount += 1;
+    } else {
+      pendingByKey.set(keyOf(item), item);
+    }
+  }
   const outputByKey = new Map();
   const duplicateKeys = new Set();
   const summaries = [];
@@ -221,7 +243,19 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
     throw new Error("shardCount must be an integer between 1 and 16");
   }
   const expectedPlans = new Map();
-  const extractorHash = extractorCodeHash();
+  const expectedKeyIndexes = new WeakMap();
+  const getExpectedKeyIndex = (expectedShard) => {
+    let map = expectedKeyIndexes.get(expectedShard);
+    if (!map) {
+      map = new Map();
+      for (let i = 0; i < expectedShard.decisions.length; i++) {
+        const k = keyOf(expectedShard.decisions[i]);
+        if (!map.has(k)) map.set(k, i);
+      }
+      expectedKeyIndexes.set(expectedShard, map);
+    }
+    return map;
+  };
   const shardIndexes = new Set();
   const duplicateShardIndexes = new Set();
   const payloads = Array.isArray(shardPayloads) ? shardPayloads : [];
@@ -247,7 +281,14 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
     const planIdentity = `${metadata.created_at}|${inputFingerprint(metadata.cost_plan)}`;
     if (!expectedPlans.has(planIdentity)) {
       try {
-        expectedPlans.set(planIdentity, splitActiveRecommendations(basePayload, shardCount, metadata.created_at, { cost_plan: metadata.cost_plan }));
+        expectedPlans.set(
+          planIdentity,
+          splitActiveRecommendations(basePayload, shardCount, metadata.created_at, { cost_plan: metadata.cost_plan }, {
+            baseFingerprint,
+            extractorHash,
+            rebuildCtx
+          })
+        );
       } catch {
         invalidShardCount += 1;
         continue;
@@ -256,6 +297,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
     const expectedShard = expectedPlans.get(planIdentity)[metadata.index];
     const expected = expectedShard.dom_shard;
     const summary = shard.dom_verification;
+    const expectedKeyMap = getExpectedKeyIndex(expectedShard);
     if (metadata.count !== shardCount
       || metadata.base_input_fingerprint !== expected.base_input_fingerprint
       || metadata.input_fingerprint !== expected.input_fingerprint
@@ -269,7 +311,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
       || Date.parse(summary.started_at) < Date.parse(metadata.created_at)
       || Date.parse(summary.completed_at) < Date.parse(summary.started_at)
       || !Array.isArray(shard.decisions)
-      || shard.decisions.some((item) => !expectedShard.decisions.some((input) => keyOf(input) === keyOf(item)))) {
+      || shard.decisions.some((item) => !expectedKeyMap.has(keyOf(item)))) {
       invalidShardCount += 1;
       continue;
     }
@@ -300,9 +342,9 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
   let missingOutputCount = 0;
   let duplicateOutputCount = 0;
   let unverifiedOutputCount = 0;
-  const finalDecisions = baseDecisions.map((item) => {
+  const finalDecisions = baseDecisions.map((item, idx) => {
     if (!isActive(item)) return item;
-    if (isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options)) {
+    if (baseSourceVerified[idx]) {
       return { ...item, dom_verification_status: "confirmed_existing_dom", dom_verification_reasons: [],
         dom_verified_at: item.dom_verified_at ?? item.source_generated_at ?? basePayload?.source_generated_at };
     }
@@ -318,7 +360,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
       return blockRecommendation(item, "dom_verification_shard_missing", ["missing_shard_output"]);
     }
     if (["failed", "unavailable"].includes(verified.api_constraint_repair?.status)) {
-      const inputIndex = expectedShard?.decisions.findIndex((candidate) => keyOf(candidate) === itemKey) ?? -1;
+      const inputIndex = expectedShard ? (getExpectedKeyIndex(expectedShard).get(itemKey) ?? -1) : -1;
       const repairedBlock = reconstructApiOnlyConstraintRepairBlock(
         item, verified, shardSummary, Date.parse(completedAt), basePayload.options, inputIndex
       );
@@ -328,10 +370,10 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
     }
     const blocked = verified.action === "hold";
     if (verified.dom_repricing) {
-      const rebuilt = rebuildDomRecommendation(item, verified.dom_repricing, basePayload.options);
-      if (rebuilt && isSourceVerified(rebuilt, undefined, Date.now(), basePayload.options)
+      const rebuilt = rebuildDomRecommendation(item, verified.dom_repricing, basePayload.options, {}, rebuildCtx);
+      if (rebuilt && isSourceVerifiedMetadata(rebuilt, undefined, Date.now())
         && Date.parse(rebuilt.dom_verified_at) <= Date.parse(completedAt)
-        && inputFingerprint(verified) === inputFingerprint(rebuilt)) return rebuilt;
+        && jsonEqualWithSharedRef(verified, rebuilt)) return rebuilt;
       unverifiedOutputCount += 1;
       return blockRecommendation(item, "dom_verification_shard_unverified", ["invalid_dom_repricing_evidence"]);
     }
@@ -340,8 +382,8 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
       for (const field of ["action", "suggested_rate_pln_day", "maximum_import_rate_pln_day", "change_pln_day", "data_quality_status", "reason"]) mutableFields.add(field);
     }
     const inputUnchanged = Object.keys(item).filter((field) => !mutableFields.has(field))
-      .every((field) => inputFingerprint(verified[field] === undefined ? null : verified[field]) === inputFingerprint(item[field] === undefined ? null : item[field]));
-    const confirmed = !blocked && isSourceVerified(verified, undefined, Date.now(), basePayload.options)
+      .every((field) => jsonEqualWithSharedRef(verified[field] === undefined ? null : verified[field], item[field] === undefined ? null : item[field]));
+    const confirmed = !blocked && isSourceVerified(verified, undefined, Date.now(), basePayload.options, rebuildCtx)
       && ["confirmed", "confirmed_existing_dom"].includes(verified.dom_verification_status)
       && Array.isArray(verified.dom_verification_reasons) && verified.dom_verification_reasons.length === 0
       && isFreshVerification(verified.dom_verified_at, Date.now(), MAX_CURRENT_RUN_AGE_MS)
@@ -359,9 +401,6 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
         dom_verification_reasons: [], ...(verified.dom_verified_at ? { dom_verified_at: verified.dom_verified_at } : {}) };
   });
 
-  const activeInputCount = baseDecisions.filter(isActive).length;
-  const reusedExistingDomCount = baseDecisions.filter((item) => isActive(item)
-    && isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options)).length;
   const pendingGroups = new Set([...pendingByKey.values()].map(dateDurationKey));
   const reusedCheckpointGroups = Math.min(pendingGroups.size, summaries.reduce((total, summary) => total + Number(summary.reused_checkpoint_group_count || 0), 0));
   const liveGroupCount = pendingGroups.size - reusedCheckpointGroups;
@@ -410,7 +449,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
       reused_checkpoint_count: summaries.reduce((total, summary) => total + Number(summary.reused_checkpoint_count || 0), 0),
       reused_checkpoint_group_count: reusedCheckpointGroups,
       extractor_hash: extractorHash,
-      input_fingerprint: inputFingerprint(basePayload),
+      input_fingerprint: baseFingerprint,
       cost_plan: completedShardIndexes.size ? validatedShards[0].expectedShard.dom_shard.cost_plan : null,
       ...groupTimingMetadata(timings, extractorHash, summaries.reduce((total, summary) => total + (Number(summary.group_timing_truncated_count) || 0), 0)),
       shard_count: shardCount,
