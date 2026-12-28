@@ -56,10 +56,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund > "$RUNNER_TEMP/preview-root-install.log" 2>&1
-          npm ci --prefix rules-panel --ignore-scripts --no-audit --no-fund > "$RUNNER_TEMP/preview-panel-install.log" 2>&1
-          python -m pip install 'openpyxl>=3.1,<4' > "$RUNNER_TEMP/preview-python-install.log" 2>&1
-          npx playwright install --with-deps chromium > "$RUNNER_TEMP/preview-browser-install.log" 2>&1
+          (
+            npm ci --ignore-scripts --no-audit --no-fund > "$RUNNER_TEMP/preview-root-install.log" 2>&1
+            for attempt in 1 2 3; do
+              if timeout --kill-after=15s 180s npx playwright install chromium --only-shell > "$RUNNER_TEMP/preview-browser-install.log" 2>&1; then
+                break
+              fi
+              if (( attempt == 3 )); then exit 1; fi
+              sleep $((attempt * 10))
+            done
+          ) &
+          pid_root=$!
+          npm ci --prefix rules-panel --ignore-scripts --no-audit --no-fund > "$RUNNER_TEMP/preview-panel-install.log" 2>&1 &
+          pid_panel=$!
+          python -m pip install 'openpyxl>=3.1,<4' > "$RUNNER_TEMP/preview-python-install.log" 2>&1 &
+          pid_py=$!
+          status=0
+          wait "$pid_root" || status=$?
+          wait "$pid_panel" || status=$?
+          wait "$pid_py" || status=$?
+          exit "$status"
 
       - name: Compute and encrypt private impact preview
         env:
