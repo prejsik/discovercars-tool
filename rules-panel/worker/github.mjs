@@ -3,6 +3,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { hashJson, PanelError } from '../server/workspace-service.mjs';
 import { encryptEnvelope, decryptEnvelope } from '../server/preview-crypto.mjs';
 import { readLimited } from '../server/http.mjs';
+import { decodeBase64 } from '../server/base64.mjs';
 import { normalize } from '../server/reports.mjs';
 export { readLimited } from '../server/http.mjs';
 export { readOperationalStatus } from '../server/reports.mjs';
@@ -104,14 +105,14 @@ export class GitHubRepository {
     const result = await this.api(`/contents/${path}?ref=${revision}`, { optional });
     if (!result) return null;
     if (result.encoding !== 'base64' || result.type !== 'file') throw new PanelError(502, 'Nieprawidlowy dokument GitHub.');
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.content.replace(/\s/g, '')), c => c.charCodeAt(0))));
+    return JSON.parse(new TextDecoder().decode(decodeBase64(result.content)));
   }
 
   async baselineBytes(revision) {
     const file = await this.api(`/contents/input/mm-cars-rental-rates-inclusive-fp.xlsx?ref=${revision}`);
     const blob = file.content ? file : await this.api(`/git/blobs/${file.sha}`);
     if (blob.encoding !== 'base64' || !blob.content) throw new PanelError(502, 'Nie mozna odczytac obecnej bazy.');
-    return Uint8Array.from(atob(blob.content.replace(/\s/g, '')), character => character.charCodeAt(0));
+    return decodeBase64(blob.content);
   }
 
   frozenMarkup(revision) { return this.json('input/broker-markup-frozen.json', revision); }

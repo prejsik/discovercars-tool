@@ -4,7 +4,12 @@ const encode = bytes => {
   for (let offset = 0; offset < bytes.length; offset += 8192) text += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
   return btoa(text);
 };
-const decode = text => Uint8Array.from(atob(text), character => character.charCodeAt(0));
+const decode = text => {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+};
 
 async function importKey(secret) {
   const bytes = decode(secret ?? '');

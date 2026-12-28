@@ -1,5 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { xml as parse } from '../src/price-evidence.mjs';
+import { decodeBase64 } from './base64.mjs';
 import { PanelError } from './workspace-service.mjs';
 
 export const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
@@ -69,12 +70,21 @@ function dateValue(value, date1904, numericAllowed = false) {
   return result;
 }
 
+export function validateBaselineBytes(filename, bytes) {
+  if (typeof filename !== 'string' || !/\.xlsx$/i.test(filename) || filename.length > 240 || /[\x00-\x1f\\/]/.test(filename)) fail('Wybierz plik Excel .xlsx.');
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_BASELINE_BYTES) fail('Plik jest pusty lub przekracza 8 MB.');
+  return bytes;
+}
+
 export function decodeBaseline(input) {
   if (!input || typeof input.filename !== 'string' || !/\.xlsx$/i.test(input.filename) || input.filename.length > 240 || /[\x00-\x1f\\/]/.test(input.filename)) fail('Wybierz plik Excel .xlsx.');
-  if (typeof input.content !== 'string' || input.content.length > Math.ceil(MAX_BASELINE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.content)) fail('Nieprawidlowy plik lub rozmiar przekraczajacy 8 MB.');
+  if (typeof input.content !== 'string' || input.content.length > Math.ceil(MAX_BASELINE_BYTES / 3) * 4 || /[\t\n\f\r ]/.test(input.content)) fail('Nieprawidlowy plik lub rozmiar przekraczajacy 8 MB.');
   let bytes;
-  try { bytes = Uint8Array.from(atob(input.content), character => character.charCodeAt(0)); }
-  catch { fail('Nieprawidlowe kodowanie pliku.'); }
+  try { bytes = decodeBase64(input.content); }
+  catch {
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(input.content)) fail('Nieprawidlowy plik lub rozmiar przekraczajacy 8 MB.');
+    fail('Nieprawidlowe kodowanie pliku.');
+  }
   if (!bytes.length || bytes.length > MAX_BASELINE_BYTES) fail('Plik jest pusty lub przekracza 8 MB.');
   return bytes;
 }
