@@ -502,6 +502,33 @@ REAL_WORKBOOK = ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx"
 FROZEN_GROUPS = {"CFAV", "PDAH", "PDAV", "FVMD", "SWAV"}
 
 
+def test_baseline_rate_sources():
+    """A class with a configured source starts from that class's rates; protected dates and fixed zones keep their own."""
+    config = merge_fixture_config({
+        "baseline_rate_sources": {"CFAV": "CDMV"}, "fixed_import_zones": ["BBDO"],
+        "protected_rate_periods": [{"start_date": "2026-12-15", "end_date": "2027-01-01"}],
+    })
+    days = ("01-01-27", "02-01-27")
+    rows = [[group, None, None, zone, "01-01-26", day, day, day, *([rate] * 6)]
+            for zone in ("WALO", "BBDO") for day in days for group, rate in (("CDMV", 100), ("CFAV", 250), ("SFAV", 250))]
+    rows.append(["CFAV", None, None, "WALO", "01-01-26", "03-01-27", "03-01-27", "03-01-27", *([250] * 6)])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "source.xlsx"
+        build_minimal_workbook(path, rows)
+        ws = openpyxl.load_workbook(path)["Sheet1"]
+        summary = engine.mirror_baseline_group_rates(ws, config, engine.get_duration_columns(ws, config))
+        rates = {(row[0], row[3], row[6]): set(row[8:14]) for row in ws.iter_rows(min_row=5, max_col=14, values_only=True)}
+        assert_equal(rates["CFAV", "WALO", "02-01-27"], {100}, "all duration columns follow the source class")
+        assert_equal(rates["CFAV", "WALO", "01-01-27"], {250}, "protected dates keep the baseline")
+        assert_equal(rates["CFAV", "BBDO", "02-01-27"], {250}, "fixed zones keep the baseline")
+        assert_equal(rates["SFAV", "WALO", "02-01-27"], {250}, "other classes are untouched")
+        assert_equal(rates["CFAV", "WALO", "03-01-27"], {250}, "a row without a source keeps its rate")
+        assert_equal((summary["mirrored_cell_count"], summary["unmatched_rows"]), (6, ["CFAV/WALO/2027-01-03"]),
+                     "copied cells and rows without a source are reported")
+        unchanged = engine.mirror_baseline_group_rates(ws, merge_fixture_config({}), engine.get_duration_columns(ws, config))
+        assert_equal(unchanged["mirrored_cell_count"], 0, "no configured source, no change")
+
+
 def production_policy():
     """The production config and the same config with every approved floor resolved for the expected rates."""
     config = load_config(ROOT / "excel-rate-update.config.example.json")
@@ -514,6 +541,20 @@ def production_policy():
         "_location_type_floors": engine.get_location_type_floors(config),
         "_location_type_allowed_groups": engine.resolve_apply_groups(config, None),
     }
+
+
+def mirrored_source_rates(ws, config):
+    """Baseline rates that classes from baseline_rate_sources must take over, keyed by class, zone and pickup range."""
+    periods = engine.get_protected_rate_periods(config)
+    copies = {source: group for group, source in config["baseline_rate_sources"].items()}
+    result = {}
+    for row in ws.iter_rows(min_row=5, max_col=14, values_only=True):
+        group, zone = str(row[0] or "").strip().upper(), str(row[3] or "").strip().upper()
+        start, end = parse_date_value(row[6]), parse_date_value(row[7])
+        if (group in copies and zone not in config["fixed_import_zones"]
+                and not any(start <= last and first <= end for first, last in periods)):
+            result[copies[group], zone, start, end] = tuple(row[8:14])
+    return result
 
 
 def scan_real_workbook():
@@ -535,6 +576,8 @@ def expected_from_source(cutoff, unmapped_source_zones):
     real_before = openpyxl.load_workbook(REAL_WORKBOOK)
     real_ws = real_before["Sheet1"]
     before_snapshot = header_rows_snapshot(real_ws)
+    mirrored_rates = mirrored_source_rates(real_ws, production_config)
+    assert {key[0] for key in mirrored_rates} == {"CFAV"}, "CFAV takes over the CDMV baseline"
     frozen_source_rates = {}
     frozen_source_intervals = {}
     unmapped_source_rates = {}
@@ -547,13 +590,14 @@ def expected_from_source(cutoff, unmapped_source_zones):
         end_date = parse_date_value(real_ws.cell(row, 8).value) or pickup_date
         if end_date < cutoff:
             continue
+        mirrored = mirrored_rates.get((group, zone, pickup_date, end_date))
         pickup_date = max(pickup_date, cutoff)
         if zone in unmapped_source_zones and pickup_date is not None:
             unmapped_source_rates.setdefault((group, zone), []).append((
                 pickup_date, end_date, tuple(real_ws.cell(row, col).value for col in range(9, 15)),
             ))
         if group in FROZEN_GROUPS and pickup_date:
-            frozen_source_rates[(group, zone, pickup_date)] = tuple(
+            frozen_source_rates[(group, zone, pickup_date)] = mirrored or tuple(
                 real_ws.cell(row, col).value for col in range(9, 15)
             )
             frozen_source_intervals.setdefault((group, zone), []).append((
@@ -734,6 +778,7 @@ def test_production_baseline():
 def test_fixture_workbooks():
     test_preserved_source_ranges()
     test_import_cutoff_and_fixed_zones()
+    test_baseline_rate_sources()
     test_import_merges_adjacent_identical_days()
     for retired_rule in ("fixed_rate_groups", "mirrored_rate_groups", "competitor_evidence_sheet"):
         try:
