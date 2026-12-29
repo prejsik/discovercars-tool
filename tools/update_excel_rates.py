@@ -2997,8 +2997,9 @@ def write_changed_positions_sheet(
             dst.row = index
             dst.column = col
             dst._comment = None
-            if src is not None and src._hyperlink:
-                dst._hyperlink = copy(src._hyperlink)
+            if src is not None:
+                src_hl = src._hyperlink if type(src) is Cell else getattr(src, "hyperlink", None)
+                dst._hyperlink = copy(src_hl) if src_hl else None
             else:
                 dst._hyperlink = None
             if src is not None and src.has_style:
@@ -4508,7 +4509,8 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
                     nc.data_type = src_cell.data_type
                     nc._comment = None
                     nc._style = array_new(StyleArray, "i", src_cell._style) if src_cell.has_style else None
-                    nc._hyperlink = copy(src_cell._hyperlink) if src_cell._hyperlink else None
+                    src_hl = src_cell._hyperlink if type(src_cell) is Cell else getattr(src_cell, "hyperlink", None)
+                    nc._hyperlink = copy(src_hl) if src_hl else None
                     new_cells[(out_row, src_cell.column)] = nc
 
             new_start_val = format_pickup_date_like_template(low, start_tmpl)
@@ -4929,7 +4931,10 @@ def save_import_ready_workbook(
     )
     if not can_reuse:
         for cell in workbook[sheet_name]._cells.values():
-            if cell._comment is not None:
+            if type(cell) is Cell:
+                if cell._comment is not None:
+                    cell.comment = None
+            elif getattr(cell, "comment", None) is not None:
                 cell.comment = None
     # Saving recommendations leaves this VML reference in memory after comments are removed.
     workbook[sheet_name].legacy_drawing = None

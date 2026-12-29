@@ -2563,7 +2563,8 @@ def _workbook_exact_snapshot(path: Path) -> dict:
             cells = {}
             for coord, cell in sorted(ws._cells.items()):
                 sig = style_sig(cell._style) if cell.has_style else default_sig
-                comment = (cell._comment.text, cell._comment.author) if cell._comment else None
+                c_obj = cell._comment if type(cell) is openpyxl.cell.cell.Cell else getattr(cell, "comment", None)
+                comment = (c_obj.text, c_obj.author) if c_obj else None
                 cells[coord] = (cell._value, type(cell._value).__name__, sig, comment)
             sheets[name] = {
                 "dims": (ws.max_row, ws.max_column),
@@ -2644,6 +2645,72 @@ def test_fast_io_and_parity():
         )
         wb_fast.close()
         wb_std.close()
+
+        # GOOD TEST: MergedCell placeholders (A1:H1, E2:H2, E3:H3) loaded via standard openpyxl.load_workbook
+        # must serialize cleanly via fast_save_workbook (without fallback) and never access private Cell._comment
+        # or Cell._hyperlink attributes that MergedCell lacks on older/strict openpyxl versions.
+        from openpyxl.cell.cell import MergedCell
+
+        wb_merged = openpyxl.load_workbook(ss_wb_path)
+        ws_merged = wb_merged["Sheet1"]
+        merged_cells = [c for c in ws_merged._cells.values() if isinstance(c, MergedCell)]
+        assert len(merged_cells) >= 13, f"expected MergedCell placeholders in A1:H1/E2:H2/E3:H3, got {len(merged_cells)}"
+        assert_equal(
+            sorted(str(rng) for rng in ws_merged.merged_cells.ranges),
+            ["A1:H1", "E2:H2", "E3:H3"],
+            "merged header ranges present on loaded workbook",
+        )
+        merged_fast_out = tmpdir / "merged-fast-out.xlsx"
+        merged_std_out = tmpdir / "merged-std-out.xlsx"
+        merged_meta = fast_save_workbook(wb_merged, merged_fast_out, capture_clean_sheet="Sheet1")
+        assert merged_meta and merged_meta.get("used_fast_path") is True, "merged headers must still use fast_save_workbook without fallback"
+        wb_merged.save(merged_std_out)
+        engine.validate_workbook_relationships(merged_fast_out)
+        assert_equal(
+            _workbook_exact_snapshot(merged_fast_out),
+            _workbook_exact_snapshot(merged_std_out),
+            "openpyxl.load_workbook + fast_save_workbook exact parity on merged headers",
+        )
+
+        # Simulate older openpyxl MergedCell that has no `_comment` / `_hyperlink` attributes at all.
+        class _StrictMergedCell(MergedCell):
+            @property
+            def _comment(self):
+                raise AttributeError("'MergedCell' object has no attribute '_comment'")
+
+            @property
+            def _hyperlink(self):
+                raise AttributeError("'MergedCell' object has no attribute '_hyperlink'")
+
+        strict_wb = openpyxl.load_workbook(ss_wb_path)
+        strict_ws = strict_wb["Sheet1"]
+        for key, cell in list(strict_ws._cells.items()):
+            if isinstance(cell, MergedCell):
+                proxy = _StrictMergedCell(strict_ws, row=cell.row, column=cell.column)
+                proxy._style = cell._style
+                strict_ws._cells[key] = proxy
+        strict_fast_out = tmpdir / "strict-merged-fast.xlsx"
+        strict_imp_out = tmpdir / "strict-merged-import.xlsx"
+        strict_meta = fast_save_workbook(strict_wb, strict_fast_out, capture_clean_sheet="Sheet1")
+        assert strict_meta and strict_meta.get("used_fast_path") is True, "strict MergedCell without _comment must still fast-save"
+        engine.save_import_ready_workbook(strict_wb, "Sheet1", strict_imp_out)
+        engine.validate_workbook_relationships(strict_fast_out)
+        engine.validate_workbook_relationships(strict_imp_out)
+        assert_equal(
+            _workbook_exact_snapshot(strict_fast_out),
+            _workbook_exact_snapshot(merged_std_out),
+            "strict MergedCell fast_save_workbook matches standard openpyxl output",
+        )
+        imp_std_out = tmpdir / "merged-import-std.xlsx"
+        engine.clear_frozen_panes(wb_merged)
+        wb_merged.save(imp_std_out)
+        assert_equal(
+            _workbook_exact_snapshot(strict_imp_out),
+            _workbook_exact_snapshot(imp_std_out),
+            "strict MergedCell save_import_ready_workbook matches standard openpyxl output",
+        )
+        wb_merged.close()
+        strict_wb.close()
 
         # 2. Automatic fallback checks: inlineStr (openpyxl re-save), multi-sheet, date serial,
         #    formula, hyperlink, and chart.

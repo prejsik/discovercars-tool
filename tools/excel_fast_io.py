@@ -23,7 +23,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 import openpyxl
-from openpyxl.cell.cell import Cell
+from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.packaging.extended import ExtendedProperties
 from openpyxl.styles.cell_style import StyleArray
@@ -563,13 +563,24 @@ def _serialize_worksheet_xml(
             if type(cell) is Cell:
                 if cell._hyperlink is not None:
                     return None
-            elif cell.hyperlink is not None:
-                return None
-            dt = cell.data_type
-            if dt == "f":
-                return None
+                dt = cell.data_type
+                if dt == "f":
+                    return None
+                comment = cell._comment
+                val = cell._value
+            elif isinstance(cell, MergedCell):
+                dt = "n"
+                comment = None
+                val = None
+            else:
+                if getattr(cell, "hyperlink", None) is not None:
+                    return None
+                dt = getattr(cell, "data_type", "n")
+                if dt == "f":
+                    return None
+                comment = getattr(cell, "comment", None)
+                val = getattr(cell, "_value", getattr(cell, "value", None))
 
-            comment = cell._comment
             if comment is not None:
                 comments.append((
                     row_idx,
@@ -592,7 +603,6 @@ def _serialize_worksheet_xml(
                         s_attr = ""
                     style_attr_cache[_ARRAY_NEW(StyleArray, "i", st)] = s_attr
 
-            val = cell._value
             if val is None and not s_attr and comment is None:
                 continue
 
