@@ -84,7 +84,7 @@ function checkDocuments(documents) {
   for (const [name, value] of Object.entries(layout)) {
     check(excel[name] === undefined || excel[name] === value, "invalid_documents", "Only the existing Sheet1 layout is supported.");
   }
-  const columns = { group: 1, zone: 4, booking_end_date: 6, pickup_start_date: 7, pickup_end_date: 8, rate_start: 9 };
+  const columns = { group: 1, zone: 4, booking_start_date: 5, booking_end_date: 6, pickup_start_date: 7, pickup_end_date: 8, rate_start: 9 };
   for (const [name, value] of Object.entries(excel.columns ?? {})) {
     check(columns[name] === value, "invalid_documents", "Column remapping is not supported by preview.");
   }

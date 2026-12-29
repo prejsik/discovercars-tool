@@ -242,6 +242,24 @@ def test_preserved_source_ranges():
         assert_equal(empty_summary["change_count"], 0, "no market changes without scraped dates")
         _, sparse_output = run(["2026-10-19", "2027-12-20"], "sparse")
         assert len(sparse_output) < 20, "sparse evidence does not expand the unobserved year"
+        # A past booking start moves to the export day (cutoff), a future one and an unconfigured column stay.
+        expansion = dict(config["pickup_date_expansion"])
+        config["pickup_date_expansion"] = {**expansion, "start_date": "2026-10-18", "drop_rows_before_start_date": True}
+        _, booking_output = run([], "booking-unset")
+        assert_equal({row[4] for row in booking_output}, {row[4] for row in rows}, "booking start needs its configured column")
+        config["columns"] = {**config["columns"], "booking_start_date": 5}
+        future_booking = rows[0][4]
+        rows[0][4] = "01-12-26"
+        build_minimal_workbook(source, rows)
+        original_bytes = source.read_bytes()
+        _, booking_output = run([], "booking-start")
+        assert_equal({row[4] for row in booking_output}, {"18-10-26", "01-12-26"}, "only past booking starts move to the export day")
+        rows[0][4] = future_booking
+        del config["columns"]["booking_start_date"]
+        config["pickup_date_expansion"] = expansion
+        build_minimal_workbook(source, rows)
+        original_bytes = source.read_bytes()
+
         gap_summary, gap_output = run(["2027-12-25"], "gap")
         assert_equal(gap_summary["change_count"], 0, "market evidence cannot invent a missing source interval")
         assert_equal([tuple(row) for row in gap_output], [tuple(row) for row in rows], "source gaps remain unchanged")
