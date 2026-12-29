@@ -813,6 +813,8 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
   );
 }
 
+const PREPARED_PRICING_CONTEXT = Symbol("preparedPricingContext");
+
 function preparePricingContext(rawOptions = {}) {
   const options = { ...DEFAULT_OPTIONS, ...(rawOptions || {}) };
   const apiOnlyConstraintRentalDays = new Set(validateApiOnlyConstraintRentalDays(options.apiOnlyConstraintRentalDays));
@@ -838,7 +840,8 @@ function preparePricingContext(rawOptions = {}) {
   const calibration = prepareBrokerMarkupCalibration(options.brokerMarkupCalibration);
   const maxPremiumReserve = Math.max(0, ...Object.values(options.excelPolicy?.group_price_parity?.premium_adjustments_pln_day || {}));
   return {
-    __preparedPricingContext: true,
+    [PREPARED_PRICING_CONTEXT]: true,
+    sourceOptions: rawOptions,
     options,
     apiOnlyConstraintRentalDays,
     locationZones,
@@ -852,7 +855,8 @@ function preparePricingContext(rawOptions = {}) {
 
 function buildPricingRecommendations(payload, rawOptions = {}, preparedContext = null) {
   const scenarios = normalizeScenarios(payload);
-  const prepared = preparedContext?.__preparedPricingContext
+  const prepared = preparedContext?.[PREPARED_PRICING_CONTEXT] === true
+    && preparedContext.sourceOptions === rawOptions
     ? preparedContext
     : preparePricingContext(rawOptions);
   let options = prepared.options;

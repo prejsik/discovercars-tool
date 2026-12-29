@@ -221,9 +221,14 @@ function lookupCompiledDuration(rentalDays, compiled) {
   return null;
 }
 
+const PREPARED_CALIBRATION = Symbol("preparedBrokerMarkupCalibration");
+
 function prepareBrokerMarkupCalibration(rawConfig = {}) {
+  if (rawConfig && rawConfig[PREPARED_CALIBRATION] === true) {
+    return rawConfig;
+  }
   const config = normalizeConfig(rawConfig);
-  const prepared = { __prepared: true, config };
+  const prepared = { [PREPARED_CALIBRATION]: true, config };
   if (!config.enabled) return prepared;
   if (config.model === 'fixed_amount') {
     const fixedByNormLoc = new Map();
@@ -373,7 +378,7 @@ function resolvePreparedBrokerMarkupCalibration(item, prepared) {
 }
 
 function resolveBrokerMarkupCalibration(item, rawConfig = {}) {
-  if (rawConfig && rawConfig.__prepared === true) {
+  if (rawConfig && rawConfig[PREPARED_CALIBRATION] === true) {
     return resolvePreparedBrokerMarkupCalibration(item, rawConfig);
   }
   const config = normalizeConfig(rawConfig);

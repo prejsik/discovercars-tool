@@ -7,7 +7,6 @@ const {
   extractorCodeHash,
   finishApiOnlyConstraintRepair,
   isCanonicalApiOnlyConstraintRepair,
-  isSourceVerifiedMetadata,
   jsonEqualWithSharedRef,
   groupTimingMetadata,
   inputFingerprint,
@@ -215,22 +214,13 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
   const rebuildCtx = createRebuildContext(basePayload?.options);
   const baseFingerprint = inputFingerprint(basePayload);
   const extractorHash = extractorCodeHash();
-  const baseSourceVerified = new Array(baseDecisions.length);
   const pendingByKey = new Map();
   let activeInputCount = 0;
-  let reusedExistingDomCount = 0;
   for (let i = 0; i < baseDecisions.length; i++) {
     const item = baseDecisions[i];
-    if (!isActive(item)) {
-      baseSourceVerified[i] = false;
-      continue;
-    }
+    if (!isActive(item)) continue;
     activeInputCount += 1;
-    const verifiedExisting = isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options, rebuildCtx);
-    baseSourceVerified[i] = verifiedExisting;
-    if (verifiedExisting) {
-      reusedExistingDomCount += 1;
-    } else {
+    if (!isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options, rebuildCtx)) {
       pendingByKey.set(keyOf(item), item);
     }
   }
@@ -342,9 +332,11 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
   let missingOutputCount = 0;
   let duplicateOutputCount = 0;
   let unverifiedOutputCount = 0;
-  const finalDecisions = baseDecisions.map((item, idx) => {
+  let reusedExistingDomCount = 0;
+  const finalDecisions = baseDecisions.map((item) => {
     if (!isActive(item)) return item;
-    if (baseSourceVerified[idx]) {
+    if (isSourceVerified(item, basePayload?.source_generated_at, Date.now(), basePayload?.options, rebuildCtx)) {
+      reusedExistingDomCount += 1;
       return { ...item, dom_verification_status: "confirmed_existing_dom", dom_verification_reasons: [],
         dom_verified_at: item.dom_verified_at ?? item.source_generated_at ?? basePayload?.source_generated_at };
     }
@@ -371,7 +363,7 @@ function mergeVerifiedRecommendationShards(basePayload, shardPayloads, options =
     const blocked = verified.action === "hold";
     if (verified.dom_repricing) {
       const rebuilt = rebuildDomRecommendation(item, verified.dom_repricing, basePayload.options, {}, rebuildCtx);
-      if (rebuilt && isSourceVerifiedMetadata(rebuilt, undefined, Date.now())
+      if (rebuilt && isSourceVerified(rebuilt, undefined, Date.now(), basePayload.options, rebuildCtx)
         && Date.parse(rebuilt.dom_verified_at) <= Date.parse(completedAt)
         && jsonEqualWithSharedRef(verified, rebuilt)) return rebuilt;
       unverifiedOutputCount += 1;

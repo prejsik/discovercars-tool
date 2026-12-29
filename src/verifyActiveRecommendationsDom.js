@@ -72,15 +72,17 @@ function createRebuildContext(pricingOptions) {
   if (!pricingOptions || pricingOptions.brokerMarkupCalibration?.manualOnly !== true) {
     return null;
   }
+  const repairOptions = { ...pricingOptions, apiOnlyConstraintRentalDays: [] };
   let preparedDefault = null;
   let preparedRepair = null;
   return {
     pricingOptions,
+    repairOptions,
     policyFingerprint: inputFingerprint(pricingOptions),
     getPrepared(canonicalRepair) {
       if (canonicalRepair) {
         if (!preparedRepair) {
-          preparedRepair = preparePricingContext({ ...pricingOptions, apiOnlyConstraintRentalDays: [] });
+          preparedRepair = preparePricingContext(repairOptions);
         }
         return preparedRepair;
       }
@@ -129,23 +131,19 @@ function jsonEqualWithSharedRef(a, b) {
   return true;
 }
 
-function isSourceVerifiedMetadata(item, sourceGeneratedAt, now = Date.now()) {
+function isSourceVerified(item, sourceGeneratedAt, now = Date.now(), pricingOptions, rebuildCtx = null) {
   if (item?.requires_popularity_verification
     || (item?.recommendation_type === 'minimum_fallback' && !item.dom_repricing)) return false;
   const status = String(item?.dom_verification_status || "");
   const verifiedAt = item?.dom_verified_at ?? item?.source_generated_at ?? sourceGeneratedAt;
   const explicitVerdict = Boolean(status) || item?.source_validation_status === "dom_recommendation_verified";
-  return VERIFIED_SOURCE_STATUSES.has(item?.source_validation_status)
+  if (!(VERIFIED_SOURCE_STATUSES.has(item?.source_validation_status)
     && (!status || status === "confirmed" || status === "confirmed_existing_dom")
     && (item?.dom_verification_reasons === undefined
       || (Array.isArray(item.dom_verification_reasons) && item.dom_verification_reasons.length === 0))
     && (!explicitVerdict || (Array.isArray(item?.dom_verification_reasons)
       && isFreshVerification(item?.dom_verified_at, now, MAX_CURRENT_RUN_AGE_MS)))
-    && isFreshVerification(verifiedAt, now, MAX_CURRENT_RUN_AGE_MS);
-}
-
-function isSourceVerified(item, sourceGeneratedAt, now = Date.now(), pricingOptions, rebuildCtx = null) {
-  if (!isSourceVerifiedMetadata(item, sourceGeneratedAt, now)) return false;
+    && isFreshVerification(verifiedAt, now, MAX_CURRENT_RUN_AGE_MS))) return false;
   if (pricingOptions !== undefined || item?.dom_repricing) {
     const record = item?.dom_repricing;
     const rebuilt = record?.input && rebuildDomRecommendation(record.input, record, pricingOptions, {}, rebuildCtx);
@@ -258,7 +256,7 @@ function rebuildDomRecommendation(item, record, pricingOptions, diagnostics = {}
     return fail("record_invalid");
   }
   const rebuildOptions = canonicalRepair
-    ? { ...pricingOptions, apiOnlyConstraintRentalDays: [] }
+    ? (ctx ? ctx.repairOptions : { ...pricingOptions, apiOnlyConstraintRentalDays: [] })
     : pricingOptions;
   const evidence = record.evidence;
   if (evidence?.automatic_filter_confirmed !== true || evidence.price_sort_confirmed !== true
@@ -604,7 +602,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
           && Array.isArray(entry.reasons) && entry.reasons.length === 0) {
           const restored = applyVerdict(item, entry, payload.options, rebuildCtx);
           if (restored.dom_verification_status === "confirmed" && restored.dom_repricing
-            && isSourceVerifiedMetadata(restored, payload?.source_generated_at, Date.now())) {
+            && isSourceVerified(restored, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx)) {
             verified.set(index, restored);
             checkpointReused.add(index);
             continue;
@@ -762,7 +760,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
             const restored = applyVerdict(input, verdict, payload.options, rebuildCtx);
             if (repairAttempts.has(index) && (restored.dom_verification_status !== "confirmed"
               || !restored.dom_repricing
-              || !isSourceVerifiedMetadata(restored, payload?.source_generated_at, Date.now()))) {
+              || !isSourceVerified(restored, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx))) {
               const reason = (restored.dom_verification_reasons || []).join(", ") || "invalid_rebuilt_repair";
               verified.set(index, finishApiOnlyConstraintRepair(input, {
                 attempted: true,
@@ -806,11 +804,7 @@ async function verifyActiveRecommendations(payload, options = {}) {
 
   let checkpointExpiredCount = 0;
   for (const [index, item] of verified) {
-    const sweepNow = Date.now();
-    const requiresDomRepricing = payload.options !== undefined || Boolean(item.dom_repricing);
-    const valid = (!requiresDomRepricing || (Boolean(item.dom_repricing) && isFreshVerification(item.dom_repricing.verified_at, sweepNow, MAX_CURRENT_RUN_AGE_MS)))
-      && isSourceVerifiedMetadata(item, payload?.source_generated_at, sweepNow);
-    if (item.action !== "hold" && !valid) {
+    if (item.action !== "hold" && !isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx)) {
       verified.set(index, blockRecommendation(decisions[index], "dom_recommendation_failed", ["dom_verification_expired"]));
       alreadyVerified.delete(index);
       checkpointReused.delete(index);
@@ -886,7 +880,6 @@ module.exports = {
   createRebuildContext,
   finishApiOnlyConstraintRepair,
   isCanonicalApiOnlyConstraintRepair,
-  isSourceVerifiedMetadata,
   jsonEqualWithSharedRef,
   blockRecommendation,
   rebuildDomRecommendation,

@@ -42,27 +42,11 @@ function validateLocationRegistry(registry) {
   return registry;
 }
 
-const REGISTRY_CACHE = new Map();
-
 function loadLocationRegistry(registryPath = DEFAULT_LOCATION_REGISTRY_PATH) {
   const resolvedPath = path.resolve(registryPath);
-  const stat = fs.statSync(resolvedPath);
-  const cached = REGISTRY_CACHE.get(resolvedPath);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.ctimeMs === stat.ctimeMs
-      && cached.size === stat.size && cached.ino === stat.ino) {
-    return cached.registry;
-  }
   const registry = JSON.parse(fs.readFileSync(resolvedPath, "utf8"));
   validateLocationRegistry(registry);
-  const result = { ...registry, __path: resolvedPath };
-  REGISTRY_CACHE.set(resolvedPath, {
-    mtimeMs: stat.mtimeMs,
-    ctimeMs: stat.ctimeMs,
-    size: stat.size,
-    ino: stat.ino,
-    registry: result
-  });
-  return result;
+  return { ...registry, __path: resolvedPath };
 }
 
 function getProfileLocations(profileName, registry = loadLocationRegistry()) {

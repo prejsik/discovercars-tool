@@ -250,8 +250,8 @@ test("prepareBrokerMarkupCalibration matches standalone resolution and errors in
   }
 });
 
-test("loadLocationRegistry cache invalidates immediately on mtime, size, and inode changes", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "loc-reg-cache-"));
+test("GOOD TEST: loadLocationRegistry reflects rapid same-size overwrites without utimesSync and isolates mutations", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "loc-reg-fresh-"));
   const regPath = path.join(dir, "locations.config.json");
   try {
     const makeDoc = (zone) => JSON.stringify({
@@ -260,38 +260,94 @@ test("loadLocationRegistry cache invalidates immediately on mtime, size, and ino
       profiles: { daily: ["waw"] }
     });
 
+    // 50 rapid same-size overwrites without touching mtime manually
+    for (let i = 0; i < 50; i++) {
+      const expectedZone = i % 2 === 0 ? "WA1" : "WA2";
+      fs.writeFileSync(regPath, makeDoc(expectedZone), "utf8");
+      const loaded = locationRegistry.loadLocationRegistry(regPath);
+      assert.deepEqual(loaded.locations[0].zones, [expectedZone], `stale zone on iteration ${i}`);
+    }
+
+    // Mutating one returned registry must not leak into subsequent calls
     fs.writeFileSync(regPath, makeDoc("WA1"), "utf8");
     const first = locationRegistry.loadLocationRegistry(regPath);
+    first.locations[0].zones.push("LEAKED");
     const second = locationRegistry.loadLocationRegistry(regPath);
-    assert.strictEqual(first, second, "unchanged file should return cached registry");
-    assert.deepEqual(first.locations[0].zones, ["WA1"]);
-
-    // 1. Different size change
-    fs.writeFileSync(regPath, makeDoc("WA10"), "utf8");
-    const afterSize = locationRegistry.loadLocationRegistry(regPath);
-    assert.notStrictEqual(afterSize, first);
-    assert.deepEqual(afterSize.locations[0].zones, ["WA10"]);
-
-    // 2. Same size change + bumped mtime
-    const prevStat = fs.statSync(regPath);
-    fs.writeFileSync(regPath, makeDoc("WA20"), "utf8");
-    const bumped = new Date(prevStat.mtimeMs + 2000);
-    fs.utimesSync(regPath, bumped, bumped);
-    const afterMtime = locationRegistry.loadLocationRegistry(regPath);
-    assert.notStrictEqual(afterMtime, afterSize);
-    assert.deepEqual(afterMtime.locations[0].zones, ["WA20"]);
-
-    // 3. Atomic rename (same size AND forced identical mtime, different inode)
-    const tmpSwap = path.join(dir, "swap.json");
-    fs.writeFileSync(tmpSwap, makeDoc("WA30"), "utf8");
-    fs.utimesSync(tmpSwap, bumped, bumped);
-    fs.renameSync(tmpSwap, regPath);
-    const afterRename = locationRegistry.loadLocationRegistry(regPath);
-    assert.notStrictEqual(afterRename, afterMtime);
-    assert.deepEqual(afterRename.locations[0].zones, ["WA30"]);
+    assert.notStrictEqual(second, first);
+    assert.deepEqual(second.locations[0].zones, ["WA1"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("GOOD TEST: prepareBrokerMarkupCalibration is idempotent for already-prepared calibration", () => {
+  const multCfg = {
+    enabled: true,
+    defaultMarkupPercent: 13,
+    minMultiplier: 1,
+    maxMultiplier: 1.25
+  };
+  const once = brokerMarkup.prepareBrokerMarkupCalibration(multCfg);
+  const twice = brokerMarkup.prepareBrokerMarkupCalibration(once);
+  assert.strictEqual(twice, once);
+  const resRaw = brokerMarkup.resolveBrokerMarkupCalibration({ location: "Warsaw Downtown", rental_days: 3 }, multCfg);
+  const resTwice = brokerMarkup.resolveBrokerMarkupCalibration({ location: "Warsaw Downtown", rental_days: 3 }, twice);
+  assert.equal(resRaw.percent, 13);
+  assert.deepEqual(resTwice, resRaw);
+
+  const fixedCfg = brokerMarkup.mergeBrokerMarkupCalibration(
+    pricingConfig.pricing.brokerMarkupCalibration,
+    frozenCalibration
+  );
+  const fixedOnce = brokerMarkup.prepareBrokerMarkupCalibration(fixedCfg);
+  const fixedTwice = brokerMarkup.prepareBrokerMarkupCalibration(fixedOnce);
+  assert.strictEqual(fixedTwice, fixedOnce);
+  assert.deepEqual(
+    brokerMarkup.resolveBrokerMarkupCalibration({ location: "Warsaw Downtown", rental_days: 3, group: "CFAV" }, fixedTwice),
+    brokerMarkup.resolveBrokerMarkupCalibration({ location: "Warsaw Downtown", rental_days: 3, group: "CFAV" }, fixedCfg)
+  );
+});
+
+test("GOOD TEST: buildPricingRecommendations ignores foreign preparedContext when rawOptions differ", () => {
+  const oldOptions = {
+    ...makeValidPricingOptions(),
+    recommendedFallbackToMinimum: true,
+    recommendedWindowStartDate: "2026-10-10",
+    mandatoryScopedFloorsPlnDay: [],
+    mandatoryGroupFloorsPlnDay: {},
+    mandatoryZoneFloorsPlnDay: {},
+    locationTypeFloorsPlnDay: {
+      groups: ["EDAV"],
+      minDays: 1,
+      maxDays: 20,
+      minimumRatesByKind: { city: 40, airport: 40 }
+    }
+  };
+  const newOptions = {
+    ...oldOptions,
+    locationTypeFloorsPlnDay: {
+      groups: ["EDAV"],
+      minDays: 1,
+      maxDays: 20,
+      minimumRatesByKind: { city: 999, airport: 999 }
+    }
+  };
+  const staleContext = pricingRecommendations.preparePricingContext(oldOptions);
+  const payload = {
+    generated_at: new Date().toISOString(),
+    run_id: "test-run-foreign-ctx",
+    locations: ["Warsaw Downtown"],
+    scenarios: [{ ...makeScenario({ mmTotal: 600, comp1Total: 540, comp2Total: 570 }), group: "EDAV" }]
+  };
+
+  const withOld = pricingRecommendations.buildPricingRecommendations(payload, oldOptions);
+  assert.equal(withOld.decisions[0].action, "decrease");
+  const expected = pricingRecommendations.buildPricingRecommendations(payload, newOptions);
+  const withStaleCtx = pricingRecommendations.buildPricingRecommendations(payload, newOptions, staleContext);
+  assert.deepEqual(withStaleCtx.decisions, expected.decisions);
+  assert.equal(withStaleCtx.decisions[0].mandatory_minimum_rate_pln_day, 999);
+  assert.equal(withStaleCtx.decisions[0].action, "increase");
+  assert.ok(withStaleCtx.decisions[0].suggested_rate_pln_day >= 999);
 });
 
 test("jsonEqualWithSharedRef preserves exact JSON.stringify semantics for key-order, NaN, undefined, and shared refs", () => {
@@ -481,4 +537,244 @@ test("tampered dom_repricing, fingerprints, key order, NaN, and corrupt shards f
   } finally {
     fs.rmSync(cpDir, { recursive: true, force: true });
   }
+});
+
+test("GOOD TEST: tampered decision with intact dom_repricing and repricing-less confirmed checkpoint fails closed", async () => {
+  const options = makeValidPricingOptions();
+  const payload = {
+    generated_at: new Date().toISOString(),
+    run_id: "test-run-tampered-cp",
+    locations: ["Warsaw Downtown"],
+    scenarios: [makeScenario()]
+  };
+  const baseOut = pricingRecommendations.buildPricingRecommendations(payload, options);
+  const verified = makeDomVerifiedDecision(baseOut.decisions[0], baseOut.options, new Date(Date.now() - 1000).toISOString());
+  assert.notEqual(verified.suggested_rate_pln_day, 1);
+
+  // Tamper suggested_rate_pln_day to 1 while keeping the original dom_repricing intact.
+  const tampered = { ...verified, suggested_rate_pln_day: 1 };
+  const tamperedPayload = {
+    ...baseOut,
+    decisions: [tampered],
+    recommendations: [tampered],
+    recommendation_count: 1
+  };
+  const cpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-tampered-rate-"));
+  try {
+    const cpPath = path.join(cpDir, "checkpoint.json");
+    const cp = {
+      version: 1,
+      input_fingerprint: verifyDom.inputFingerprint(tamperedPayload),
+      extractor_hash: verifyDom.extractorCodeHash(),
+      entries: {
+        0: {
+          input_fingerprint: verifyDom.inputFingerprint(tampered),
+          status: "confirmed",
+          reasons: [],
+          verified_at: new Date().toISOString()
+        }
+      }
+    };
+    cp.integrity_hash = verifyDom.inputFingerprint(cp);
+    fs.writeFileSync(cpPath, JSON.stringify(cp), "utf8");
+
+    const resumed = await verifyDom.verifyActiveRecommendations(tamperedPayload, {
+      checkpointPath: cpPath,
+      maxDurationMs: 0,
+      workDir: cpDir
+    });
+    assert.equal(resumed.decisions[0].action, "hold");
+    assert.equal(resumed.decisions[0].suggested_rate_pln_day, null);
+    assert.equal(resumed.dom_verification.confirmed_count, 0);
+    assert.equal(resumed.dom_verification.reused_checkpoint_count, 0);
+    assert.equal(resumed.dom_verification.checkpoint_expired_count, 1);
+  } finally {
+    fs.rmSync(cpDir, { recursive: true, force: true });
+  }
+});
+
+test("GOOD TEST: canonical API-only constraint repair fails closed when API source expires during resume", async () => {
+  const realNow = Date.now;
+  const baseMs = Date.parse("2026-10-14T10:00:00.000Z");
+  const sourceTimeIso = new Date(baseMs).toISOString();
+  const options = {
+    ...makeValidPricingOptions(),
+    apiOnlyConstraintRentalDays: [9]
+  };
+  const scenario = {
+    ...makeScenario({ rentalDays: 9, mmTotal: 1800, comp1Total: 1620, comp2Total: 1710 }),
+    generated_at: sourceTimeIso,
+    source_validation_by_location: {
+      "Warsaw Downtown": { status: "api_dom_conflict_api_used", reasons: ["api_dom_mismatch"] }
+    }
+  };
+  const cpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-repair-expire-"));
+  try {
+    Date.now = () => baseMs + 60_000; // 1 min after source: fresh
+    const baseOut = pricingRecommendations.buildPricingRecommendations(
+      { generated_at: sourceTimeIso, run_id: "test-run-repair", locations: ["Warsaw Downtown"], scenarios: [scenario] },
+      options
+    );
+    const repairItem = baseOut.decisions[0];
+    assert.equal(repairItem.recommendation_type, "api_constraint_repair_pending");
+    assert.equal(repairItem.requires_dom_constraint_repair, true);
+
+    // Verify the repair 11h59m after source_generated_at so checkpoint entry is fresh (<2h)
+    // right before the 12h source_generated_at boundary.
+    const almostExpired = baseMs + verifyDom.MAX_CURRENT_RUN_AGE_MS - 1000;
+    const expired = baseMs + verifyDom.MAX_CURRENT_RUN_AGE_MS + 1000;
+    const verifiedAtIso = new Date(almostExpired - 30_000).toISOString();
+    Date.now = () => almostExpired - 30_000;
+    const rebuiltRepair = makeDomVerifiedDecision(repairItem, baseOut.options, verifiedAtIso);
+    assert.equal(rebuiltRepair.api_constraint_repair?.status, "confirmed");
+
+    const cpPath = path.join(cpDir, "checkpoint.json");
+    const cp = {
+      version: 1,
+      input_fingerprint: verifyDom.inputFingerprint(baseOut),
+      extractor_hash: verifyDom.extractorCodeHash(),
+      entries: {
+        0: {
+          input_fingerprint: verifyDom.inputFingerprint(repairItem),
+          status: "confirmed",
+          repair_attempted: true,
+          attempted_at: verifiedAtIso,
+          reasons: [],
+          verified_at: verifiedAtIso,
+          repricing: rebuiltRepair.dom_repricing
+        }
+      }
+    };
+    cp.integrity_hash = verifyDom.inputFingerprint(cp);
+    fs.writeFileSync(cpPath, JSON.stringify(cp), "utf8");
+
+    // Advance clock past 12h of source_generated_at RIGHT AFTER applyVerdict's rebuild succeeds,
+    // so checkpoint entry & dom_verified_at are still <1 min old while API source is >12h old.
+    // Only full isSourceVerified() (re-checking canonical API repair source age) catches this.
+    let rebuildNowCalls = 0;
+    Date.now = () => {
+      if (rebuildNowCalls >= 2) return expired;
+      if (new Error().stack.includes("rebuildDomRecommendation")) {
+        rebuildNowCalls += 1;
+      }
+      return almostExpired;
+    };
+
+    const resumed = await verifyDom.verifyActiveRecommendations(baseOut, {
+      checkpointPath: cpPath,
+      maxDurationMs: 0,
+      workDir: cpDir
+    });
+    assert.equal(resumed.decisions[0].action, "hold");
+    assert.equal(resumed.decisions[0].api_constraint_repair?.status, "failed");
+    assert.equal(resumed.decisions[0].api_constraint_repair?.reason, "repair_attempt_already_consumed");
+    assert.equal(resumed.dom_verification.confirmed_count, 0);
+    assert.equal(resumed.dom_verification.reused_checkpoint_count, 0);
+  } finally {
+    Date.now = realNow;
+    fs.rmSync(cpDir, { recursive: true, force: true });
+  }
+});
+
+test("GOOD TEST: mergeVerifiedRecommendationShards blocks decision that crosses 12h expiry mid-merge and keeps counts consistent", () => {
+  const realNow = Date.now;
+  const verifiedMs = Date.parse("2026-10-14T10:00:00.000Z");
+  const verifiedIso = new Date(verifiedMs).toISOString();
+  const options = makeValidPricingOptions();
+  try {
+    Date.now = () => verifiedMs + 1000;
+    const baseOut = pricingRecommendations.buildPricingRecommendations(
+      { generated_at: verifiedIso, run_id: "test-run-merge-12h", locations: ["Warsaw Downtown"], scenarios: [makeScenario()] },
+      options
+    );
+    const verified = makeDomVerifiedDecision(baseOut.decisions[0], baseOut.options, verifiedIso);
+    const basePayload = {
+      ...baseOut,
+      decisions: [verified],
+      recommendations: [verified],
+      recommendation_count: 1
+    };
+
+    // Start just before 12h boundary so initial pendingByKey scan treats it as already verified,
+    // then cross 12h before finalDecisions assembly.
+    const beforeBoundary = verifiedMs + verifyDom.MAX_CURRENT_RUN_AGE_MS - 1000;
+    const afterBoundary = verifiedMs + verifyDom.MAX_CURRENT_RUN_AGE_MS + 1000;
+    let nowCalls = 0;
+    Date.now = () => {
+      nowCalls += 1;
+      // First 2 Date.now() calls occur during the initial pendingByKey scan (isSourceVerified + rebuildDomRecommendation).
+      return nowCalls <= 2 ? beforeBoundary : afterBoundary;
+    };
+
+    const merged = domShards.mergeVerifiedRecommendationShards(basePayload, [], { shardCount: 1 });
+    assert.equal(merged.decisions[0].action, "hold");
+    assert.equal(merged.decisions[0].dom_verification_status, "dom_verification_shard_missing");
+    assert.equal(merged.dom_verification.reused_existing_dom_count, 0);
+    assert.equal(merged.dom_verification.confirmed_count, 0);
+    assert.equal(merged.dom_verification.blocked_count, 1);
+    assert.equal(merged.dom_verification.missing_output_count, 1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("GOOD TEST: mergeVerifiedRecommendationShards matches fail-closed behavior when base input already carried dom_repricing", () => {
+  const options = makeValidPricingOptions();
+  const baseOut = pricingRecommendations.buildPricingRecommendations(
+    { generated_at: new Date().toISOString(), run_id: "test-run-prior-repricing", locations: ["Warsaw Downtown"], scenarios: [makeScenario()] },
+    options
+  );
+  const rawDecision = baseOut.decisions[0];
+  // Base decision carries an expired/stale dom_repricing key before the trailing fields
+  const staleInput = { dom_repricing: { version: 1, stale: true }, ...rawDecision };
+  const basePayload = {
+    ...baseOut,
+    decisions: [staleInput],
+    recommendations: [staleInput],
+    recommendation_count: 1
+  };
+  const createdAt = new Date(Date.now() - 5000).toISOString();
+  const startedAt = new Date(Date.now() - 2000).toISOString();
+  const completedAt = new Date(Date.now() - 1000).toISOString();
+  const verifiedAt = new Date(Date.now() - 1500).toISOString();
+  const shards = domShards.splitActiveRecommendations(basePayload, 1, createdAt);
+  const shardInput = shards[0];
+  const extractorHash = verifyDom.extractorCodeHash();
+  const rebuilt = makeDomVerifiedDecision(staleInput, baseOut.options, verifiedAt);
+  const shardOut = {
+    ...shardInput,
+    generated_at: completedAt,
+    decisions: [rebuilt],
+    recommendations: [rebuilt],
+    recommendation_count: 1,
+    dom_verification: {
+      active_input_count: 1,
+      reused_existing_dom_count: 0,
+      reused_checkpoint_count: 0,
+      reused_checkpoint_group_count: 0,
+      checkpoint_expired_count: 0,
+      input_fingerprint: verifyDom.inputFingerprint(shardInput),
+      extractor_hash: extractorHash,
+      ...verifyDom.groupTimingMetadata([], extractorHash, 0),
+      started_at: startedAt,
+      completed_at: completedAt,
+      live_dom_check_count: 1,
+      live_dom_group_count: 1,
+      processed_live_dom_group_count: 1,
+      skipped_live_dom_group_count: 0,
+      confirmed_count: 1,
+      blocked_count: 0,
+      recalculated_count: 1,
+      policy_hold_count: 0,
+      budget_exhausted: false,
+      budget_exhausted_count: 0,
+      elapsed_ms: 10
+    }
+  };
+  // Because staleInput had dom_repricing before other keys, rebuilding from staleInput vs record.input
+  // produces a different key order — full isSourceVerified() rejects it fail-closed just like main.
+  const merged = domShards.mergeVerifiedRecommendationShards(basePayload, [shardOut], { shardCount: 1 });
+  assert.equal(merged.decisions[0].action, "hold");
+  assert.equal(merged.dom_verification.unverified_output_count, 1);
+  assert.equal(merged.dom_verification.confirmed_count, 0);
 });
