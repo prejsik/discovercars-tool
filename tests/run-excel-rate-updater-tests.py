@@ -2532,7 +2532,224 @@ def test_fixture_workbooks():
             assert "Sheet1 was not modified" in str(error)
 
 
-CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks}
+def _workbook_exact_snapshot(path: Path) -> dict:
+    """Capture values, exact Python types, number_formats, styles, comments and metadata."""
+    from openpyxl.styles.numbers import BUILTIN_FORMATS
+    from openpyxl.xml.functions import tostring as opx_tostring
+
+    wb = openpyxl.load_workbook(path)
+    try:
+        style_cache = {}
+
+        def style_sig(sa):
+            key = tuple(sa)
+            if key not in style_cache:
+                nf_id = sa.numFmtId
+                nf = BUILTIN_FORMATS.get(nf_id, "General") if nf_id < 164 else wb._number_formats[nf_id - 164]
+                style_cache[key] = (
+                    nf,
+                    opx_tostring(wb._fills[sa.fillId].to_tree()),
+                    opx_tostring(wb._fonts[sa.fontId].to_tree()),
+                    opx_tostring(wb._borders[sa.borderId].to_tree()),
+                    opx_tostring(wb._alignments[sa.alignmentId].to_tree()),
+                    opx_tostring(wb._protections[sa.protectionId].to_tree()),
+                )
+            return style_cache[key]
+
+        default_sig = style_sig(wb._cell_styles[0])
+        sheets = {}
+        for name in wb.sheetnames:
+            ws = wb[name]
+            cells = {}
+            for coord, cell in sorted(ws._cells.items()):
+                sig = style_sig(cell._style) if cell.has_style else default_sig
+                comment = (cell._comment.text, cell._comment.author) if cell._comment else None
+                cells[coord] = (cell._value, type(cell._value).__name__, sig, comment)
+            sheets[name] = {
+                "dims": (ws.max_row, ws.max_column),
+                "merged": sorted(str(rng) for rng in ws.merged_cells.ranges),
+                "freeze_panes": ws.freeze_panes,
+                "auto_filter": ws.auto_filter.ref,
+                "col_widths": {
+                    k: (round(v.width, 4) if v.width else None, bool(v.hidden))
+                    for k, v in ws.column_dimensions.items() if v.width or v.hidden
+                },
+                "row_dims": {
+                    k: (v.height, bool(v.hidden), int(v.outlineLevel or 0))
+                    for k, v in ws.row_dimensions.items() if v.height is not None or v.hidden or v.outlineLevel
+                },
+                "cells": cells,
+            }
+        return {"sheetnames": list(wb.sheetnames), "sheets": sheets}
+    finally:
+        wb.close()
+
+
+def _build_shared_strings_workbook(path: Path) -> None:
+    """Build a minimal Sheet1 workbook with x: prefix, sharedStrings.xml, and numFmtId=164 ('')."""
+    import zipfile
+
+    with zipfile.ZipFile(ROOT / "input/mm-cars-rental-rates-inclusive-fp.xlsx", "r") as zin:
+        s1_str = zin.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        # Keep rows 1..4 and first 6 data rows from production workbook so styles/sharedStrings match production.
+        end_row10 = s1_str.index('<x:row r="11"')
+        end_sd = s1_str.index("</x:sheetData>")
+        trimmed = (s1_str[:end_row10] + s1_str[end_sd:]).encode("utf-8")
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                zout.writestr(info.filename, trimmed if info.filename == "xl/worksheets/sheet1.xml" else zin.read(info.filename))
+
+
+def test_fast_io_and_parity():
+    from openpyxl.chart import BarChart, Reference
+    from tools.excel_fast_io import fast_load_workbook, fast_save_workbook
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+
+        # 1. Fast load + fast save parity on production-format sharedStrings workbook (with numFmtId=164 '').
+        ss_wb_path = tmpdir / "shared-strings-prod-slice.xlsx"
+        _build_shared_strings_workbook(ss_wb_path)
+        wb_fast, used_fast = fast_load_workbook(ss_wb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_fast, True, "sharedStrings single-sheet workbook uses fast XML reader")
+        wb_std = openpyxl.load_workbook(ss_wb_path)
+
+        # Mutate identical float/int/whitespace/special-char values & comments on both workbooks.
+        for wb in (wb_fast, wb_std):
+            ws = wb["Sheet1"]
+            ws["I5"].value = 150.0  # float integer -> must serialize identically to openpyxl ('150' -> int)
+            ws["J5"].value = 123.45
+            ws["K5"].value = round(100 / 3, 6)
+            ws["B5"].value = "  padded & <tag>  "
+            ws["I5"].comment = Comment("Komentarz & <test>\nDruga linia", "Codex")
+            # Add a second sheet with default StyleArray() (General vs '' parity check)
+            ws2 = wb.create_sheet("Review")
+            ws2["A1"] = "Plain"
+            ws2["B1"] = ""
+            ws2["C1"] = 42.0
+            ws2["D1"] = 42.75
+            ws2["B1"].alignment = openpyxl.styles.Alignment(wrap_text=True, vertical="top")
+
+        fast_out = tmpdir / "fast-out.xlsx"
+        std_out = tmpdir / "std-out.xlsx"
+        save_meta = fast_save_workbook(wb_fast, fast_out, capture_clean_sheet="Sheet1")
+        assert save_meta and save_meta.get("used_fast_path") is True, "fast_save_workbook should use fast path"
+        assert "clean_sheet_bytes" in save_meta, "capture_clean_sheet should return Sheet1 XML bytes"
+        wb_std.save(std_out)
+        engine.validate_workbook_relationships(fast_out)
+        assert_equal(
+            _workbook_exact_snapshot(fast_out),
+            _workbook_exact_snapshot(std_out),
+            "fast_load_workbook + fast_save_workbook exact parity (values, types, '' vs General, floats, comments)",
+        )
+        wb_fast.close()
+        wb_std.close()
+
+        # 2. Automatic fallback checks: inlineStr (openpyxl re-save), multi-sheet, date serial,
+        #    formula, hyperlink, and chart.
+        resave_path = tmpdir / "resave-inlinestr.xlsx"
+        build_workbook(resave_path)
+        wb_re, used_re = fast_load_workbook(resave_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_re, False, "openpyxl inlineStr workbook must fall back to openpyxl.load_workbook")
+        wb_re.close()
+
+        # Multi-sheet workbook -> load fallback
+        multi_path = tmpdir / "multi-sheet.xlsx"
+        wb_multi = openpyxl.load_workbook(ss_wb_path)
+        wb_multi.create_sheet("Extra")
+        wb_multi.save(multi_path)
+        wb_multi.close()
+        wb_m, used_m = fast_load_workbook(multi_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_m, False, "multi-sheet workbook must fall back on load")
+        wb_m.close()
+
+        # Formula / hyperlink / chart -> both load fallback and save fallback with 0 diffs
+        for kind in ("formula", "hyperlink", "chart"):
+            fb_path = tmpdir / f"fallback-{kind}.xlsx"
+            build_workbook(fb_path)
+            wb_fb = openpyxl.load_workbook(fb_path)
+            ws_fb = wb_fb["Sheet1"]
+            if kind == "formula":
+                ws_fb["B5"] = "=A5"
+            elif kind == "hyperlink":
+                ws_fb["C5"] = "link"
+                ws_fb["C5"].hyperlink = "https://example.com"
+            elif kind == "chart":
+                chart = BarChart()
+                chart.add_data(Reference(ws_fb, min_col=9, min_row=4, max_row=8))
+                ws_fb.add_chart(chart, "P2")
+            wb_fb.save(fb_path)
+            wb_fb.close()
+
+            wb_loaded, used_load = fast_load_workbook(fb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+            assert_equal(used_load, False, f"{kind} workbook must fall back on load")
+            out_fb_fast = tmpdir / f"fallback-{kind}-fast.xlsx"
+            out_fb_std = tmpdir / f"fallback-{kind}-std.xlsx"
+            res_fb = fast_save_workbook(wb_loaded, out_fb_fast)
+            assert_equal(res_fb, None, f"{kind} workbook must fall back on save")
+            wb_loaded.save(out_fb_std)
+            wb_loaded.close()
+            assert_equal(
+                _workbook_exact_snapshot(out_fb_fast),
+                _workbook_exact_snapshot(out_fb_std),
+                f"{kind} fallback save produces exact parity",
+            )
+
+        # 3. FloorIndex equivalence vs uncached get_mandatory_floor / get_mandatory_correction_floor
+        prod_cfg = load_config(ROOT / "excel-rate-update.config.example.json")
+        prod_cfg["_pricing_rules"] = engine.get_pricing_rules(prod_cfg)
+        prod_cfg["_location_type_floors"] = engine.get_location_type_floors(prod_cfg)
+        prod_cfg["_mandatory_zone_floors"] = engine.get_mandatory_zone_floors(prod_cfg)
+        prod_cfg["_mandatory_group_floors"] = engine.get_mandatory_group_floors(prod_cfg)
+        prod_cfg["_mandatory_scoped_floors"] = engine.get_mandatory_scoped_floors(prod_cfg)
+        fi = engine.FloorIndex(prod_cfg)
+        test_dates = [date(2026, 7, 15), date(2026, 12, 24), date(2027, 1, 1), date(2027, 2, 10)]
+        test_zones = ["WA1", "WALO", "SZLO", "GDLO", "KR1"]
+        test_groups = ["CDMV", "EDMV", "SWAV", "FVMD", "CFAV"]
+        test_bands = [(1, 1), (2, 2), (3, 4), (5, 7), (8, 20), (21, 35)]
+        for z in test_zones:
+            for g in test_groups:
+                for d in test_dates:
+                    for lo, hi in test_bands:
+                        uncached_m = engine.get_mandatory_floor(z, g, lo, hi, prod_cfg, d)
+                        cached_m = fi.mandatory_floor(z, g, lo, hi, d)
+                        assert_equal(cached_m, uncached_m, f"FloorIndex.mandatory_floor mismatch for {z}/{g}/{d}/{lo}-{hi}")
+                        uncached_c = engine.get_mandatory_correction_floor(z, g, lo, hi, prod_cfg, d)
+                        cached_c = fi.correction_floor(z, g, lo, hi, d)
+                        assert_equal(cached_c, uncached_c, f"FloorIndex.correction_floor mismatch for {z}/{g}/{d}/{lo}-{hi}")
+
+        # 4. Standalone CLI invocation test (verifies relative excel_fast_io import works when invoked as script)
+        cli_wb = tmpdir / "cli-input.xlsx"
+        build_workbook(cli_wb)
+        cli_recs = tmpdir / "cli-recs.json"
+        cli_recs.write_text("[]", encoding="utf-8")
+        cli_cfg = tmpdir / "cli-cfg.json"
+        cli_cfg.write_text(json.dumps({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "pricing_rules_file": str(tmpdir / "no-pricing-rules.json"),
+        }), encoding="utf-8")
+        cli_out = tmpdir / "cli-out.xlsx"
+        cli_imp = tmpdir / "cli-imp.xlsx"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/update_excel_rates.py"),
+                "--workbook", str(cli_wb),
+                "--recommendations", str(cli_recs),
+                "--config", str(cli_cfg),
+                "--output", str(cli_out),
+                "--import-output", str(cli_imp),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cli_summary = json.loads(proc.stdout)
+        assert_equal(cli_summary["change_count"], 0, "CLI standalone invocation succeeds")
+        assert cli_out.exists() and cli_imp.exists(), "CLI produces both updated and import workbooks"
+
+
+CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks, "fast_io": test_fast_io_and_parity}
 
 
 def main():
