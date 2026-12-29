@@ -1,6 +1,7 @@
 """Isolated real-export bridge. Called only with a staged preview task."""
 
 from bisect import bisect_right
+import ctypes
 import json
 import math
 import os
@@ -8,6 +9,7 @@ import pickle
 import signal
 import sys
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +22,12 @@ from openpyxl.utils import get_column_letter
 import tools.update_excel_rates as uer
 from tools.update_excel_rates import (
     apply_updates, get_duration_columns, load_config, parse_date_value,
+)
+
+_PR_SET_PDEATHSIG = 1
+_TERMINATED_SIGNALS = tuple(
+    sig for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None))
+    if sig is not None
 )
 
 
@@ -42,10 +50,6 @@ def normalized(value):
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
-def _cell_value(value):
-    return None if value == "" else value
-
-
 def grid(path, config):
     """Read the export as tariff series, each with its pickup ranges and rate cells.
 
@@ -58,57 +62,24 @@ def grid(path, config):
         sheet = workbook["Sheet1"]
         columns = sorted(set(get_duration_columns(sheet, config).values()))
         guard(bool(columns), "invalid_import", "Export has no duration columns.")
+        column_specs = [(column - 1, low, high, band, get_column_letter(column)) for column, band, low, high in columns]
         output = {}
-        for row in sheet.iter_rows(min_row=5):
-            pickup = parse_date_value(row[6].value)
-            end = parse_date_value(row[7].value)
+        for row_index, row in enumerate(sheet.iter_rows(min_row=5, values_only=True), start=5):
+            pickup = parse_date_value(row[6])
+            end = parse_date_value(row[7])
             guard(pickup is not None and end is not None and pickup <= end, "invalid_import", "Invalid exported pickup dates.")
-            booking_end = "pickup end" if parse_date_value(row[5].value) == end else normalized(row[5].value)
-            series = json.dumps([normalized(cell.value) for cell in row[:5]] + [booking_end], ensure_ascii=False)
+            booking_end = "pickup end" if parse_date_value(row[5]) == end else normalized(row[5])
+            series = json.dumps([normalized(value) for value in row[:5]] + [booking_end], ensure_ascii=False)
             rates = []
-            for column, band, low, high in columns:
-                cell = row[column - 1]
-                rate = cell.value
+            for col_index, low, high, band, col_letter in column_specs:
+                rate = row[col_index]
                 guard(rate is None or (type(rate) in (int, float) and math.isfinite(rate) and rate >= 0),
                       "invalid_import", "Formula, nonnumeric or invalid exported rate encountered.")
-                rates.append((low, high, band, rate, cell.coordinate))
-            output.setdefault(series, []).append((pickup, end, row[0].value, row[3].value, rates))
+                rates.append((low, high, band, rate, f"{col_letter}{row_index}"))
+            output.setdefault(series, []).append((pickup, end, row[0], row[3], rates))
         return output, sheet.max_row
     finally:
         workbook.close()
-
-
-def grid_from_ws(sheet, config):
-    """Read tariff series directly from an in-memory Sheet1 without saving/re-parsing XLSX."""
-    guard(sheet.title == "Sheet1", "invalid_import", "Clean export must contain only Sheet1.")
-    columns = sorted(set(get_duration_columns(sheet, config).values()))
-    guard(bool(columns), "invalid_import", "Export has no duration columns.")
-    column_specs = [(column - 1, low, high, band, get_column_letter(column)) for column, band, low, high in columns]
-    output = {}
-    max_row = sheet.max_row
-    for row_index, row in enumerate(sheet.iter_rows(min_row=5, values_only=True), start=5):
-        pickup = parse_date_value(row[6])
-        end = parse_date_value(row[7])
-        guard(pickup is not None and end is not None and pickup <= end, "invalid_import", "Invalid exported pickup dates.")
-        booking_end = "pickup end" if parse_date_value(row[5]) == end else normalized(_cell_value(row[5]))
-        group = _cell_value(row[0])
-        zone = _cell_value(row[3])
-        series = (
-            normalized(group),
-            normalized(_cell_value(row[1])),
-            normalized(_cell_value(row[2])),
-            normalized(zone),
-            normalized(_cell_value(row[4])),
-            booking_end,
-        )
-        rates = []
-        for col_index, low, high, band, col_letter in column_specs:
-            rate = _cell_value(row[col_index])
-            guard(rate is None or (type(rate) in (int, float) and math.isfinite(rate) and rate >= 0),
-                  "invalid_import", "Formula, nonnumeric or invalid exported rate encountered.")
-            rates.append((low, high, band, rate, f"{col_letter}{row_index}"))
-        output.setdefault(series, []).append((pickup, end, group, zone, rates))
-    return output, max_row
 
 
 def positions(series_rows, boundaries):
@@ -202,8 +173,7 @@ def _fast_aligned_diff(before_rows, after_rows, before_reasons, after_reasons):
 
     def sample_sort_key(entry):
         (series, low_day, high_day, low, high), _, _ = entry
-        series_json = json.dumps(list(series), ensure_ascii=False)
-        return json.dumps([series_json, low_day.isoformat(), high_day.isoformat(), low, high], ensure_ascii=False)
+        return json.dumps([series, low_day.isoformat(), high_day.isoformat(), low, high], ensure_ascii=False)
 
     changed_items.sort(key=sample_sort_key)
     preserved = {"status": "baseline_preserved", "reason": "Silnik nie zmienil stawki w tej pozycji."}
@@ -253,26 +223,6 @@ def review_decisions(path, sheet_name):
         workbook.close()
 
 
-def review_decisions_from_changes(changes, config):
-    sheet_name = str(config.get("recommendations_review_sheet") or "").strip()
-    if not sheet_name:
-        return {}
-    output = {}
-    for grouped_changes in uer.group_changes_for_changed_positions(changes):
-        change = grouped_changes[0]
-        record = {
-            "status": _cell_value(uer.get_review_status(grouped_changes)),
-            "reason": _cell_value(uer.format_for_changed_positions(uer.get_recommendation_reason_pl(change))),
-            "controlNotes": _cell_value(uer.build_review_notes(grouped_changes)),
-            "observedTargetOutcome": _cell_value(uer.get_recommendation_outcome_pl(change)),
-        }
-        for item in grouped_changes:
-            coordinate = item.get("cell") or ""
-            if coordinate:
-                output[coordinate] = record
-    return output
-
-
 def export(task, label, directory, preloaded_workbook=None):
     documents = task["current" if label == "before" else "proposed"]
     excel = dict(documents["excel"])
@@ -290,49 +240,24 @@ def export(task, label, directory, preloaded_workbook=None):
     report = directory / f"{label}-report.xlsx"
     imported = directory / f"{label}-import.xlsx"
 
-    captured = {}
+    # Reuse the real pre-loaded baseline workbook (loaded once before fork), while keeping both
+    # real XLSX exports (report + import), workbook relationship validation and review-sheet reads intact.
     orig_load = uer.openpyxl.load_workbook
-    orig_save = openpyxl.Workbook.save
-    orig_wcp = uer.write_changed_positions_sheet
-    orig_wrr = uer.write_recommendations_review_sheet
-    orig_wv = uer.write_validation_sheet
-    orig_val_rel = uer.validate_workbook_relationships
-    orig_save_imp = uer.save_import_ready_workbook
-
-    def reuse_baseline(path, *args, **kwargs):
-        if Path(path) == baseline_path:
-            return preloaded_workbook
-        return orig_load(path, *args, **kwargs)
-
-    def capture_changed_positions(_workbook, ws, _cfg, changes):
-        captured["ws"] = ws
-        captured["changes"] = changes
-
     if preloaded_workbook is not None:
+        def reuse_baseline(path, *args, **kwargs):
+            if Path(path) == baseline_path:
+                return preloaded_workbook
+            return orig_load(path, *args, **kwargs)
         uer.openpyxl.load_workbook = reuse_baseline
-    openpyxl.Workbook.save = lambda _self, *_a, **_kw: None
-    uer.write_changed_positions_sheet = capture_changed_positions
-    uer.write_recommendations_review_sheet = lambda *_a, **_kw: None
-    uer.write_validation_sheet = lambda *_a, **_kw: None
-    uer.validate_workbook_relationships = lambda *_a, **_kw: None
-    uer.save_import_ready_workbook = lambda *_a, **_kw: None
     try:
         summary = apply_updates(baseline_path, directory / f"{label}-recommendations.json",
                                 report, config, None, False, import_output_path=imported)
     finally:
         uer.openpyxl.load_workbook = orig_load
-        openpyxl.Workbook.save = orig_save
-        uer.write_changed_positions_sheet = orig_wcp
-        uer.write_recommendations_review_sheet = orig_wrr
-        uer.write_validation_sheet = orig_wv
-        uer.validate_workbook_relationships = orig_val_rel
-        uer.save_import_ready_workbook = orig_save_imp
 
     guard(all(item["status"] not in {"ERROR", "FAIL"} for item in summary["validation"]),
           "validation_failed", "Real export validation reported an error.")
-    guard("ws" in captured, "invalid_import", "Clean export must contain only Sheet1.")
-    series_rows, rows = grid_from_ws(captured["ws"], config)
-    reasons = review_decisions_from_changes(captured["changes"], config)
+    series_rows, rows = grid(imported, config)
     meta = {"changeCount": summary["change_count"], "changeStatistics": summary["change_statistics"],
             "activeRecommendationCount": sum(item.get("action") != "hold" for item in task[label]["decisions"]),
             "holdDecisionCount": sum(item.get("action") == "hold" for item in task[label]["decisions"]),
@@ -341,15 +266,51 @@ def export(task, label, directory, preloaded_workbook=None):
             "validation": summary["validation"], "recommendationDateScope": summary["recommendation_date_scope"],
             "floorChangeCount": summary["mandatory_zone_floor_change_count"] + summary["mandatory_group_floor_change_count"],
             "cityCapConflictCount": summary["city_top1_airport_cap_conflict_count"]}
-    return meta, series_rows, reasons
+    return meta, series_rows, review_decisions(report, config["recommendations_review_sheet"])
 
 
-def _waitpid_no_eintr(pid):
+def _waitpid_no_eintr(pid, options=0):
     while True:
         try:
-            return os.waitpid(pid, 0)
+            return os.waitpid(pid, options)
         except InterruptedError:
             continue
+
+
+def _set_parent_death_signal(parent_pid):
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL("libc.so.6", use_errno=True).prctl(_PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+        except OSError:
+            pass
+    if os.getppid() != parent_pid:
+        os._exit(128 + signal.SIGTERM)
+
+
+def _terminate_child(pid, grace_seconds=1.5):
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + grace_seconds
+    while True:
+        try:
+            done_pid, _ = _waitpid_no_eintr(pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if done_pid == pid:
+            return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        _waitpid_no_eintr(pid, 0)
+    except ChildProcessError:
+        pass
 
 
 def _run_both_exports(task, directory):
@@ -364,45 +325,84 @@ def _run_both_exports(task, directory):
     baseline_path = Path(task["artifacts"]["baselineWorkbook"])
     workbook = openpyxl.load_workbook(baseline_path)
     result_path = directory / "before-export.pkl"
+    parent_pid = os.getpid()
     sys.stdout.flush()
     sys.stderr.flush()
+
+    sigmask_supported = hasattr(signal, "pthread_sigmask") and bool(_TERMINATED_SIGNALS)
+    previous_handlers = {}
+    active_child_pid = None
+
+    def handle_termination_signal(signum, _frame):
+        nonlocal active_child_pid
+        child_pid = active_child_pid
+        active_child_pid = None
+        if child_pid is not None:
+            _terminate_child(child_pid)
+        try:
+            result_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    if sigmask_supported:
+        signal.pthread_sigmask(signal.SIG_BLOCK, _TERMINATED_SIGNALS)
     try:
-        pid = os.fork()
-    except OSError:
-        return export(task, "before", directory, preloaded_workbook=workbook), export(task, "after", directory)
-
-    if pid == 0:
-        exit_code = 0
         try:
-            payload = ("ok", export(task, "before", directory, preloaded_workbook=workbook))
-        except PreviewBlocked as error:
-            payload = ("blocked", (error.code, str(error)))
-        except Exception as error:
-            payload = ("error", repr(error))
-        try:
-            result_path.write_bytes(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))
-        except Exception:
-            exit_code = 1
-        os._exit(exit_code)
+            pid = os.fork()
+        except OSError:
+            if sigmask_supported:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATED_SIGNALS)
+            return export(task, "before", directory, preloaded_workbook=workbook), export(task, "after", directory)
 
-    child_reaped = False
+        if pid == 0:
+            for sig in _TERMINATED_SIGNALS:
+                signal.signal(sig, signal.SIG_DFL)
+            if sigmask_supported:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATED_SIGNALS)
+            _set_parent_death_signal(parent_pid)
+            exit_code = 0
+            try:
+                payload = ("ok", export(task, "before", directory, preloaded_workbook=workbook))
+            except PreviewBlocked as error:
+                payload = ("blocked", (error.code, str(error)))
+            except Exception as error:
+                payload = ("error", repr(error))
+            try:
+                result_path.write_bytes(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))
+            except Exception:
+                exit_code = 1
+            os._exit(exit_code)
+
+        active_child_pid = pid
+        for sig in _TERMINATED_SIGNALS:
+            previous_handlers[sig] = signal.signal(sig, handle_termination_signal)
+    finally:
+        if sigmask_supported:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATED_SIGNALS)
+
+    status = 0
     try:
         after_result = export(task, "after", directory, preloaded_workbook=workbook)
     except BaseException:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        _waitpid_no_eintr(pid)
-        child_reaped = True
+        child_pid = active_child_pid
+        active_child_pid = None
+        if child_pid is not None:
+            _terminate_child(child_pid)
         try:
             result_path.unlink(missing_ok=True)
         except OSError:
             pass
         raise
+    else:
+        child_pid = active_child_pid
+        if child_pid is not None:
+            _, status = _waitpid_no_eintr(child_pid, 0)
+            active_child_pid = None
     finally:
-        if not child_reaped:
-            _, status = _waitpid_no_eintr(pid)
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
 
     try:
         raw_payload = result_path.read_bytes() if result_path.exists() else None

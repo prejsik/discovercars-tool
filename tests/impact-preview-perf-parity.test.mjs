@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -28,7 +28,7 @@ function runNormalize(source, target) {
   });
 }
 
-async function createPreviewFixture(t, count = 8) {
+async function createPreviewFixture(t, count = 8, { scenarioIdSuffix = "" } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "impact-parity-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const now = new Date();
@@ -65,7 +65,7 @@ async function createPreviewFixture(t, count = 8) {
     run_id: "source-parity-1",
     locations: ["Test Airport"],
     scenarios: dates.map((start_date, i) => ({
-      scenario_id: `s${i}`,
+      scenario_id: `s${i}${scenarioIdSuffix}`,
       start_date,
       rental_days: 2,
       top_3_plus_mm_by_location: { "Test Airport": view },
@@ -108,7 +108,7 @@ async function createPreviewFixture(t, count = 8) {
     proposed: structuredClone(documents),
     artifacts,
   };
-  return { dir, now, request };
+  return { dir, now, request, final };
 }
 
 test("impact_preview.py produces identical output in forked parallel and sequential modes (changes and no-changes)", async (t) => {
@@ -135,26 +135,89 @@ test("impact_preview.py produces identical output in forked parallel and sequent
   }
 });
 
-test("impact_preview.py returns identical machine-readable errors for malformed tasks and failed exports", async (t) => {
+test("real XLSX export failure on illegal Excel characters (U+0001 in scenario_id) blocks preview with engine_failed", async (t) => {
+  const { request, now } = await createPreviewFixture(t, 2, { scenarioIdSuffix: "\x01" });
+  request.proposed.excel.min_excel_change_pln_day = 20;
+  await assert.rejects(adapter.runImpactPreview(request, { now }), { code: "engine_failed" });
+});
+
+test("impact_preview.py returns machine-readable errors for malformed tasks and asymmetric failures", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "impact-py-errors-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const brokenTask = join(dir, "broken.json");
   await writeFile(brokenTask, "{not valid json");
-  for (const seq of ["0", "1"]) {
-    const res = spawnSync(pythonBin, [previewScript, brokenTask], {
-      encoding: "utf8",
-      windowsHide: true,
-      env: { ...process.env, IMPACT_PREVIEW_SEQUENTIAL: seq, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
-    });
-    assert.equal(res.status, 0);
-    assert.equal(JSON.parse(res.stdout).error.code, "engine_failed");
-  }
+  const res = spawnSync(pythonBin, [previewScript, brokenTask], {
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+  });
+  assert.equal(res.status, 0);
+  assert.equal(JSON.parse(res.stdout).error.code, "engine_failed");
 
   // Asymmetric failure: before succeeds, after fails max_import_rows -> child must be cleaned up cleanly.
   const { request, now } = await createPreviewFixture(t, 5);
   request.proposed.excel.max_import_rows = 4;
   await assert.rejects(adapter.runImpactPreview(request, { now }), { code: "engine_failed" });
+});
+
+test("SIGTERM to impact_preview.py terminates forked child cleanly with no surviving worker or late writes", { skip: process.platform === "win32" }, async (t) => {
+  const { dir, request, final } = await createPreviewFixture(t, 400);
+  const stageDir = await mkdtemp(join(tmpdir(), "impact-sigterm-stage-"));
+  t.after(() => rm(stageDir, { recursive: true, force: true }));
+  const taskPath = join(stageDir, "task.json");
+  const exportInput = { decisions: final.decisions.map(({ dom_repricing, ...item }) => item) };
+  await writeFile(taskPath, JSON.stringify({
+    ...request,
+    artifacts: {
+      baselineWorkbook: request.artifacts.baselineWorkbook.path,
+      baselineManifest: request.artifacts.baselineManifest.path,
+    },
+    before: exportInput,
+    after: exportInput,
+  }));
+
+  const parent = spawn(pythonBin, [previewScript, taskPath], {
+    cwd: stageDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+  });
+
+  const listChildPids = (ppid) => {
+    const out = spawnSync("ps", ["--ppid", String(ppid), "-o", "pid="], { encoding: "utf8" });
+    return (out.stdout || "").trim().split(/\s+/).filter(Boolean).map(Number).filter(Number.isFinite);
+  };
+
+  let observedChildPids = [];
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline && parent.exitCode === null && parent.signalCode === null) {
+    const kids = listChildPids(parent.pid);
+    if (kids.length > 0) {
+      observedChildPids = kids;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.ok(observedChildPids.length > 0, "expected forked child worker to spawn before SIGTERM");
+
+  parent.kill("SIGTERM");
+  const exitInfo = await new Promise((resolve) => parent.once("close", (code, signal) => resolve({ code, signal })));
+  assert.equal(exitInfo.signal, "SIGTERM");
+
+  for (const childPid of observedChildPids) {
+    assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" }, `forked child ${childPid} survived parent SIGTERM`);
+  }
+
+  const snapshotAfterExit = async () => {
+    const entries = (await readdir(stageDir)).sort();
+    const stats = await Promise.all(entries.map(async (name) => [name, (await stat(join(stageDir, name))).size]));
+    return JSON.stringify(stats);
+  };
+  const beforeQuiet = await snapshotAfterExit();
+  assert.ok(!beforeQuiet.includes("before-export.pkl"), "before-export.pkl must be cleaned up on SIGTERM");
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(await snapshotAfterExit(), beforeQuiet, "no late writes may occur after parent exits");
+  assert.ok(dir.length > 0);
 });
 
 test("impact_normalize.py supports both post-#81 slim and pre-#81 full formats, trailing whitespace, and rejects corruption", async (t) => {
