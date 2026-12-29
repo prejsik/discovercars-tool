@@ -18,10 +18,12 @@ import {knownGroups} from './policy.mjs';
 import {reportFreshness} from './panel-format.mjs';
 
 const dayLabel=day=>`${day.slice(8)}.${day.slice(5,7)}.${day.slice(0,4)}`;
-const shortMoney=value=>value===null?'—':new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0,notation:value>=10000?'compact':'standard'}).format(value);
+const SHORT_MONEY_STD=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0,notation:'standard'});
+const SHORT_MONEY_CMP=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0,notation:'compact'});
+const shortMoney=value=>value===null?'—':(value>=10000?SHORT_MONEY_CMP:SHORT_MONEY_STD).format(value);
 const tabs=[['attention','Przegląd rynku',ListFilter],['top-one','Stawki Top1',Table2],['chart','Wykres',ChartLine],['calendar','Kalendarz cen',CalendarDays],['excel','Stawki w Excelu',FileSpreadsheet]];
 
-export function MarketWorkspace({model,workspace,service,calendar,market,request,onRules,active=true,rulesModel=model}) {
+export const MarketWorkspace = React.memo(function MarketWorkspace({model,workspace,service,calendar,market,request,onRules,active=true,rulesModel=model}) {
   const [view,setView]=useState('attention');const {data,busy,error,load}=market;const handledRequest=useRef(null);
   const [location,setLocation]=useState('*');const [transmission,setTransmission]=useState('automatic');
   const [durations,setDurations]=useState([3]);const [from,setFrom]=useState('');const [to,setTo]=useState('');const [month,setMonth]=useState(warsawToday().slice(0,7));
@@ -31,7 +33,7 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
   const [mapLocations,setMapLocations]=useState(null);
   const shownDuration=durations.includes(calendarDuration)?calendarDuration:durations[0];
   // Back to the map from a branch picked alone in the filter shows all branches again; from a map row it keeps the filter.
-  function changeFilters(patch){if('from' in patch)setFrom(patch.from);if('to' in patch)setTo(patch.to);if('transmission' in patch)setTransmission(patch.transmission);if('location' in patch){setLocation(patch.location);if(patch.location==='*')setMapLocations(old=>old?.length===1?null:old);}}
+  const changeFilters=useCallback(patch=>{if('from' in patch)setFrom(patch.from);if('to' in patch)setTo(patch.to);if('transmission' in patch)setTransmission(patch.transmission);if('location' in patch){setLocation(patch.location);if(patch.location==='*')setMapLocations(old=>old?.length===1?null:old);}},[]);
   const [selected,setSelected]=useState(null);const neighbors=useRef([]);const selectRow=useCallback((row,items=[])=>{neighbors.current=items;setSelected(row);},[]);
   /** The branch filter: null = all; one branch opens it (detail, chart, calendar, Excel); several narrow the map and Top1. */
   function changeLocations(values){setMapLocations(values);setLocation(values?.length===1?values[0]:'*');selectRow(null);}
@@ -42,7 +44,9 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
   const groups=knownGroups(model),group=excelGroup??(groups.includes('CDMV')?'CDMV':groups[0]);
   const zone=branchZones.includes(excelZone)?excelZone:branchZones[0]??'';
   useEffect(()=>{if(view==='excel')setExcelVisited(true);},[view]);
-  const excelSelection={group,zone,duration:durations.includes(excelDuration)?excelDuration:durations[0]??3,transmission,from,to};
+  const excelDurationResolved=durations.includes(excelDuration)?excelDuration:durations[0]??3;
+  const excelSelection=useMemo(()=>({group,zone,duration:excelDurationResolved,transmission,from,to}),[group,zone,excelDurationResolved,transmission,from,to]);
+  const attentionFilters=useMemo(()=>({from,to,transmission,location}),[from,to,transmission,location]);
   function changeExcel(patch) {
     if ('group' in patch) setExcelGroup(patch.group);
     if ('zone' in patch) {setExcelZone(patch.zone);const item=marketLocations.find(l=>l.zones.includes(patch.zone));if(item){setLocation(item.scraper_label);}}
@@ -90,14 +94,14 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
       {data&&<>
         {data.report.quality==='failure'&&<div className="alert">Dane rynku są dostępne. Ten przebieg nie opublikował nowych plików Excel.</div>}
       </>}
-      <div hidden={view!=='attention'||!data}><AttentionView excelSelection={excelSelection} active={active&&view==='attention'} rulesModel={rulesModel} onRules={onRules} onExcel={openExcel} band={band} reason={reason} filters={{from,to,transmission,location}} mapLocations={mapLocations} onFilters={changeFilters} calendar={calendar} model={model} workspace={workspace} service={service} key={request?.id??"default"} request={request} data={data} onSelect={selectRow} selected={selected}/></div>
+      <div hidden={view!=='attention'||!data}><AttentionView excelSelection={excelSelection} active={active&&view==='attention'} rulesModel={rulesModel} onRules={onRules} onExcel={openExcel} band={band} reason={reason} filters={attentionFilters} mapLocations={mapLocations} onFilters={changeFilters} calendar={calendar} model={model} workspace={workspace} service={service} key={request?.id??"default"} request={request} data={data} onSelect={selectRow} selected={selected}/></div>
       {data&&<>
         {view!=='calendar'&&!rangeValid&&<p className="alert error">Wybierz prawidłowy zakres dat, nie dłuższy niż rok.</p>}
         {!durations.length&&<p className="alert">Wybierz co najmniej jedną długość najmu.</p>}
-        {view==='top-one'&&<TopOneComparison data={data} locations={locations} selected={chosenLocations} days={days} durations={durations} transmission={transmission}
+        {active&&view==='top-one'&&<TopOneComparison data={data} locations={locations} selected={chosenLocations} days={days} durations={durations} transmission={transmission}
          events={calendar.items} onOpen={name=>changeLocations([name])} onSelect={selectRow}/>}
         <div hidden={view==='attention'||view==='top-one'} className="market-counts"><span><strong>{countRows.length}</strong> sprawdzeń w filtrze</span><span>Top1: <strong>{countRows.filter(r=>r.rank===1&&r.marketConfirmed).length}/{countRows.filter(r=>r.rankLabel&&r.marketConfirmed).length}</strong> ocenionych</span><span>Brak MM: <strong>{countRows.filter(r=>r.marketConfirmed&&r.mm===null).length}</strong></span><span>Bez potwierdzonych danych: <strong>{countRows.filter(r=>!r.marketConfirmed).length}</strong></span></div>
-        {(view==='chart'||view==='calendar')&&location==='*'?<p>Wybierz jeden oddział: w filtrze „Oddział” kliknij „tylko” przy jego nazwie. Zestawienie wielu oddziałów jest w „Przegląd rynku”.</p>:view==='chart'?durations.map(duration=><PriceChart key={duration} rows={series(duration)} scale={scale} duration={duration} onSelect={row=>selectRow(row,series(duration))}/>):view==='calendar'?<>
+        {!active?null:(view==='chart'||view==='calendar')&&location==='*'?<p>Wybierz jeden oddział: w filtrze „Oddział” kliknij „tylko” przy jego nazwie. Zestawienie wielu oddziałów jest w „Przegląd rynku”.</p>:view==='chart'?durations.map(duration=><PriceChart key={duration} rows={series(duration)} scale={scale} duration={duration} onSelect={row=>selectRow(row,series(duration))}/>):view==='calendar'?<>
           <div className="calendar-month"><button className="icon-button" aria-label="Poprzedni miesiąc cen" title="Poprzedni miesiąc" onClick={()=>shiftMonth(-1)}><ChevronLeft size={18}/></button><strong>{monthLabel(month)}</strong><button className="icon-button" aria-label="Następny miesiąc cen" title="Następny miesiąc" onClick={()=>shiftMonth(1)}><ChevronRight size={18}/></button></div>
           {durations.length>=2&&<div className="segmented" role="group" aria-label="Długość widocznego kalendarza">{durations.map(d=><button key={d} aria-pressed={shownDuration===d} onClick={()=>setCalendarDuration(d)}>{d} dni</button>)}</div>}
           {[shownDuration].filter(Boolean).map(duration=><PriceCalendar key={duration} showDurationHeading={durations.length>1} month={month} rows={series(duration,true)} duration={duration} events={calendar.items} zones={applicableZones} reportDates={data.report.startDates} onSelect={row=>selectRow(row,series(duration,true))}/>)}
@@ -109,7 +113,7 @@ export function MarketWorkspace({model,workspace,service,calendar,market,request
       </>}
     </div>
   </section>;
-}
+});
 
 function PriceChart({rows,duration,scale,onSelect}) {
   const container=useRef(null);const [width,setWidth]=useState(800);const [hovered,setHovered]=useState(null);

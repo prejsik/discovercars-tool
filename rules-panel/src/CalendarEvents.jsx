@@ -1,17 +1,21 @@
 import {dayLabel} from './operations.mjs';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, ArchiveRestore, CalendarDays, Pencil, Plus, RotateCcw, Save, X } from 'lucide-react';
 import { locationOptions } from './editor.mjs';
 import {LocationSelectOptions} from './LocationSelectOptions.jsx';
 import { timestamp } from './display.mjs';
 import { warsawToday } from './market-model.mjs';
 
+const EMPTY_EVENTS = [];
 export function useCalendarEvents(service) {
   const [data,setData]=useState(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
   const refresh=useCallback(async()=>{setBusy(true);setError('');try{setData(await service.calendarEvents());}catch(e){setError(e.message);}finally{setBusy(false);}},[service]);
   useEffect(()=>{refresh();},[refresh]);
-  async function save(event){setBusy(true);setError('');try{const next=await service.saveCalendarEvent({expectedRevision:data?.revision??null,event});setData(next);return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}}
-  return {items:data?.items??[],ready:data!==null,error,busy,refresh,save};
+  const revision=data?.revision??null;
+  const save=useCallback(async(event)=>{setBusy(true);setError('');try{const next=await service.saveCalendarEvent({expectedRevision:revision,event});setData(next);return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}},[service,revision]);
+  const items=data?.items??EMPTY_EVENTS;
+  const ready=data!==null;
+  return useMemo(()=>({items,ready,error,busy,refresh,save}),[items,ready,error,busy,refresh,save]);
 }
 
 export function CalendarEvents({calendar,model}) {

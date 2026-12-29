@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useMemo} from 'react';
 import {X,ChevronUp,ChevronDown,ExternalLink,FileSpreadsheet,ArrowRight} from 'lucide-react';
-import {previewPolicy} from './policy.mjs';
+import {createPolicyPreviewer} from './policy.mjs';
 import {bandLabel,bandEvidence} from './band-matrix.mjs';
 import {money,scenarioLink} from './market-model.mjs';
 import {locationLabel} from './operations.mjs';
@@ -12,7 +12,8 @@ import {mixedBand} from './attention-map.mjs';
 export function BandDetail({date,cell,zone,group,result,location,transmission,data,model,workspace,service,onClose,onMove,canPrevious,canNext,onSelect,onRules,onExcel,rulesModel=model}) {
  const dialog=useRef(null),heading=useRef(null),previous=useRef(document.activeElement);
  const evidence=bandEvidence(result,cell.band[0]),record=evidence?.rows.find(row=>row.date===date);
- const minima=useMemo(()=>!zone||!group?[]:Array.from({length:cell.band[1]-cell.band[0]+1},(_,i)=>previewPolicy(rulesModel,{zone,group,pickupDate:date,duration:cell.band[0]+i}).floor).filter(Number.isFinite),[rulesModel,zone,group,date,cell.band]);
+ const preview=useMemo(()=>createPolicyPreviewer(rulesModel),[rulesModel]);
+ const minima=useMemo(()=>!zone||!group?[]:Array.from({length:cell.band[1]-cell.band[0]+1},(_,i)=>preview({zone,group,pickupDate:date,duration:cell.band[0]+i}).floor).filter(Number.isFinite),[preview,zone,group,date,cell.band]);
  const floor=minima.length?(Math.min(...minima)===Math.max(...minima)?money(minima[0]):money(Math.min(...minima))+'–'+money(Math.max(...minima))):'Brak minimum';
  const enriched=row=>({...row,excelSelection:{zone,group},excelEvidence:evidence});
  const selected=enriched(cell.rows[0]??{date,duration:cell.band[0],location,transmission});

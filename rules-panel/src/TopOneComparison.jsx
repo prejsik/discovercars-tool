@@ -39,7 +39,10 @@ export function TopOneComparison({data,locations,selected,days,durations,transmi
    legend={<><span><i className="legend-square tone-under-2" aria-hidden="true"/>MM Cars Rental</span><span><i className="legend-square tone-neutral" aria-hidden="true"/>Konkurencja</span><span><i className="legend-square tone-nodata" aria-hidden="true"/>? brak danych</span><span>Top1 · PLN brutto/dobę · udział MM wśród par z obiema cenami, z remisami</span></>}
    renderCell={({location},date,zones)=>{
     if(!reportDates.has(date))return <span className="map-cell tone-nodata" title="Brak danych" role="img" aria-label="Brak danych">?</span>;
-    const entries=eventsForDay(events,date,zones);
+    const entries=events.length?eventsForDay(events,date,zones):[];
+    const locName=locationLabel(location);
+    const dayStr=weekdayDate(date);
+    const eventSuffix=entries.length?' · '+entries.map(e=>e.title).join(', '):'';
     return <div className="top-one-quotes">{durations.map((duration,index)=>{
      const row=indexed.get(`${date}|${duration}|${location}|${transmission}`);
      const mm=Number.isFinite(row?.mm),competitor=Number.isFinite(row?.competitor);
@@ -47,7 +50,7 @@ export function TopOneComparison({data,locations,selected,days,durations,transmi
      const available=own||competitor;
      const rate=available?money(own?row.mm:row.competitor):'?';
      const provider=own?'MM Cars Rental':row?.provider??'Konkurencja';
-     const label=`${locationLabel(location)}, ${weekdayDate(date)}, ${duration} ${duration===1?'dzień':'dni'}: ${available?`${rate} PLN/dobę · ${provider}`:'Brak danych'}${entries.length?' · '+entries.map(e=>e.title).join(', '):''}`;
+     const label=`${locName}, ${dayStr}, ${duration} ${duration===1?'dzień':'dni'}: ${available?`${rate} PLN/dobę · ${provider}`:'Brak danych'}${eventSuffix}`;
      const content=<>{durations.length>1&&<small>{duration} d</small>}<strong>{rate}</strong>{index===0&&entries.length>0&&<CalendarDays size={12} aria-hidden="true"/>}</>;
      return available?<button key={duration} className={`map-cell tone-${own?'under-2':'neutral'}`} aria-label={label} title={label}
       onClick={()=>onSelect(row,days.map(day=>indexed.get(`${day}|${duration}|${location}|${transmission}`)).filter(Boolean))}>{content}</button>

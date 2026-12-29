@@ -25,3 +25,28 @@ export function locationCoverage(location,data){
  const missing=dates.filter(date=>durations.some(duration=>!rows.get(`${date}|${duration}`)?.marketConfirmed)).length;
  return {missing,total:dates.length,label:missing?`Braki ${missing} z ${dates.length} dni · niepotwierdzone ceny lub brak scenariusza`:`Komplet · ${countLabel(dates.length,'dzień','dni','dni')}`};
 }
+export function locationCoverageMap(locations,data){
+ const out=new Map();
+ if(!data){for(const l of locations)out.set(l.id,null);return out;}
+ const inReport=new Set((data.locations??[]).map(l=>l.scraper_label));
+ const dates=data.report?.startDates??[],durations=data.report?.durations??[];
+ const byLoc=new Map();
+ for(const r of data.rows??[]){
+  if(r.transmission!=='all')continue;
+  let m=byLoc.get(r.location);
+  if(!m){m=new Map();byLoc.set(r.location,m);}
+  m.set(`${r.date}|${r.duration}`,Boolean(r.marketConfirmed));
+ }
+ for(const l of locations){
+  if(!inReport.has(l.scraper_label)){out.set(l.id,{missing:null,total:0,label:'Punkt poza zakresem tego raportu'});continue;}
+  if(!dates.length||!durations.length){out.set(l.id,null);continue;}
+  const rows=byLoc.get(l.scraper_label);
+  if(!rows||!rows.size){out.set(l.id,{missing:null,total:dates.length,label:'Brak pozycji tego punktu w raporcie · nie potwierdzono zakresu'});continue;}
+  let missing=0;
+  for(const date of dates){
+   for(const duration of durations){if(!rows.get(`${date}|${duration}`)){missing++;break;}}
+  }
+  out.set(l.id,{missing,total:dates.length,label:missing?`Braki ${missing} z ${dates.length} dni · niepotwierdzone ceny lub brak scenariusza`:`Komplet · ${countLabel(dates.length,'dzień','dni','dni')}`});
+ }
+ return out;
+}

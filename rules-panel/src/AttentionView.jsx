@@ -6,18 +6,18 @@ import {validDate,dateRange} from './market-model.mjs';
 import {branchOverview,countLabel,locationLabel} from './operations.mjs';
 import {BandMatrix} from './BandMatrix.jsx';
 import {ReserveScenarios} from './ReserveScenarios.jsx';
-export function AttentionView({data,onSelect,request,model,workspace,service,calendar,onRules,onExcel,active=true,rulesModel=model,filters,onFilters,band,reason,excelSelection,mapLocations=null}) {
+export const AttentionView=React.memo(function AttentionView({data,onSelect,request,model,workspace,service,calendar,onRules,onExcel,active=true,rulesModel=model,filters,onFilters,band,reason,excelSelection,mapLocations=null}) {
  const {from,to,transmission}=filters;
  const location=filters.location==='*'?'':filters.location;
  const setLocation=value=>onFilters({location:value||'*'});
  const [highlight,setHighlight]=useState(request?.row?.date??'');
  const rangeValid=validDate(from)&&validDate(to)&&from<=to&&Date.parse(to)-Date.parse(from)<366*86400000;
- const rows=useMemo(()=>(rangeValid?data?.rows??[]:[]).filter(r=>r.transmission===transmission&&r.duration>=2&&r.duration<=14&&r.date>=from&&r.date<=to),[data,from,to,transmission,rangeValid]);
+ const rows=useMemo(()=>(active||location)&&(rangeValid?data?.rows??[]:[]).length?(data?.rows??[]).filter(r=>r.transmission===transmission&&r.duration>=2&&r.duration<=14&&r.date>=from&&r.date<=to):[],[data,from,to,transmission,rangeValid,active,location]);
  const branches=useMemo(()=>branchOverview(rows),[rows]);
  useEffect(()=>{onSelect(null);},[from,to,transmission,location,reason,onSelect]);
 
  const dates=useMemo(()=>rangeValid?dateRange(from,to):[],[from,to,rangeValid]);
- const map=useMemo(()=>buildAttentionMap(rows,dates,band,data?.report?.durations),[rows,dates,band,data?.report?.durations]);
+ const map=useMemo(()=>active?buildAttentionMap(rows,dates,band,data?.report?.durations):[],[rows,dates,band,data?.report?.durations,active]);
  // The branch filter narrows the map and prev/next; a branch outside it, or picked alone, steps through all branches.
  const picked=useMemo(()=>mapLocations===null?map:map.filter(branch=>mapLocations.includes(branch.location)),[map,mapLocations]);
  const visibleMap=reason==='all'?picked:picked.filter(branch=>branch.cells.some(cell=>cell.problem));
@@ -26,6 +26,7 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
  const reserveRows=useMemo(()=>location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location)),[rows,location,mapLocations]);
  function openBranch(name,date=''){setLocation(name);setHighlight(date);}
  const position=navigation.findIndex(item=>item.location===location),summary=branches.find(item=>item.location===location);
+ if(!active&&!location)return null;
  if(reason==='reserve')return <ReserveScenarios rows={reserveRows} location={location} onSelect={onSelect}/>;
  return <section className="attention-view" aria-label="Przegląd oddziałów">
  {location?<header className="branch-header"><div className="branch-breadcrumb">
@@ -41,4 +42,4 @@ export function AttentionView({data,onSelect,request,model,workspace,service,cal
  {!location&&rows.length>0&&!picked.length&&<p>Wybierz co najmniej jeden oddział.</p>}
  {!location&&rows.length>0&&picked.length>0&&reason==='problems'&&!visibleMap.length&&<p>Brak oddziałów z problemami w wybranym paśmie.</p>}
  </section>;
-}
+});

@@ -2,7 +2,7 @@ import {dayLabel} from './operations.mjs';
 import {monthLabel} from './visual-format.mjs';
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, LockKeyhole, Pencil, CalendarDays } from 'lucide-react';
-import { DURATION_BANDS, knownGroups, previewPolicy } from './policy.mjs';
+import { DURATION_BANDS, knownGroups, createPolicyPreviewer } from './policy.mjs';
 import { locationOptions } from './editor.mjs';
 import {LocationSelectOptions} from './LocationSelectOptions.jsx';
 import './price-views.css';
@@ -10,7 +10,8 @@ import { CalendarEvents } from './CalendarEvents.jsx';
 import { eventsForDay } from './market-model.mjs';
 import './market.css';
 
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw'}).format(new Date());
+const TODAY_FMT=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw'});
+const today=()=>TODAY_FMT.format(new Date());
 const label=([low,high])=>low===high?`${low} ${low===1?'dzień':'dni'}`:`${low}–${high} dni`;
 export function RuleCalendar({model,rules,onEdit,blocked,draft,calendar}) {
   const zones=useMemo(()=>locationOptions(model),[model]);const groups=useMemo(()=>knownGroups(model),[model]);
@@ -22,11 +23,12 @@ export function RuleCalendar({model,rules,onEdit,blocked,draft,calendar}) {
     return Array.from({length:count},(_,i)=>`${month}-${String(i+1).padStart(2,'0')}`);
   },[month]);
   const selected=dates.includes(day)?day:dates[0];
-  const checks=useMemo(()=>dates.map(pickupDate=>previewPolicy(model,{zone,group,duration,pickupDate})),[model,zone,group,duration,dates]);
+  const preview=useMemo(()=>createPolicyPreviewer(model),[model]);
+  const checks=useMemo(()=>dates.map(pickupDate=>preview({zone,group,duration,pickupDate})),[preview,zone,group,duration,dates]);
   const result=checks[dates.indexOf(selected)];
   const counts=new Map();checks.forEach(c=>counts.set(c.floor,(counts.get(c.floor)??0)+1));
   const typical=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0];
-  const allBands=useMemo(()=>DURATION_BANDS.map(([low])=>previewPolicy(model,{zone,group,duration:low,pickupDate:selected})),[model,zone,group,selected]);
+  const allBands=useMemo(()=>DURATION_BANDS.map(([low])=>preview({zone,group,duration:low,pickupDate:selected})),[preview,zone,group,selected]);
   const matched=rules.filter(rule=>result.matchedRuleIds.includes(rule.id));
   const offset=(new Date(`${dates[0]}T12:00:00Z`).getUTCDay()+6)%7;
   const shift=step=>{const [year,m]=month.split('-').map(Number);setMonth(new Date(Date.UTC(year,m-1+step,1)).toISOString().slice(0,7));};

@@ -36,7 +36,8 @@ export function xml(bytes, handlers, fast) {
 }
 
 // Read-only projection. Hidden/filter state never removes tariff rows.
-export function workbookRows(bytes, sheetName) {
+export function workbookRows(bytes, sheetName, columns = null) {
+  const keepCols = columns ? new Set(columns) : null;
   let expanded=0;const names=new Set();
   const meta=unzipSync(bytes,{filter:file=>{
     if(names.has(file.name) || file.name.includes('..')) fail('Nieprawidłowe archiwum XLSX.');
@@ -65,7 +66,10 @@ export function workbookRows(bytes, sheetName) {
   });
   const sheet=unzipSync(bytes,{filter:file=>file.name===path});
   const rows=[];let row={};let ref;let type;let formula=false;const open=[];
-  const store=()=>{row[ref]=formula?null:type==='s'?strings[Number(value)]:type==='inlineStr'||type==='str'||type==='d'?value:value===''?null:Number(value);};
+  const store=()=>{
+    if(keepCols && !keepCols.has(ref)) return;
+    row[ref]=formula?null:type==='s'?strings[Number(value)]:type==='inlineStr'||type==='str'||type==='d'?value:value===''?null:Number(value);
+  };
   xml(sheet[path],{
     opentag:node=>{
       open.push(node);
@@ -106,9 +110,33 @@ export function selectRates(rows,query) {
   const band=rateBand(query.duration);
   return rows.filter(row=>row.A===query.group && row.D===query.zone).map(row=>({start:date(row.G,rows.date1904),end:date(row.H,rows.date1904),rate:row[band[2]]==null||row[band[2]]===''?null:number(Number(row[band[2]]))})).filter(row=>row.start&&row.end);
 }
+const RATE_RE = /^([\d\s\u00a0]+,\d{2}) PLN\/d$/;
+const MM_RE = /mm\s+cars\s+rental/i;
+const RANK_RE = /^Top\s+(\d+)$/i;
+const DIGITS_RE = /^\d+$/;
 const displayedRate = value => {
-  const match=String(value??'').match(/^([\d\s\u00a0]+,\d{2}) PLN\/d$/);
-  return match?Number(match[1].replace(/\s/g,'').replace(',','.')):null;
+  if (typeof value !== 'string' || !value.endsWith(' PLN/d')) return null;
+  const end = value.length - 6;
+  if (end < 4 || value.charCodeAt(end - 3) !== 44) return null; // ','
+  if (end <= 15) {
+    let num = 0;
+    let seenDigit = false;
+    let fastOk = true;
+    for (let i = 0; i < end - 3; i++) {
+      const c = value.charCodeAt(i);
+      if (c >= 48 && c <= 57) { num = num * 10 + (c - 48); seenDigit = true; }
+      else if (c === 32 || c === 160 || c === 9) continue;
+      else { fastOk = false; break; }
+    }
+    if (fastOk && seenDigit) {
+      const d1 = value.charCodeAt(end - 2) - 48;
+      const d2 = value.charCodeAt(end - 1) - 48;
+      if (d1 >= 0 && d1 <= 9 && d2 >= 0 && d2 <= 9) return (num * 100 + d1 * 10 + d2) / 100;
+      return null;
+    }
+  }
+  const match = value.match(RATE_RE);
+  return match ? Number(match[1].replace(/\s/g, '').replace(',', '.')) : null;
 };
 export function readMarket(bytes,query) {
   return readMarketRows(bytes).filter(row=>row.duration===query.duration&&row.location===query.location
@@ -117,34 +145,65 @@ export function readMarket(bytes,query) {
 }
 
 export function readMarketRows(bytes) {
-  const match=strFromU8(bytes).match(/<script type="application\/json" id="report-data">([\s\S]*?)<\/script>/);
-  if(!match) fail('Brak obsługiwanych danych rynku w raporcie.');
-  const data=JSON.parse(match[1]);
+  const html = strFromU8(bytes);
+  const marker = '<script type="application/json" id="report-data">';
+  const start = html.indexOf(marker);
+  if (start < 0) fail('Brak obsługiwanych danych rynku w raporcie.');
+  const jsonStart = start + marker.length;
+  const end = html.indexOf('</script>', jsonStart);
+  if (end < 0) fail('Brak obsługiwanych danych rynku w raporcie.');
+  const data = JSON.parse(html.slice(jsonStart, end));
   if(!Array.isArray(data.scenarios)||data.scenarios.length>20000) fail('Nieprawidłowe dane rynku.');
-  const result=[];const keys=new Set();
+  const result=[];const keys=new Set();const validDates=new Set();
   for(const scenario of data.scenarios) {
-    if(!validDate(scenario.date)||!Number.isInteger(Number(scenario.duration))||Number(scenario.duration)<1||Number(scenario.duration)>35||!Array.isArray(scenario.rows)) fail('Nieprawidłowy scenariusz rynku.');
+    const scDate = scenario.date;
+    if (!validDates.has(scDate)) {
+      if (!validDate(scDate)) fail('Nieprawidłowy scenariusz rynku.');
+      validDates.add(scDate);
+    }
+    const dur = Number(scenario.duration);
+    if(!Number.isInteger(dur)||dur<1||dur>35||!Array.isArray(scenario.rows)) fail('Nieprawidłowy scenariusz rynku.');
+    const scErrors = Array.isArray(scenario.errors) && scenario.errors.length ? scenario.errors : null;
     for(const [location,type,automatic,all] of scenario.rows) {
-      if(typeof location!=='string'||!['airport','branch'].includes(type)) fail('Nieprawidłowa lokalizacja rynku.');
-      for(const [transmission,values] of [['automatic',automatic],['all',all]]) {
-        const key=`${scenario.date}|${scenario.duration}|${location}|${transmission}`;
+      if(typeof location!=='string'||(type!=='airport'&&type!=='branch')) fail('Nieprawidłowa lokalizacja rynku.');
+      for (let t = 0; t < 2; t++) {
+        const transmission = t === 0 ? 'automatic' : 'all';
+        const values = t === 0 ? automatic : all;
+        const key=`${scDate}|${scenario.duration}|${location}|${transmission}`;
         if(keys.has(key)) fail('Powtórzone pozycje rynku.');keys.add(key);
-        const offers=Array.isArray(values)?[[0,2],[5,7],[8,10]].map(([name,price])=>({provider:values[name],rate:displayedRate(values[price])}))
-          .filter(o=>typeof o.provider==='string'&&o.provider&&o.rate!==null&&o.rate>0&&!/mm\s+cars\s+rental/i.test(o.provider)).sort((a,b)=>a.rate-b.rate):[];
+        let bestRate = Infinity;
+        let bestProvider = null;
+        if (Array.isArray(values)) {
+          for (let k = 0; k < 3; k++) {
+            const nameIdx = k === 0 ? 0 : k === 1 ? 5 : 8;
+            const priceIdx = k === 0 ? 2 : k === 1 ? 7 : 10;
+            const prov = values[nameIdx];
+            if (typeof prov === 'string' && prov && !MM_RE.test(prov)) {
+              const rate = displayedRate(values[priceIdx]);
+              if (rate !== null && rate > 0 && rate < bestRate) {
+                bestRate = rate;
+                bestProvider = prov;
+              }
+            }
+          }
+        }
         // This exact collector message means all-car offers exist, but none are
         // automatic. Extraction failures and all other errors still fail closed.
-        const error=Array.isArray(scenario.errors)&&scenario.errors.some(e=>e?.location===location
+        const error = scErrors !== null && scErrors.some(e=>e?.location===location
           &&!(transmission==='all'&&e.error===`No automatic offers available for location "${location}".`));
         const rawMm=displayedRate(values?.[11]);const mm=!error&&rawMm>0?rawMm:null;
-        const competitor=error?null:offers[0]?.rate??null;
-        const rankMatch=String(values?.[13]??'').match(/^Top\s+(\d+)$/i);
-        const rank=mm!==null&&rankMatch?Number(rankMatch[1]):null;
-        const rankLabel=rank?`Top ${rank}`:mm!==null&&values?.[13]==='Poza Top3'?'Poza Top3':null;
+        const competitor=error||bestProvider===null?null:bestRate;
+        const rankStr=values?.[13];
+        const rankMatch=mm!==null&&typeof rankStr==='string'?RANK_RE.exec(rankStr):null;
+        const rank=rankMatch?Number(rankMatch[1]):null;
+        const rankLabel=rank?`Top ${rank}`:mm!==null&&rankStr==='Poza Top3'?'Poza Top3':null;
         const gap=mm!==null&&competitor!==null?Math.round((competitor-mm)*100)/100:null;
-        result.push({key,date:scenario.date,duration:Number(scenario.duration),location,type,transmission,
-          mm,competitor,provider:competitor===null?null:offers[0].provider,rank,rankLabel,
-          cheaperOffers:mm!==null&&/^\d+$/.test(String(values?.[14]??''))?Number(values[14]):null,
-          gap,totalGap:gap===null?null:Math.round(gap*Number(scenario.duration)*100)/100,
+        const cheaperRaw=values?.[14];
+        const cheaperOffers=mm!==null&&cheaperRaw!=null&&DIGITS_RE.test(String(cheaperRaw))?Number(cheaperRaw):null;
+        result.push({key,date:scDate,duration:dur,location,type,transmission,
+          mm,competitor,provider:competitor===null?null:bestProvider,rank,rankLabel,
+          cheaperOffers,
+          gap,totalGap:gap===null?null:Math.round(gap*dur*100)/100,
           marketConfirmed:!error&&(mm!==null||competitor!==null),error});
       }
     }

@@ -1,10 +1,10 @@
-import {DURATION_BANDS,knownGroups,previewPolicy} from './policy.mjs';
+import {DURATION_BANDS,knownGroups,createPolicyPreviewer} from './policy.mjs';
 export const bandLabel=([a,b])=>a===b?`${a} ${a===1?'dzień':'dni'}`:`${a}–${b} dni`;
 export function sampleDates(today){const [y,m]=today.split('-').map(Number);return [today,...Array.from({length:12},(_,i)=>new Date(Date.UTC(y,m+i,1,12)).toISOString().slice(0,10))];}
 export function durationWarnings(model,today){
- const found=new Map(),points=model.locations.locations,groups=knownGroups(model);
- for(const point of points)for(const zone of point.zones)for(const group of groups)for(const pickupDate of sampleDates(today)){
-  const checks=DURATION_BANDS.map(([duration])=>previewPolicy(model,{zone,group,pickupDate,duration}));
+ const found=new Map(),points=model.locations.locations,groups=knownGroups(model),dates=sampleDates(today),preview=createPolicyPreviewer(model);
+ for(const point of points)for(const zone of point.zones)for(const group of groups)for(const pickupDate of dates){
+  const checks=DURATION_BANDS.map(([duration])=>preview({zone,group,pickupDate,duration}));
   for(let i=1;i<checks.length;i++){
    const a=checks[i-1],b=checks[i];if(a.omitted||b.omitted||!Number.isFinite(a.floor)||!Number.isFinite(b.floor)||b.floor<=a.floor)continue;
    const key=JSON.stringify([point.kind,zone,group,i,a.floor,b.floor]);

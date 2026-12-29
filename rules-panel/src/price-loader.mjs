@@ -10,9 +10,7 @@ function requestOptions(signal) {
 // The columns selectRates reads. The others would only take memory on a phone.
 export const RATE_COLUMNS=['A','D','G','H','I','J','K','L','M','N'];
 export function rateRows(bytes) {
-  const rows=workbookRows(bytes,'Sheet1');
-  rows.forEach((row,i)=>{rows[i]=Object.fromEntries(RATE_COLUMNS.filter(column=>column in row).map(column=>[column,row[column]]));});
-  return rows;
+  return workbookRows(bytes,'Sheet1',RATE_COLUMNS);
 }
 const parsers={
   workbook:bytes=>({rates:rateRows(bytes),reviews:workbookRows(bytes,'Recommendations Review')}),
@@ -43,8 +41,10 @@ async function readSource(kind,context,request,{signal,cache}) {
   if(ready&&!ready.bytes)return ready.value;
   bytes??=ready.bytes;
   cache?.delete(kind); // free the previous run before parsing the next one
-  // Cell texts are slices of the whole sheet XML; a copy lets that text go.
-  const value=structuredClone(parsers[kind](bytes));
+  // Cell texts from XML workbooks are slices of the whole sheet XML; a copy lets that text go.
+  // Market rows and JSON summaries are already fresh objects without sheet-XML slices.
+  const parsed=parsers[kind](bytes);
+  const value=kind==='workbook'||kind==='baseline'?structuredClone(parsed):parsed;
   // Report rows kept in memory make the first workbook read twice as slow (V8
   // garbage collection), so until then the report stays as verified bytes.
   cache?.set(kind,kind==='market'&&!cache.has('workbook')&&!cache.has('zones')?{key,bytes}:{key,value});
