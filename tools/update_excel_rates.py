@@ -3829,6 +3829,7 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
     ordered_boundaries = sorted(boundaries)
     columns = config["columns"]
     start_col, end_col = int(columns["pickup_start_date"]), int(columns["pickup_end_date"])
+    booking_start_col = int(columns.get("booking_start_date") or 0)
     data_start = int(config["data_start_row"])
     max_col = ws.max_column
     output = []
@@ -3866,6 +3867,12 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
         for column, day in ((start_col, start), (end_col, end)):
             template = snapshot["cells"][column - 1]["value"]
             ws.cell(row, column).value = format_pickup_date_like_template(day, template)
+        if booking_start_col and cutoff is not None:
+            # A past booking start moves to the export day; a future one stays as the baseline has it.
+            template = snapshot["cells"][booking_start_col - 1]["value"]
+            booking_start = parse_date_value(template)
+            if booking_start is not None and booking_start < cutoff:
+                ws.cell(row, booking_start_col).value = format_pickup_date_like_template(cutoff, template)
     if ws.auto_filter.ref:
         ws.auto_filter.ref = re.sub(r"\d+$", str(ws.max_row), ws.auto_filter.ref)
     return {

@@ -9,6 +9,7 @@
   "columns": {
     "group": 1,
     "zone": 4,
+    "booking_start_date": 5,
     "booking_end_date": 6,
     "pickup_start_date": 7,
     "pickup_end_date": 8,
@@ -16,9 +17,10 @@
   },
   "apply_groups": [
     "CDMV",
+    "CFAV",
     "CGAV",
     "CWAV",
-    "CWMR",
+    "IWMV",
     "EDAV",
     "EDMV"
   ],
@@ -78,7 +80,8 @@
   "excluded_groups": [
     "FVMD",
     "SWAV",
-    "CFAV",
+    "SDAV",
+    "SFAV",
     "PDAH",
     "PDAV"
   ],
@@ -98,9 +101,10 @@
     "enabled": true,
     "base_groups": [
       "CDMV",
+      "CFAV",
       "CGAV",
       "CWAV",
-      "CWMR"
+      "IWMV"
     ],
     "premium_adjustments_pln_day": {
       "EDAV": 1,
