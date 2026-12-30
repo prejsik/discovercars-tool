@@ -94,7 +94,7 @@ function checkDocuments(documents) {
 export async function runImpactPreview(input, { now = new Date() } = {}) {
   const { buildPricingRecommendations } = require("../../src/pricingRecommendations.js");
   const { mergeBrokerMarkupCalibration } = require("../../src/brokerMarkupCalibration.js");
-  const { rebuildDomRecommendation, inputFingerprint, isSourceVerified } = require("../../src/verifyActiveRecommendationsDom.js");
+  const { createRebuildContext, rebuildDomRecommendation, inputFingerprint, isSourceVerified } = require("../../src/verifyActiveRecommendationsDom.js");
   const request = structuredClone(input);
   check(request.schemaVersion === 1 && UUID.test(request.draftRevision) && /^[a-f0-9]{40}$/.test(request.sourceRevision)
     && typeof request.runId === "string" && request.runId.length > 0, "invalid_request", "Immutable request identity is required.");
@@ -200,18 +200,26 @@ export async function runImpactPreview(input, { now = new Date() } = {}) {
       rawAfter = new Map(replay(request.proposed, results).decisions.map((item) => [key(item), item]));
     }
   }
+  const nowMs = now.getTime();
+  const finalRebuildCtx = pricingChanged ? createRebuildContext(final.options) : null;
+  const proposedPricing = pricingOf(request.proposed);
+  const proposedOptions = pricingChanged ? {
+    ...final.options, ...proposedPricing, locationRegistry: request.proposed.locations, excelPolicy: request.proposed.excel,
+    brokerMarkupCalibration: mergeBrokerMarkupCalibration(proposedPricing.brokerMarkupCalibration, values.calibration ?? {})
+  } : null;
+  const proposedRebuildCtx = proposedOptions ? createRebuildContext(proposedOptions) : null;
+  const proposedPolicyFingerprint = proposedRebuildCtx?.policyFingerprint ?? (proposedOptions ? inputFingerprint(proposedOptions) : null);
   const after = { decisions: final.decisions.map((item) => {
-    if (rawBefore.has(key(item)) && isDeepStrictEqual(economic(rawBefore.get(key(item))), economic(item))) {
+    const itemKey = key(item);
+    if (rawBefore.has(itemKey) && isDeepStrictEqual(economic(rawBefore.get(itemKey)), economic(item))) {
       coverage.rawReplayedDecisionCount++;
-      return rawAfter.get(key(item));
+      return rawAfter.get(itemKey);
     }
     const record = item.dom_repricing;
-    if (pricingChanged && record && isSourceVerified(item, final.source_generated_at, now.getTime(), final.options)) {
-      const options = { ...final.options, ...pricingOf(request.proposed), locationRegistry: request.proposed.locations, excelPolicy: request.proposed.excel,
-        brokerMarkupCalibration: mergeBrokerMarkupCalibration(pricingOf(request.proposed).brokerMarkupCalibration, values.calibration ?? {}) };
+    if (pricingChanged && record && isSourceVerified(item, final.source_generated_at, nowMs, final.options, finalRebuildCtx)) {
       // Counterfactual policy stamp is ephemeral; original evidence was independently validated above.
       const simulated = rebuildDomRecommendation(record.input,
-        { ...record, policy_fingerprint: inputFingerprint(options) }, options);
+        { ...record, policy_fingerprint: proposedPolicyFingerprint }, proposedOptions, {}, proposedRebuildCtx);
       if (simulated) { coverage.domReplayedDecisionCount++; return simulated; }
     }
     coverage.frozenMarketDecisionCount++;

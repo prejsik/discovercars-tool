@@ -186,7 +186,201 @@ function lookupLocationDurationMultiplier(location, rentalDays, locationDuration
   };
 }
 
+function compileDurationTable(durationMap) {
+  const rules = [];
+  for (const [key, value] of Object.entries(durationMap || {})) {
+    const parts = String(key).split("-").map((item) => asNumber(item));
+    if (parts.length === 1 && parts[0] !== null) {
+      rules.push({ min: parts[0], max: parts[0], value, source: `duration:${key}`, rawKey: key });
+    } else if (parts.length === 2 && parts[0] !== null && parts[1] !== null) {
+      rules.push({ min: parts[0], max: parts[1], value, source: `duration:${key}`, rawKey: key });
+    }
+  }
+  const byDay = new Array(36).fill(null);
+  for (let d = 1; d <= 35; d++) {
+    for (let i = 0; i < rules.length; i++) {
+      if (d >= rules[i].min && d <= rules[i].max) {
+        byDay[d] = rules[i];
+        break;
+      }
+    }
+  }
+  return { rules, byDay };
+}
+
+function lookupCompiledDuration(rentalDays, compiled) {
+  const duration = asNumber(rentalDays);
+  if (duration === null) return null;
+  if (Number.isInteger(duration) && duration >= 1 && duration <= 35) {
+    return compiled.byDay[duration];
+  }
+  for (let i = 0; i < compiled.rules.length; i++) {
+    const r = compiled.rules[i];
+    if (duration >= r.min && duration <= r.max) return r;
+  }
+  return null;
+}
+
+const PREPARED_CALIBRATION = Symbol("preparedBrokerMarkupCalibration");
+
+function prepareBrokerMarkupCalibration(rawConfig = {}) {
+  if (rawConfig && rawConfig[PREPARED_CALIBRATION] === true) {
+    return rawConfig;
+  }
+  const config = normalizeConfig(rawConfig);
+  const prepared = { [PREPARED_CALIBRATION]: true, config };
+  if (!config.enabled) return prepared;
+  if (config.model === 'fixed_amount') {
+    const fixedByNormLoc = new Map();
+    for (const [key, durations] of Object.entries(config.locationDurationAmounts || {})) {
+      const norm = normalizeKey(key);
+      if (!fixedByNormLoc.has(norm)) {
+        fixedByNormLoc.set(norm, { key, durations: compileDurationTable(durations) });
+      }
+    }
+    prepared.fixedByNormLoc = fixedByNormLoc;
+    prepared.fixedByRawLoc = new Map();
+    prepared.baseGroupsSet = new Set(config.baseGroups || []);
+    prepared.groupSupplementsPlnDay = config.groupSupplementsPlnDay || {};
+    prepared.zoneLocations = config.zoneLocations || null;
+  } else {
+    const locEntries = [];
+    const locByNorm = new Map();
+    for (const [key, value] of Object.entries(config.locationMultipliers || {})) {
+      const norm = normalizeKey(key);
+      const entry = { key, norm, value };
+      locEntries.push(entry);
+      if (norm && !locByNorm.has(norm)) locByNorm.set(norm, entry);
+    }
+    prepared.locEntries = locEntries;
+    prepared.locByNorm = locByNorm;
+    prepared.locCache = new Map();
+    prepared.durationTable = compileDurationTable(config.durationMultipliers);
+    const locDurEntries = [];
+    const locDurByNorm = new Map();
+    for (const [key, durations] of Object.entries(config.locationDurationMultipliers || {})) {
+      const norm = normalizeKey(key);
+      const entry = { key, norm, durations: compileDurationTable(durations) };
+      locDurEntries.push(entry);
+      if (norm && !locDurByNorm.has(norm)) locDurByNorm.set(norm, entry);
+    }
+    prepared.locDurEntries = locDurEntries;
+    prepared.locDurByNorm = locDurByNorm;
+    prepared.locDurCache = new Map();
+  }
+  return prepared;
+}
+
+function lookupPreparedLocation(location, byNorm, entries, cache) {
+  let entry = cache.get(location);
+  if (entry !== undefined) return entry;
+  const normalizedLocation = normalizeKey(location);
+  if (!normalizedLocation) {
+    entry = null;
+  } else {
+    const exact = byNorm.get(normalizedLocation);
+    if (exact) {
+      entry = { match: exact, prefix: false };
+    } else {
+      let found = null;
+      for (let i = 0; i < entries.length; i++) {
+        const candidate = entries[i];
+        if (candidate.norm && normalizedLocation.startsWith(candidate.norm)) {
+          found = { match: candidate, prefix: true };
+          break;
+        }
+      }
+      entry = found;
+    }
+  }
+  cache.set(location, entry);
+  return entry;
+}
+
+function resolvePreparedBrokerMarkupCalibration(item, prepared) {
+  const config = prepared.config;
+  if (!config.enabled) {
+    return { enabled: false, multiplier: 1, percent: 0, source: "disabled" };
+  }
+  if (config.model === 'fixed_amount') {
+    const rawLoc = (prepared.zoneLocations && prepared.zoneLocations[item?.zone || item?.location]) || item?.location;
+    let entry = prepared.fixedByRawLoc.get(rawLoc);
+    if (entry === undefined) {
+      entry = prepared.fixedByNormLoc.get(normalizeKey(rawLoc)) || null;
+      prepared.fixedByRawLoc.set(rawLoc, entry);
+    }
+    const match = entry && lookupCompiledDuration(item?.rental_days, entry.durations);
+    const amount = match && asNumber(match.value);
+    if (amount === null || amount === undefined || amount < 0) {
+      throw new Error(`Missing fixed broker markup: ${rawLoc}/${item?.rental_days} days`);
+    }
+    const group = String(item?.group || '').toUpperCase();
+    const supplements = prepared.groupSupplementsPlnDay;
+    if (group && !prepared.baseGroupsSet.has(group) && !(group in supplements)) {
+      throw new Error(`Missing fixed broker markup group: ${group}`);
+    }
+    const supplement = Number(supplements[group] || 0);
+    return {
+      enabled: true, model: 'fixed_amount', multiplier: 1, percent: null,
+      amountPlnDay: amount + supplement, groupSupplementsPlnDay: supplements,
+      source: `fixed:${entry.key}/${match.rawKey}`
+    };
+  }
+
+  const evidence = item?.markup_evidence;
+  if (!config.manualOnly && evidence?.status === 'supported' && Number.isFinite(evidence.observed_multiplier)
+      && evidence.observed_multiplier >= config.minMultiplier && evidence.observed_multiplier <= config.maxMultiplier) {
+    return { enabled: true, multiplier: evidence.observed_multiplier,
+      percent: Number(((evidence.observed_multiplier - 1) * 100).toFixed(2)), source: 'current-exact-scenario' };
+  }
+
+  let selected = null;
+  const locDurEntry = lookupPreparedLocation(item?.location, prepared.locDurByNorm, prepared.locDurEntries, prepared.locDurCache);
+  if (locDurEntry) {
+    const durationMatch = lookupCompiledDuration(item?.rental_days, locDurEntry.match.durations);
+    if (durationMatch) {
+      selected = {
+        value: durationMatch.value,
+        source: `location-duration:${locDurEntry.match.key}/${durationMatch.rawKey}`
+      };
+    }
+  }
+  if (!selected) {
+    const locEntry = lookupPreparedLocation(item?.location, prepared.locByNorm, prepared.locEntries, prepared.locCache);
+    if (locEntry) {
+      selected = {
+        value: locEntry.match.value,
+        source: `${locEntry.prefix ? "location-prefix" : "location"}:${locEntry.match.key}`
+      };
+    }
+  }
+  if (!selected) {
+    const durationMatch = lookupCompiledDuration(item?.rental_days, prepared.durationTable);
+    if (durationMatch) {
+      selected = { value: durationMatch.value, source: durationMatch.source };
+    }
+  }
+  if (!selected) {
+    selected = { value: config.defaultMultiplier, source: "default" };
+  }
+  const multiplier = clamp(
+    normalizeMultiplier(selected.value, config.defaultMultiplier),
+    config.minMultiplier,
+    config.maxMultiplier
+  );
+
+  return {
+    enabled: true,
+    multiplier: Number(multiplier.toFixed(6)),
+    percent: Number(((multiplier - 1) * 100).toFixed(2)),
+    source: selected.source
+  };
+}
+
 function resolveBrokerMarkupCalibration(item, rawConfig = {}) {
+  if (rawConfig && rawConfig[PREPARED_CALIBRATION] === true) {
+    return resolvePreparedBrokerMarkupCalibration(item, rawConfig);
+  }
   const config = normalizeConfig(rawConfig);
   if (!config.enabled) {
     return {
@@ -271,5 +465,7 @@ module.exports = {
   fixedMarkupFields,
   extractBrokerMarkupConfig,
   mergeBrokerMarkupCalibration,
+  prepareBrokerMarkupCalibration,
+  resolvePreparedBrokerMarkupCalibration,
   resolveBrokerMarkupCalibration
 };
