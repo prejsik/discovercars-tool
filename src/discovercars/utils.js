@@ -1,7 +1,12 @@
 const fs = require("fs");
 const path = require("path");
 
+const NEEDS_WS_NORM = /^\s|\s$|  |[^\S ]/;
+
 function normalizeWhitespace(value) {
+  if (typeof value === "string") {
+    return NEEDS_WS_NORM.test(value) ? value.replace(/\s+/g, " ").trim() : value;
+  }
   return String(value ?? "")
     .replace(/\s+/g, " ")
     .trim();

@@ -670,15 +670,15 @@ test("unfinished groups remain budget-blocked while completed checkpoint survive
   } finally { Date.now = realNow; }
 });
 
-test("adaptive shard plan bounds worker duration and includes four-runner queue waves", () => {
+test("adaptive shard plan bounds worker duration and includes six-runner queue waves", () => {
   const current = { decisions: Array.from({ length: 600 }, (_, index) => item({ rental_days: index + 1 })) };
   const report = buildRecommendationWorkload({ current, defaultSecondsPerGroup: 90 });
   assert.equal(report.shard_count, 10);
   assert.deepEqual(report.matrix, { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] });
   assert.equal(report.estimated_worker_duration_seconds, 5400);
-  assert.equal(report.estimated_dom_duration_seconds, 16200);
-  assert.equal(report.estimated_runner_waves, 3);
-  assert.equal(report.max_parallel, 4);
+  assert.equal(report.estimated_dom_duration_seconds, 10800);
+  assert.equal(report.estimated_runner_waves, 2);
+  assert.equal(report.max_parallel, 6);
 });
 
 test("workload and split CLIs emit the same workflow matrix and bounded shard count", () => {

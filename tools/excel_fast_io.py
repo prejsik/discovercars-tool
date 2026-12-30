@@ -26,6 +26,8 @@ import openpyxl
 from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.packaging.extended import ExtendedProperties
+from openpyxl.reader.excel import load_workbook as _openpyxl_load_workbook
+from openpyxl.reader.strings import read_string_table as _openpyxl_read_string_table
 from openpyxl.styles.cell_style import StyleArray
 from openpyxl.styles.stylesheet import write_stylesheet
 from openpyxl.utils import get_column_letter
@@ -60,8 +62,6 @@ def _xml_escape_text(text: str) -> str:
         text = text.replace("<", "&lt;")
     if ">" in text:
         text = text.replace(">", "&gt;")
-    if "\r" in text:
-        text = text.replace("\r", "&#13;")
     return text
 
 
@@ -69,6 +69,8 @@ def _xml_escape_attr(text: str) -> str:
     text = _xml_escape_text(text)
     if '"' in text:
         text = text.replace('"', "&quot;")
+    if "\r" in text:
+        text = text.replace("\r", "&#13;")
     if "\n" in text:
         text = text.replace("\n", "&#10;")
     if "\t" in text:
@@ -120,9 +122,7 @@ def _parse_shared_strings(zin: zipfile.ZipFile) -> list[str] | None:
     raw = zin.read("xl/sharedStrings.xml")
     if b"<rPh" in raw or b":rPh" in raw:
         return None
-    ss_root = ET.fromstring(raw)
-    t_tag = f"{{{SS_NS}}}t"
-    return ["".join(t.text or "" for t in si.iter(t_tag)) for si in ss_root]
+    return _openpyxl_read_string_table(io.BytesIO(raw))
 
 
 def _try_fast_load_workbook(
@@ -232,7 +232,7 @@ def _try_fast_load_workbook(
                 else:
                     ztmp.writestr(info.filename, zin.read(info.filename))
         buf.seek(0)
-        wb = openpyxl.load_workbook(buf)
+        wb = _openpyxl_load_workbook(buf)
 
     ws = wb[actual_name]
     # Merged cells overlapping data rows -> fallback.
@@ -351,16 +351,20 @@ def _try_fast_load_workbook(
 
 
 def fast_load_workbook(
-    workbook_path: Path,
+    workbook_path: Any,
     sheet_name: str | None = None,
     data_start_row: int = 5,
     *,
     return_meta: bool = False,
 ) -> Any:
     """Load an .xlsx workbook via fast Sheet1 XML streaming, with automatic openpyxl fallback."""
+    seekable = hasattr(workbook_path, "seek") and hasattr(workbook_path, "tell")
+    start_pos = workbook_path.tell() if seekable else None
     wb = _try_fast_load_workbook(workbook_path, sheet_name=sheet_name, data_start_row=data_start_row)
     used_fast = wb is not None
     if wb is None:
+        if seekable and start_pos is not None:
+            workbook_path.seek(start_pos)
         wb = openpyxl.load_workbook(workbook_path)
     if return_meta:
         return wb, used_fast
@@ -631,7 +635,7 @@ def _serialize_worksheet_xml(
                     return None
                 else:
                     sval = str(val)
-                esc = esc_text(sval) if ("&" in sval or "<" in sval or ">" in sval or "\r" in sval) else sval
+                esc = esc_text(sval) if ("&" in sval or "<" in sval or ">" in sval) else sval
                 c0 = sval[0]
                 c1 = sval[-1]
                 if c0 <= " " or c1 <= " " or c0 > "\x7e" or c1 > "\x7e":
@@ -766,6 +770,13 @@ def _write_xlsx_package(
         zout.writestr("[Content_Types].xml", "".join(ct_parts).encode("utf-8"))
 
 
+def _sheet_has_frozen_panes(ws: Any) -> bool:
+    return any(
+        view.pane is not None and view.pane.state in {"frozen", "frozenSplit"}
+        for view in ws.views.sheetView
+    )
+
+
 def fast_save_workbook(
     workbook: openpyxl.Workbook,
     output_path: Path,
@@ -788,6 +799,7 @@ def fast_save_workbook(
             style_attr_cache[_ARRAY_NEW(StyleArray, "i", sa)] = f' s="{idx}"'
     sheets_payload: list[tuple[int, bytes, bytes | None, bytes | None]] = []
     captured_clean_bytes: bytes | None = None
+    captured_has_frozen_panes = False
 
     for idx, ws in enumerate(workbook.worksheets, start=1):
         serialized = _serialize_worksheet_xml(workbook, ws, style_attr_cache)
@@ -798,6 +810,7 @@ def fast_save_workbook(
         sheets_payload.append((idx, sbytes, cbytes, vbytes))
         if capture_clean_sheet is not None and ws.title == capture_clean_sheet:
             captured_clean_bytes = clean_bytes
+            captured_has_frozen_panes = _sheet_has_frozen_panes(ws)
 
     styles_xml = opx_tostring(write_stylesheet(workbook))
     theme_bytes = workbook.loaded_theme if workbook.loaded_theme else DEFAULT_THEME_XML
@@ -821,6 +834,7 @@ def fast_save_workbook(
         result.update(
             sheet_title=capture_clean_sheet,
             clean_sheet_bytes=captured_clean_bytes,
+            has_frozen_panes=captured_has_frozen_panes,
             styles_xml=styles_xml,
             theme_bytes=theme_bytes,
             core_xml=core_xml,

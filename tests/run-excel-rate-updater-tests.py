@@ -242,6 +242,24 @@ def test_preserved_source_ranges():
         assert_equal(empty_summary["change_count"], 0, "no market changes without scraped dates")
         _, sparse_output = run(["2026-10-19", "2027-12-20"], "sparse")
         assert len(sparse_output) < 20, "sparse evidence does not expand the unobserved year"
+        # A past booking start moves to the export day (cutoff), a future one and an unconfigured column stay.
+        expansion = dict(config["pickup_date_expansion"])
+        config["pickup_date_expansion"] = {**expansion, "start_date": "2026-10-18", "drop_rows_before_start_date": True}
+        _, booking_output = run([], "booking-unset")
+        assert_equal({row[4] for row in booking_output}, {row[4] for row in rows}, "booking start needs its configured column")
+        config["columns"] = {**config["columns"], "booking_start_date": 5}
+        future_booking = rows[0][4]
+        rows[0][4] = "01-12-26"
+        build_minimal_workbook(source, rows)
+        original_bytes = source.read_bytes()
+        _, booking_output = run([], "booking-start")
+        assert_equal({row[4] for row in booking_output}, {"18-10-26", "01-12-26"}, "only past booking starts move to the export day")
+        rows[0][4] = future_booking
+        del config["columns"]["booking_start_date"]
+        config["pickup_date_expansion"] = expansion
+        build_minimal_workbook(source, rows)
+        original_bytes = source.read_bytes()
+
         gap_summary, gap_output = run(["2027-12-25"], "gap")
         assert_equal(gap_summary["change_count"], 0, "market evidence cannot invent a missing source interval")
         assert_equal([tuple(row) for row in gap_output], [tuple(row) for row in rows], "source gaps remain unchanged")
@@ -484,6 +502,33 @@ REAL_WORKBOOK = ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx"
 FROZEN_GROUPS = {"CFAV", "PDAH", "PDAV", "FVMD", "SWAV"}
 
 
+def test_baseline_rate_sources():
+    """A class with a configured source starts from that class's rates; protected dates and fixed zones keep their own."""
+    config = merge_fixture_config({
+        "baseline_rate_sources": {"CFAV": "CDMV"}, "fixed_import_zones": ["BBDO"],
+        "protected_rate_periods": [{"start_date": "2026-12-15", "end_date": "2027-01-01"}],
+    })
+    days = ("01-01-27", "02-01-27")
+    rows = [[group, None, None, zone, "01-01-26", day, day, day, *([rate] * 6)]
+            for zone in ("WALO", "BBDO") for day in days for group, rate in (("CDMV", 100), ("CFAV", 250), ("SFAV", 250))]
+    rows.append(["CFAV", None, None, "WALO", "01-01-26", "03-01-27", "03-01-27", "03-01-27", *([250] * 6)])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "source.xlsx"
+        build_minimal_workbook(path, rows)
+        ws = openpyxl.load_workbook(path)["Sheet1"]
+        summary = engine.mirror_baseline_group_rates(ws, config, engine.get_duration_columns(ws, config))
+        rates = {(row[0], row[3], row[6]): set(row[8:14]) for row in ws.iter_rows(min_row=5, max_col=14, values_only=True)}
+        assert_equal(rates["CFAV", "WALO", "02-01-27"], {100}, "all duration columns follow the source class")
+        assert_equal(rates["CFAV", "WALO", "01-01-27"], {250}, "protected dates keep the baseline")
+        assert_equal(rates["CFAV", "BBDO", "02-01-27"], {250}, "fixed zones keep the baseline")
+        assert_equal(rates["SFAV", "WALO", "02-01-27"], {250}, "other classes are untouched")
+        assert_equal(rates["CFAV", "WALO", "03-01-27"], {250}, "a row without a source keeps its rate")
+        assert_equal((summary["mirrored_cell_count"], summary["unmatched_rows"]), (6, ["CFAV/WALO/2027-01-03"]),
+                     "copied cells and rows without a source are reported")
+        unchanged = engine.mirror_baseline_group_rates(ws, merge_fixture_config({}), engine.get_duration_columns(ws, config))
+        assert_equal(unchanged["mirrored_cell_count"], 0, "no configured source, no change")
+
+
 def production_policy():
     """The production config and the same config with every approved floor resolved for the expected rates."""
     config = load_config(ROOT / "excel-rate-update.config.example.json")
@@ -496,6 +541,20 @@ def production_policy():
         "_location_type_floors": engine.get_location_type_floors(config),
         "_location_type_allowed_groups": engine.resolve_apply_groups(config, None),
     }
+
+
+def mirrored_source_rates(ws, config):
+    """Baseline rates that classes from baseline_rate_sources must take over, keyed by class, zone and pickup range."""
+    periods = engine.get_protected_rate_periods(config)
+    copies = {source: group for group, source in config["baseline_rate_sources"].items()}
+    result = {}
+    for row in ws.iter_rows(min_row=5, max_col=14, values_only=True):
+        group, zone = str(row[0] or "").strip().upper(), str(row[3] or "").strip().upper()
+        start, end = parse_date_value(row[6]), parse_date_value(row[7])
+        if (group in copies and zone not in config["fixed_import_zones"]
+                and not any(start <= last and first <= end for first, last in periods)):
+            result[copies[group], zone, start, end] = tuple(row[8:14])
+    return result
 
 
 def scan_real_workbook():
@@ -517,6 +576,8 @@ def expected_from_source(cutoff, unmapped_source_zones):
     real_before = openpyxl.load_workbook(REAL_WORKBOOK)
     real_ws = real_before["Sheet1"]
     before_snapshot = header_rows_snapshot(real_ws)
+    mirrored_rates = mirrored_source_rates(real_ws, production_config)
+    assert {key[0] for key in mirrored_rates} == {"CFAV"}, "CFAV takes over the CDMV baseline"
     frozen_source_rates = {}
     frozen_source_intervals = {}
     unmapped_source_rates = {}
@@ -529,13 +590,14 @@ def expected_from_source(cutoff, unmapped_source_zones):
         end_date = parse_date_value(real_ws.cell(row, 8).value) or pickup_date
         if end_date < cutoff:
             continue
+        mirrored = mirrored_rates.get((group, zone, pickup_date, end_date))
         pickup_date = max(pickup_date, cutoff)
         if zone in unmapped_source_zones and pickup_date is not None:
             unmapped_source_rates.setdefault((group, zone), []).append((
                 pickup_date, end_date, tuple(real_ws.cell(row, col).value for col in range(9, 15)),
             ))
         if group in FROZEN_GROUPS and pickup_date:
-            frozen_source_rates[(group, zone, pickup_date)] = tuple(
+            frozen_source_rates[(group, zone, pickup_date)] = mirrored or tuple(
                 real_ws.cell(row, col).value for col in range(9, 15)
             )
             frozen_source_intervals.setdefault((group, zone), []).append((
@@ -716,6 +778,7 @@ def test_production_baseline():
 def test_fixture_workbooks():
     test_preserved_source_ranges()
     test_import_cutoff_and_fixed_zones()
+    test_baseline_rate_sources()
     test_import_merges_adjacent_identical_days()
     for retired_rule in ("fixed_rate_groups", "mirrored_rate_groups", "competitor_evidence_sheet"):
         try:
@@ -2814,6 +2877,177 @@ def test_fast_io_and_parity():
         cli_summary = json.loads(proc.stdout)
         assert_equal(cli_summary["change_count"], 0, "CLI standalone invocation succeeds")
         assert cli_out.exists() and cli_imp.exists(), "CLI produces both updated and import workbooks"
+
+        # GOOD TEST: enforce_mandatory_floors req_days_cache must include `prot` (protected-date flag).
+        # With two scoped rules active for the same date range (one overrideProtected=True on an existing
+        # column, one overrideProtected=False on a missing duration column), a protected row followed by an
+        # unprotected row for the same (group, zone) must still raise Missing Excel duration columns.
+        scoped_rules_path = tmpdir / "req-days-cache-rules.json"
+        scoped_rules_path.write_text(json.dumps({
+            "pricing": {
+                "mandatoryScopedFloorsPlnDay": [
+                    {
+                        "groups": ["CDMV"], "zones": ["WA1"],
+                        "startDate": "2026-12-20", "endDate": "2027-01-10",
+                        "minDays": 1, "maxDays": 1, "minimumRatePlnDay": 150,
+                        "overrideProtected": True,
+                    },
+                    {
+                        "groups": ["CDMV"], "zones": ["WA1"],
+                        "startDate": "2026-12-20", "endDate": "2027-01-10",
+                        "minDays": 21, "maxDays": 35, "minimumRatePlnDay": 140,
+                        "overrideProtected": False,
+                    },
+                ],
+            },
+        }), encoding="utf-8")
+        scoped_cfg = merge_fixture_config({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "protected_rate_periods": [{"start_date": "2026-12-15", "end_date": "2027-01-01"}],
+            "pricing_rules_file": str(scoped_rules_path),
+        })
+        for order_label, row_dates in (
+            ("protected-first", ("24-12-26", "05-01-27")),
+            ("unprotected-first", ("05-01-27", "24-12-26")),
+        ):
+            wb_req = openpyxl.Workbook()
+            ws_req = wb_req.active
+            ws_req.title = "Sheet1"
+            ws_req.append(["Rental rates for packages: INCLUSIVE FP"])
+            ws_req.append(["Min days", None, None, None, "Date format:", None, None, None, 1, 2, 3, 5, 8])
+            ws_req.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1, 2, 4, 7, 20])
+            ws_req.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                           "Booking end date", "Pickup start date", "Pickup end date",
+                           "Per day", "Per day", "Per day", "Per day", "Per day"])
+            for d_str in row_dates:
+                ws_req.append(["CDMV", None, None, "WA1", "01-12-26", d_str, d_str, d_str, 200, 180, 170, 160, 150])
+            dur_cols = get_duration_columns(ws_req, scoped_cfg)
+            try:
+                engine.enforce_mandatory_floors(ws_req, scoped_cfg, dur_cols, dry_run=True, existing_changes=[])
+                raise AssertionError(f"Expected Missing Excel duration columns error ({order_label})")
+            except ValueError as err:
+                assert "Missing Excel duration columns for mandatory floor CDMV/WA1" in str(err), (
+                    f"Unexpected error for {order_label}: {err}"
+                )
+            wb_req.close()
+
+        # 5. Parity edge cases: sharedStrings _x0041_ unescape, CRLF XML 1.0 normalization,
+        #    _fast_set_cell_value ERROR_CODES + >32767 truncation, nan/inf guard, BytesIO + export,
+        #    freeze_panes reuse guard, and preserve_pickup_date_ranges comment clearing on seg_idx==0.
+        import io
+        import zipfile
+
+        # 5a. sharedStrings escape decoding parity (_x005F_ and _x0041_ match openpyxl.reader.strings)
+        esc_wb_path = tmpdir / "escaped-shared-strings.xlsx"
+        with zipfile.ZipFile(ss_wb_path, "r") as zin, zipfile.ZipFile(esc_wb_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                data = zin.read(info.filename)
+                if info.filename == "xl/sharedStrings.xml":
+                    data = data.replace(b">CDMV<", b">CDMV_x005F_x0041__x0041_<", 1)
+                zout.writestr(info.filename, data)
+        wb_esc_fast, used_esc = engine.fast_load_workbook(esc_wb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_esc, True, "escaped sharedStrings workbook uses fast loader")
+        wb_esc_std = openpyxl.load_workbook(esc_wb_path)
+        assert_equal(wb_esc_fast["Sheet1"]["A5"].value, wb_esc_std["Sheet1"]["A5"].value, "sharedStrings escape handling matches openpyxl")
+        wb_esc_fast.close()
+        wb_esc_std.close()
+
+        # 5b. CRLF XML 1.0 normalization parity
+        wb_crlf_fast = openpyxl.Workbook()
+        wb_crlf_std = openpyxl.Workbook()
+        for wb_c in (wb_crlf_fast, wb_crlf_std):
+            ws_c = wb_c.active
+            ws_c["A1"] = "line1\r\nline2"
+            ws_c["A2"] = "line1\rline2"
+            ws_c["A3"] = "line1\nline2"
+        crlf_fast_out = tmpdir / "crlf-fast.xlsx"
+        crlf_std_out = tmpdir / "crlf-std.xlsx"
+        fast_save_workbook(wb_crlf_fast, crlf_fast_out)
+        wb_crlf_std.save(crlf_std_out)
+        assert_equal(
+            _workbook_exact_snapshot(crlf_fast_out),
+            _workbook_exact_snapshot(crlf_std_out),
+            "CRLF/CR line endings match openpyxl on reload",
+        )
+        wb_crlf_fast.close()
+        wb_crlf_std.close()
+
+        # 5c. _fast_set_cell_value: ERROR_CODES and >32767 truncation parity
+        wb_sv = openpyxl.Workbook()
+        ws_sv = wb_sv.active
+        c_err_fast, c_err_std = ws_sv.cell(1, 1), ws_sv.cell(1, 2)
+        engine._fast_set_cell_value(c_err_fast, "#N/A")
+        c_err_std.value = "#N/A"
+        assert_equal((c_err_fast._value, c_err_fast.data_type), (c_err_std._value, c_err_std.data_type), "ERROR_CODES data_type parity")
+        c_long_fast, c_long_std = ws_sv.cell(2, 1), ws_sv.cell(2, 2)
+        long_str = "A" * 33000
+        engine._fast_set_cell_value(c_long_fast, long_str)
+        c_long_std.value = long_str
+        assert_equal((len(c_long_fast._value), c_long_fast.data_type), (32767, "s"), "strings > 32767 truncated like openpyxl")
+        assert_equal(c_long_fast._value, c_long_std._value, "long string truncation matches openpyxl")
+        wb_sv.close()
+
+        # 5d. nan/inf protection in build_validation_rows & enforce_mandatory_floors
+        wb_nan = openpyxl.Workbook()
+        ws_nan = wb_nan.active
+        ws_nan.title = "Sheet1"
+        ws_nan.append(["Rental rates for packages: INCLUSIVE FP"])
+        ws_nan.append(["Min days", None, None, None, "Date format:", None, None, None, 1])
+        ws_nan.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1])
+        ws_nan.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                       "Booking end date", "Pickup start date", "Pickup end date", "Per day"])
+        ws_nan.append(["CDMV", None, None, "WA1", "01-07-26", "10-07-26", "10-07-26", "10-07-26", float("nan")])
+        nan_cfg = merge_fixture_config({"location_zones": {"Warsaw": ["WA1"]}, "pricing_rules_file": str(tmpdir / "none.json")})
+        nan_durs = get_duration_columns(ws_nan, nan_cfg)
+        val_rows = engine.build_validation_rows(ws_nan, nan_cfg, nan_durs, [], [])
+        missing_row = next(r for r in val_rows if r[0] == "Puste stawki w kolumnach duration")
+        assert_equal(missing_row[2], 1, "float('nan') must be treated as missing rate in validation")
+        wb_nan.close()
+
+        # 5e. BytesIO input to engine.fast_load_workbook (both fast path and fallback path)
+        bio_fast = io.BytesIO(ss_wb_path.read_bytes())
+        wb_bio_f, used_bio_f = engine.fast_load_workbook(bio_fast, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_bio_f, True, "BytesIO sharedStrings workbook uses fast loader")
+        assert_equal(wb_bio_f["Sheet1"].max_row, 10, "BytesIO fast loader reads all rows")
+        wb_bio_f.close()
+
+        bio_fb = io.BytesIO(resave_path.read_bytes())
+        wb_bio_fb, used_bio_fb = engine.fast_load_workbook(bio_fb, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_bio_fb, False, "BytesIO inlineStr workbook falls back cleanly after rewind")
+        assert_equal(wb_bio_fb["Sheet1"].max_row, 14, "BytesIO fallback reads full workbook")
+        wb_bio_fb.close()
+
+        # 5f. save_import_ready_workbook does not reuse _precomputed if freeze_panes was still set
+        wb_frz = openpyxl.load_workbook(ss_wb_path)
+        frz_out = tmpdir / "frz-updated.xlsx"
+        frz_imp = tmpdir / "frz-import.xlsx"
+        frz_meta = fast_save_workbook(wb_frz, frz_out, capture_clean_sheet="Sheet1")
+        assert_equal(frz_meta["has_frozen_panes"], True, "capture records active freeze_panes")
+        engine.save_import_ready_workbook(wb_frz, "Sheet1", frz_imp, _precomputed=frz_meta)
+        wb_frz_check = openpyxl.load_workbook(frz_imp)
+        assert_equal(wb_frz_check["Sheet1"].freeze_panes, None, "import workbook always clears freeze_panes even if _precomputed had them")
+        wb_frz_check.close()
+        wb_frz.close()
+
+        # 5g. preserve_pickup_date_ranges clears stale comments on seg_idx==0 rows (matching main)
+        wb_cmt = openpyxl.Workbook()
+        ws_cmt = wb_cmt.active
+        ws_cmt.title = "Sheet1"
+        ws_cmt.append(["Rental rates for packages: INCLUSIVE FP"])
+        ws_cmt.append(["Min days", None, None, None, "Date format:", None, None, None, 1])
+        ws_cmt.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1])
+        ws_cmt.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                       "Booking end date", "Pickup start date", "Pickup end date", "Per day"])
+        ws_cmt.append(["CDMV", None, None, "WA1", "01-07-26", "10-07-26", "10-07-26", "10-07-26", 150])
+        ws_cmt["I5"].comment = Comment("old comment", "Codex")
+        cmt_cfg = merge_fixture_config({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "pricing_rules_file": str(tmpdir / "none.json"),
+            "pickup_date_expansion": {"enabled": True, "mode": "source_ranges"},
+        })
+        engine.preserve_pickup_date_ranges(ws_cmt, cmt_cfg, set())
+        assert_equal(ws_cmt["I5"].comment, None, "preserve_pickup_date_ranges clears comments on unsplit seg_idx==0 rows")
+        wb_cmt.close()
 
 
 CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks, "fast_io": test_fast_io_and_parity}

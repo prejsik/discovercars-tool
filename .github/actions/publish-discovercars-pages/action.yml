@@ -7,7 +7,7 @@ inputs:
 outputs:
   page_url:
     description: Deployed GitHub Pages site
-    value: ${{ steps.pages-deployment.outputs.page_url }}
+    value: ${{ (steps.pages-deployment.outcome == 'success' && steps.pages-deployment.outputs.page_url) || (steps.pages-deployment-retry.outcome == 'success' && steps.pages-deployment-retry.outputs.page_url) || '' }}
   run_report_url:
     description: Report URL when this run was promoted
     value: ${{ steps.pages-site.outputs.run_report_url }}
@@ -42,7 +42,7 @@ runs:
           fi
           mkdir -p "$(dirname "$destination")"
           local status
-          status=$(curl --silent --show-error --location --retry 12 --retry-delay 10 --retry-connrefused \
+          status=$(curl --silent --show-error --location --compressed --retry 12 --retry-delay 10 --retry-connrefused \
             --retry-max-time 120 --max-time 45 \
             --header "Cache-Control: no-cache" --write-out "%{http_code}" \
             "$page_base/$rel_path?publication=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${PAGES_PUBLICATION_TRY}" --output "$destination") || {
@@ -218,7 +218,7 @@ runs:
           fi
         elif [[ -n "$page_base" && -f pages/latest-excel/run-manifest.json ]]; then
           # The older workbooks stay, so their optional file stays too; one short attempt.
-          curl --silent --fail --location --max-time 20 "$page_base/latest-excel/panel-zone-rates.zip" \
+          curl --silent --fail --location --compressed --max-time 20 "$page_base/latest-excel/panel-zone-rates.zip" \
             --output pages/latest-excel/panel-zone-rates.zip || rm -f pages/latest-excel/panel-zone-rates.zip
         fi
 
@@ -264,9 +264,52 @@ runs:
         name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.attempt }}
         path: pages
 
+    - name: Record Pages deployment start time
+      id: pages-deploy-timer
+      if: steps.pages-site.outcome == 'success' && steps.pages-validation.outcome == 'success' && steps.pages-upload.outcome == 'success'
+      shell: bash
+      run: echo "started_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
     - name: Deploy GitHub Pages
       id: pages-deployment
       if: steps.pages-site.outcome == 'success' && steps.pages-validation.outcome == 'success' && steps.pages-upload.outcome == 'success'
+      continue-on-error: true
       uses: actions/deploy-pages@v4
       with:
         artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.attempt }}
+
+    - name: Decide whether to retry Pages deployment immediately
+      id: pages-deploy-retry-gate
+      if: steps.pages-deployment.outcome == 'failure' && inputs.attempt == '1'
+      shell: bash
+      env:
+        DEPLOY_STARTED_AT: ${{ steps.pages-deploy-timer.outputs.started_at }}
+      run: |
+        now=$(date +%s)
+        started_at="${DEPLOY_STARTED_AT:-0}"
+        if [[ "$started_at" =~ ^[0-9]+$ ]] && (( started_at > 0 )); then
+          elapsed=$(( now - started_at ))
+        else
+          elapsed=9999
+        fi
+        echo "Initial Pages deployment failed after ${elapsed}s."
+        if (( elapsed >= 0 && elapsed < 90 )); then
+          echo "Early deployment failure (<90s); waiting 15s before retrying with the same uploaded artifact."
+          sleep 15
+          echo "should_retry=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "Skipping immediate deploy-only retry (elapsed=${elapsed}s >= 90s); deferring to outer publication retry."
+          echo "should_retry=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Retry GitHub Pages deployment with same artifact
+      id: pages-deployment-retry
+      if: steps.pages-deploy-retry-gate.outputs.should_retry == 'true'
+      uses: actions/deploy-pages@v4
+      with:
+        artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.attempt }}
+
+    - name: Propagate Pages deployment failure
+      if: steps.pages-deployment.outcome == 'failure' && steps.pages-deployment-retry.outcome != 'success'
+      shell: bash
+      run: exit 1

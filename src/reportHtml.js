@@ -1,7 +1,6 @@
 const fs = require("fs");
 const path = require("path");
 const { loadPricingRules } = require("./pricingRules");
-const { buildPublicResultsPayload } = require("./publicResults");
 const { buildCompletionMessages } = require("./workflowQualityAlerts");
 const { escapeHtml, polishPlural, tableHeader, buildScenarioBody } = require("./reportView");
 
@@ -10,6 +9,8 @@ const PRICING_RULES = loadPricingRules();
 const MM_TOP1_GAP_PRICE_PER_DAY_THRESHOLD_PLN = PRICING_RULES.top1GapThresholdPlnDay;
 const MM_TOP1_GAP_20_PRICE_PER_DAY_THRESHOLD_PLN = 20;
 const MM_TOP1_GAP_30_PRICE_PER_DAY_THRESHOLD_PLN = 30;
+const TOP1_HIGH_RATE_THRESHOLD_PLN = PRICING_RULES.top1HighRateThresholdPlnDay;
+const TOP1_HIGH_TITLE = `Top1 powyżej ${TOP1_HIGH_RATE_THRESHOLD_PLN} PLN/dzień.`;
 const REPORT_TIME_ZONE = "Europe/Warsaw";
 const INITIAL_SCENARIO_LIMIT = 20;
 const COMPACT_LAYOUT_MAX_WIDTH = 1220;
@@ -17,49 +18,83 @@ const DAILY_RATE_FORMATTER = new Intl.NumberFormat("pl-PL", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 });
+const DAILY_RATE_CACHE = new Map();
+const MM_PROVIDER_CACHE = new Map();
 const DATE_TIME_FORMATTERS = new Map();
+const DATE_TIME_CACHE = new Map();
 const REPORT_VIEW_SOURCE = fs.readFileSync(path.join(__dirname, "reportView.js"), "utf8").trim();
 const LOGO_DATA_URI = `data:image/svg+xml;base64,${fs.readFileSync(path.join(__dirname, "assets", "mm-cars-rental.svg")).toString("base64")}`;
 
-function normalizeProviderName(value) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ");
-}
-
 function isMmCarsProvider(value) {
-  return normalizeProviderName(value).includes("mm cars rental");
-}
-
-function formatProviderRating(rating) {
-  const numeric = Number(rating);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
-    return "";
+  if (!value) return false;
+  const key = String(value);
+  let cached = MM_PROVIDER_CACHE.get(key);
+  if (cached === undefined) {
+    cached = key.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").includes("mm cars rental");
+    if (MM_PROVIDER_CACHE.size < 4096) MM_PROVIDER_CACHE.set(key, cached);
   }
-
-  return numeric.toFixed(1).replace(/\.0$/, "");
+  return cached;
 }
 
 function formatProviderName(offer) {
-  if (!offer) {
+  if (!offer || typeof offer !== "object") {
     return "Brak oferty";
   }
 
-  const providerName = String(offer.provider_name || "Brak oferty").trim() || "Brak oferty";
-  const rating = formatProviderRating(offer.provider_rating);
-  return rating ? `${providerName} (${rating})` : providerName;
+  const providerName = String(offer.provider_name || "").trim() || "Brak oferty";
+  const rating = Number(offer.provider_rating);
+  if (!Number.isFinite(rating) || rating <= 0) {
+    return providerName;
+  }
+
+  const ratingLabel = rating.toFixed(1).replace(/\.0$/, "");
+  return `${providerName} (${ratingLabel})`;
 }
 
-function formatOfferPrice(offer) {
-  if (!offer || !Number.isFinite(Number(offer.total_price))) {
+function formatDailyRate(rate) {
+  // Fast exact path for positive rates < 10000 (pl-PL has no thousands separator below 10000)
+  // that are safely away from the half-cent rounding boundary.
+  if (rate > 0 && rate < 9999.995) {
+    const scaled = rate * 100;
+    const diff = scaled - Math.floor(scaled);
+    if (diff < 0.4999999 || diff > 0.5000001) {
+      const rounded = Math.round(scaled);
+      const whole = Math.floor(rounded / 100);
+      const frac = rounded % 100;
+      return whole + (frac < 10 ? ",0" : ",") + frac;
+    }
+  }
+  if (rate > 0) {
+    let cached = DAILY_RATE_CACHE.get(rate);
+    if (cached === undefined) {
+      cached = DAILY_RATE_FORMATTER.format(rate);
+      if (DAILY_RATE_CACHE.size < 4096) DAILY_RATE_CACHE.set(rate, cached);
+    }
+    return cached;
+  }
+  return DAILY_RATE_FORMATTER.format(rate);
+}
+
+function resolveOfferTotal(offer) {
+  if (!offer || typeof offer !== "object") return NaN;
+  const numeric = Number(offer.total_price);
+  return Number.isFinite(numeric) ? numeric : NaN;
+}
+
+function resolveOfferDays(offer, fallbackDays) {
+  const days = Number(offer?.rental_days ?? fallbackDays);
+  return Number.isFinite(days) && days > 0 ? days : 1;
+}
+
+function formatOfferPrice(offer, fallbackDays) {
+  const total = resolveOfferTotal(offer);
+  if (!Number.isFinite(total)) {
     return "Brak oferty";
   }
 
-  const rentalDays = Number(offer.rental_days);
-  const divisor = Number.isFinite(rentalDays) && rentalDays > 0 ? rentalDays : 1;
-  const dailyRate = DAILY_RATE_FORMATTER.format(Number(offer.total_price) / divisor);
-  return `${dailyRate} ${offer.currency || ""}/d`.trim();
+  const dailyRate = formatDailyRate(total / resolveOfferDays(offer, fallbackDays));
+  const currency = String(offer.currency || "").trim();
+  return `${dailyRate} ${currency}/d`.trim();
 }
 
 function formatDaysLabel(value) {
@@ -71,245 +106,261 @@ function formatDaysLabel(value) {
 }
 
 function formatDateTime(value, timeZone = REPORT_TIME_ZONE) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) {
-    const [year, month, day] = String(value).split("-");
-    return `${day}.${month}.${year}`;
+  if (!value) return "Brak daty";
+  const text = String(value);
+  const cacheKey = timeZone === REPORT_TIME_ZONE ? text : `${timeZone}\0${text}`;
+  const cached = DATE_TIME_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let formatted;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    formatted = `${text.slice(8, 10)}.${text.slice(5, 7)}.${text.slice(0, 4)}`;
+  } else {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      formatted = text;
+    } else {
+      let formatter = DATE_TIME_FORMATTERS.get(timeZone);
+      if (!formatter) {
+        formatter = new Intl.DateTimeFormat("pl-PL", {
+          timeZone,
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23"
+        });
+        DATE_TIME_FORMATTERS.set(timeZone, formatter);
+      }
+      formatted = formatter.format(date).replace(",", "");
+    }
   }
-  const date = new Date(value);
-  if (!value || Number.isNaN(date.getTime())) {
-    return String(value || "Brak daty");
-  }
-  if (!DATE_TIME_FORMATTERS.has(timeZone)) {
-    DATE_TIME_FORMATTERS.set(timeZone, new Intl.DateTimeFormat("pl-PL", {
-      timeZone,
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23"
-    }));
-  }
-  return DATE_TIME_FORMATTERS.get(timeZone).format(date).replace(",", "");
+  if (DATE_TIME_CACHE.size < 4096) DATE_TIME_CACHE.set(cacheKey, formatted);
+  return formatted;
 }
 
-function isSameCurrency(left, right) {
-  return String(left?.currency || "").trim().toUpperCase() === String(right?.currency || "").trim().toUpperCase();
-}
-
-function isPlnOffer(offer) {
+function isPlnCurrency(offer) {
   return String(offer?.currency || "").trim().toUpperCase() === "PLN";
 }
 
-function getRentalDaysForComparison(mmOffer, higherRankedOffer) {
-  const candidates = [mmOffer?.rental_days, higherRankedOffer?.rental_days]
-    .map((value) => Number(value))
-    .filter((value) => Number.isFinite(value) && value > 0);
-
-  return candidates[0] || 1;
+function getComparisonDays(mmOffer, otherOffer, fallbackDays) {
+  const dMm = Number(mmOffer?.rental_days ?? fallbackDays);
+  if (Number.isFinite(dMm) && dMm > 0) return dMm;
+  const dOther = Number(otherOffer?.rental_days ?? fallbackDays);
+  if (Number.isFinite(dOther) && dOther > 0) return dOther;
+  return 1;
 }
 
-function isMmCloseToHigherRankedProvider(mmOffer, rankedOffers) {
-  if (!mmOffer || !Number.isFinite(Number(mmOffer.total_price)) || !isPlnOffer(mmOffer)) {
-    return false;
+function computeMmState(mmOffer, compactTop, fallbackDays) {
+  if (!mmOffer || typeof mmOffer !== "object") {
+    return "missing";
+  }
+  const mmTotal = resolveOfferTotal(mmOffer);
+  if (!Number.isFinite(mmTotal) || !isPlnCurrency(mmOffer)) {
+    return "normal";
   }
 
-  const topOffers = Array.isArray(rankedOffers) ? rankedOffers.filter(Boolean) : [];
-  const mmRankIndex = topOffers.findIndex((offer) => isMmCarsProvider(offer?.provider_name));
-  const higherRankedOffers = (mmRankIndex >= 0 ? topOffers.slice(0, mmRankIndex) : topOffers)
-    .filter((offer) => offer && !isMmCarsProvider(offer.provider_name));
-
-  for (const higherRankedOffer of higherRankedOffers) {
-    if (!Number.isFinite(Number(higherRankedOffer.total_price)) || !isSameCurrency(mmOffer, higherRankedOffer)) {
-      continue;
-    }
-
-    const priceDifference = Number(mmOffer.total_price) - Number(higherRankedOffer.total_price);
-    if (priceDifference <= 0) {
-      continue;
-    }
-
-    const rentalDays = getRentalDaysForComparison(mmOffer, higherRankedOffer);
-    if (priceDifference / rentalDays <= MM_CLOSE_PRICE_PER_DAY_THRESHOLD_PLN) {
-      return true;
+  const first = compactTop[0] || null;
+  const second = compactTop[1] || null;
+  if (first && isMmCarsProvider(first.provider_name) && second && !isMmCarsProvider(second.provider_name)) {
+    const secondTotal = resolveOfferTotal(second);
+    if (Number.isFinite(secondTotal) && isPlnCurrency(second) && secondTotal > mmTotal) {
+      const gapPerDay = (secondTotal - mmTotal) / getComparisonDays(mmOffer, second, fallbackDays);
+      if (gapPerDay >= MM_TOP1_GAP_PRICE_PER_DAY_THRESHOLD_PLN) {
+        if (gapPerDay >= MM_TOP1_GAP_30_PRICE_PER_DAY_THRESHOLD_PLN) return "top1-gap-30";
+        if (gapPerDay >= MM_TOP1_GAP_20_PRICE_PER_DAY_THRESHOLD_PLN) return "top1-gap-20";
+        return "top1-gap";
+      }
     }
   }
 
-  return false;
+  let mmRankIndex = -1;
+  for (let i = 0; i < compactTop.length; i += 1) {
+    if (isMmCarsProvider(compactTop[i].provider_name)) {
+      mmRankIndex = i;
+      break;
+    }
+  }
+  const limit = mmRankIndex >= 0 ? mmRankIndex : compactTop.length;
+  for (let i = 0; i < limit; i += 1) {
+    const higher = compactTop[i];
+    if (isMmCarsProvider(higher.provider_name)) continue;
+    const higherTotal = resolveOfferTotal(higher);
+    if (!Number.isFinite(higherTotal) || !isPlnCurrency(higher)) continue;
+    const priceDifference = mmTotal - higherTotal;
+    if (priceDifference <= 0) continue;
+    if (priceDifference / getComparisonDays(mmOffer, higher, fallbackDays) <= MM_CLOSE_PRICE_PER_DAY_THRESHOLD_PLN) {
+      return "close";
+    }
+  }
+
+  return "normal";
 }
 
-function getMmTop1GapPerDay(mmOffer, rankedOffers) {
-  if (!mmOffer || !Number.isFinite(Number(mmOffer.total_price)) || !isPlnOffer(mmOffer)) {
-    return null;
-  }
-
-  const topOffers = Array.isArray(rankedOffers) ? rankedOffers.filter(Boolean) : [];
-  const firstOffer = topOffers[0] || null;
-  const secondOffer = topOffers[1] || null;
-  if (!isMmCarsProvider(firstOffer?.provider_name) || !secondOffer || isMmCarsProvider(secondOffer.provider_name)) {
-    return null;
-  }
-
-  if (!Number.isFinite(Number(secondOffer.total_price)) || !isSameCurrency(mmOffer, secondOffer)) {
-    return null;
-  }
-
-  const priceDifference = Number(secondOffer.total_price) - Number(mmOffer.total_price);
-  if (priceDifference <= 0) {
-    return null;
-  }
-
-  const rentalDays = getRentalDaysForComparison(mmOffer, secondOffer);
-  return priceDifference / rentalDays;
+function mmClassForState(mmState) {
+  if (mmState === "missing") return "muted";
+  return mmState === "normal" ? "mm" : `mm mm-${mmState}`;
 }
 
-function getMmTop1GapState(mmOffer, rankedOffers) {
-  const gapPerDay = getMmTop1GapPerDay(mmOffer, rankedOffers);
-  if (!Number.isFinite(gapPerDay) || gapPerDay < MM_TOP1_GAP_PRICE_PER_DAY_THRESHOLD_PLN) {
-    return null;
-  }
-
-  if (gapPerDay >= MM_TOP1_GAP_30_PRICE_PER_DAY_THRESHOLD_PLN) {
-    return "top1-gap-30";
-  }
-
-  if (gapPerDay >= MM_TOP1_GAP_20_PRICE_PER_DAY_THRESHOLD_PLN) {
-    return "top1-gap-20";
-  }
-
-  return "top1-gap";
-}
-
-function getMmClassName(offer, rankedOffers) {
-  const top1GapState = getMmTop1GapState(offer, rankedOffers);
-  if (top1GapState) {
-    return `mm mm-${top1GapState}`;
-  }
-
-  if (isMmCloseToHigherRankedProvider(offer, rankedOffers)) {
-    return "mm mm-close";
-  }
-
-  return "mm";
-}
-
-function scenarioLocations(rootPayload, scenarioPayload) {
-  const rootLocations = Array.isArray(rootPayload.locations) ? rootPayload.locations : [];
-  if (rootLocations.length) {
-    return rootLocations;
-  }
-
-  return Object.keys(scenarioPayload.top_3_plus_mm_by_location || {}).sort((a, b) => a.localeCompare(b));
-}
-
-function scenarioTitle(scenarioPayload) {
-  const pickup = scenarioPayload.pickup_date || scenarioPayload.start_date || scenarioPayload.scenario_id || "";
-  const dropoff = scenarioPayload.dropoff_date || "";
+function scenarioTitle(scenarioPayload, startDate, rentalDays) {
+  const pickup = scenarioPayload?.pickup_date || startDate || scenarioPayload?.scenario_id || "";
+  const dropoff = scenarioPayload?.dropoff_date || "";
   const period = dropoff
     ? `${formatDateTime(pickup)} → ${formatDateTime(dropoff)}`
     : formatDateTime(pickup);
-  return `${period} · ${formatDaysLabel(scenarioPayload.rental_days)}`;
-}
-
-function getOfferView(scenarioPayload, location, mode) {
-  const legacy = scenarioPayload?.top_3_plus_mm_by_location?.[location] || {};
-  const automatic = scenarioPayload?.offer_views_by_location?.[location]?.automatic || legacy;
-  if (mode === "all") {
-    return scenarioPayload?.offer_views_by_location?.[location]?.all || automatic;
-  }
-  return automatic;
-}
-
-function getMmState(view) {
-  const top3 = Array.isArray(view?.top_3) ? view.top_3 : [];
-  const mmOffer = view?.mm_cars_rental || null;
-  const top1GapState = getMmTop1GapState(mmOffer, top3);
-  return !mmOffer
-    ? "missing"
-    : top1GapState
-      ? top1GapState
-      : isMmCloseToHigherRankedProvider(mmOffer, top3)
-        ? "close"
-        : "normal";
-}
-
-function isTop1High(view) {
-  const offer = view?.top_3?.[0] || null;
-  const total = Number(offer?.total_price);
-  const days = Number(offer?.rental_days) || 1;
-  return Number.isFinite(total) && total / days > PRICING_RULES.top1HighRateThresholdPlnDay;
-}
-
-function mmRankLabel(view) {
-  const rank = Number(view?.mm_provider_rank);
-  if (Number.isFinite(rank) && rank > 0) {
-    return `Top ${rank}`;
-  }
-  const top3 = Array.isArray(view?.top_3) ? view.top_3 : [];
-  const legacyRank = top3.findIndex((offer) => isMmCarsProvider(offer?.provider_name));
-  if (legacyRank >= 0) {
-    return `Top ${legacyRank + 1}`;
-  }
-  return view?.mm_cars_rental ? "Poza Top3" : "Brak MM";
-}
-
-function cheaperOffersLabel(view) {
-  const count = Number(view?.cheaper_offer_count ?? NaN);
-  return Number.isFinite(count) && count >= 0 ? String(count) : "Brak danych";
+  return `${period} · ${formatDaysLabel(rentalDays)}`;
 }
 
 function isAirportLocation(location) {
   return /airport|lotnisko/i.test(String(location || ""));
 }
 
-function buildReportView(view) {
-  const top3 = Array.isArray(view?.top_3) ? view.top_3 : [];
-  const mmOffer = view?.mm_cars_rental || null;
-  const top1High = isTop1High(view);
-  const top1Title = top1High ? `Top1 powyżej ${PRICING_RULES.top1HighRateThresholdPlnDay} PLN/dzień.` : "";
+function buildReportView(view, fallbackDays) {
+  const rawTop3 = Array.isArray(view?.top_3)
+    ? view.top_3
+    : Array.isArray(view?.top_3_offers)
+      ? view.top_3_offers
+      : null;
+  const o0 = rawTop3?.[0] && typeof rawTop3[0] === "object" ? rawTop3[0] : null;
+  const o1 = rawTop3?.[1] && typeof rawTop3[1] === "object" ? rawTop3[1] : null;
+  const o2 = rawTop3?.[2] && typeof rawTop3[2] === "object" ? rawTop3[2] : null;
+  const rawMm = view?.mm_cars_rental || view?.mm_cars_rental_offer || null;
+  const mmOffer = rawMm && typeof rawMm === "object" ? rawMm : null;
+
+  const compactTop = [];
+  if (o0) compactTop.push(o0);
+  if (o1) compactTop.push(o1);
+  if (o2) compactTop.push(o2);
+
+  const isMm0 = o0 ? isMmCarsProvider(o0.provider_name) : false;
+  const isMm1 = o1 ? isMmCarsProvider(o1.provider_name) : false;
+  const isMm2 = o2 ? isMmCarsProvider(o2.provider_name) : false;
+
+  const mmState = computeMmState(mmOffer, compactTop, fallbackDays);
+  const mmClass = mmClassForState(mmState);
+
+  const top0Total = resolveOfferTotal(o0);
+  const top1High = Number.isFinite(top0Total)
+    && top0Total / resolveOfferDays(o0, fallbackDays) > TOP1_HIGH_RATE_THRESHOLD_PLN;
+
+  // For top3 cells that are MM Cars Rental, match getMmClassName(top3[i], top3) even if mmOffer differs or is absent.
+  const topClass = (offer, isMm) => {
+    if (!isMm) return "";
+    if (
+      mmOffer
+      && (
+        offer === mmOffer
+        || (
+          offer.total_price === mmOffer.total_price
+          && offer.currency === mmOffer.currency
+          && offer.rental_days === mmOffer.rental_days
+        )
+      )
+    ) {
+      return mmClass;
+    }
+    const state = computeMmState(offer, compactTop, fallbackDays);
+    return state === "normal" ? "mm" : `mm mm-${state}`;
+  };
+
+  const rawRank = Number(view?.mm_provider_rank);
+  const rankLabel = Number.isFinite(rawRank) && rawRank > 0
+    ? `Top ${rawRank}`
+    : isMm0 ? "Top 1"
+      : isMm1 ? "Top 2"
+        : isMm2 ? "Top 3"
+          : mmOffer ? "Poza Top3" : "Brak MM";
+
+  const rawCheaper = Number(view?.cheaper_offer_count ?? NaN);
+  const cheaperLabel = Number.isFinite(rawCheaper) && rawCheaper >= 0 ? String(rawCheaper) : "Brak danych";
 
   return [
-    formatProviderName(top3[0]),
-    isMmCarsProvider(top3[0]?.provider_name) ? getMmClassName(top3[0], top3) : "",
-    formatOfferPrice(top3[0]),
+    formatProviderName(o0),
+    topClass(o0, isMm0),
+    formatOfferPrice(o0, fallbackDays),
     top1High ? "top1-high" : "",
-    top1Title,
-    formatProviderName(top3[1]),
-    isMmCarsProvider(top3[1]?.provider_name) ? getMmClassName(top3[1], top3) : "",
-    formatOfferPrice(top3[1]),
-    formatProviderName(top3[2]),
-    isMmCarsProvider(top3[2]?.provider_name) ? getMmClassName(top3[2], top3) : "",
-    formatOfferPrice(top3[2]),
-    formatOfferPrice(mmOffer),
-    mmOffer ? getMmClassName(mmOffer, top3) : "muted",
-    mmRankLabel(view),
-    cheaperOffersLabel(view),
-    getMmState(view),
+    top1High ? TOP1_HIGH_TITLE : "",
+    formatProviderName(o1),
+    topClass(o1, isMm1),
+    formatOfferPrice(o1, fallbackDays),
+    formatProviderName(o2),
+    topClass(o2, isMm2),
+    formatOfferPrice(o2, fallbackDays),
+    formatOfferPrice(mmOffer, fallbackDays),
+    mmClass,
+    rankLabel,
+    cheaperLabel,
+    mmState,
     top1High
   ];
 }
 
+function resolveLocations(payload, scenarios) {
+  if (Array.isArray(payload?.locations) && payload.locations.length) {
+    return [...payload.locations];
+  }
+  const set = new Set();
+  for (let i = 0; i < scenarios.length; i += 1) {
+    const scenario = scenarios[i];
+    if (scenario?.offer_views_by_location) {
+      for (const key of Object.keys(scenario.offer_views_by_location)) set.add(key);
+    }
+    if (scenario?.top_3_plus_mm_by_location) {
+      for (const key of Object.keys(scenario.top_3_plus_mm_by_location)) set.add(key);
+    }
+  }
+  return [...set].sort((left, right) => left.localeCompare(right));
+}
+
 function buildReportData(payload) {
-  const publicPayload = buildPublicResultsPayload(payload);
-  return {
-    locations: publicPayload.locations,
-    scenarios: publicPayload.scenarios.map((scenario) => ({
-      date: scenario.start_date || "",
-      duration: String(scenario.rental_days ?? ""),
-      title: scenarioTitle(scenario),
-      rows: scenarioLocations(publicPayload, scenario).map((location) => [
-        location,
-        isAirportLocation(location) ? "airport" : "branch",
-        buildReportView(getOfferView(scenario, location, "automatic")),
-        buildReportView(getOfferView(scenario, location, "all"))
-      ]),
-      errors: scenario.errors || []
-    }))
-  };
+  const inputScenarios = Array.isArray(payload?.scenarios) ? payload.scenarios : [payload || {}];
+  const locations = resolveLocations(payload, inputScenarios);
+  const locationTypes = locations.map((location) => (isAirportLocation(location) ? "airport" : "branch"));
+  const scenarios = new Array(inputScenarios.length);
+
+  for (let si = 0; si < inputScenarios.length; si += 1) {
+    const scenario = inputScenarios[si];
+    const parsedDays = Number(scenario?.rental_days);
+    const rentalDays = Number.isFinite(parsedDays) ? parsedDays : null;
+    const startDate = scenario?.start_date || String(scenario?.pickup_date || "").slice(0, 10);
+    const offerViews = scenario?.offer_views_by_location;
+    const legacyViews = scenario?.top_3_plus_mm_by_location;
+    const rows = new Array(locations.length);
+
+    for (let li = 0; li < locations.length; li += 1) {
+      const location = locations[li];
+      const byMode = offerViews?.[location];
+      const automaticSource = byMode?.automatic || legacyViews?.[location] || null;
+      const allSource = byMode?.all || null;
+      const automaticView = buildReportView(automaticSource, rentalDays);
+      const allView = allSource ? buildReportView(allSource, rentalDays) : [...automaticView];
+      rows[li] = [location, locationTypes[li], automaticView, allView];
+    }
+
+    const rawErrors = scenario?.errors;
+    const errors = Array.isArray(rawErrors) && rawErrors.length
+      ? rawErrors.map((error) => ({
+        location: error?.location || null,
+        error: error?.error || error?.message || String(error || "")
+      }))
+      : [];
+
+    scenarios[si] = {
+      date: startDate || "",
+      duration: String(rentalDays ?? ""),
+      title: scenarioTitle(scenario, startDate, rentalDays),
+      rows,
+      errors
+    };
+  }
+
+  return { locations, scenarios };
 }
 
 function serializeInlineJson(value) {
-  return JSON.stringify(value).replace(/</g, "\\u003c");
+  const json = JSON.stringify(value);
+  return json.includes("<") ? json.replace(/</g, "\\u003c") : json;
 }
 
 function buildQualityBanner(quality) {
@@ -368,18 +419,32 @@ function buildHtmlReport(payload, options = {}) {
   const durations = [...new Set(scenarios.map((scenario) => Number(scenario.duration)).filter(Number.isFinite))].sort((a, b) => a - b);
   // The view the page opens with: all cars, airports only. It is written into the file, so it is
   // readable before the full data arrives, and the page script keeps it instead of rendering it again.
-  const defaultView = scenarios
-    .map((scenario) => ({ scenario, rows: scenario.rows.filter((row) => row[1] === "airport") }))
-    .filter(({ rows }) => rows.length > 0);
+  const defaultView = [];
+  let locationChecks = 0;
+  let missingMm = 0;
+  let errorCount = 0;
+  let highTop1Count = 0;
+  for (let i = 0; i < scenarios.length; i += 1) {
+    const scenario = scenarios[i];
+    if (scenario.errors.length) errorCount += scenario.errors.length;
+    const rows = [];
+    for (let j = 0; j < scenario.rows.length; j += 1) {
+      const row = scenario.rows[j];
+      if (row[1] === "airport") {
+        rows.push(row);
+        if (row[3][15] === "missing") missingMm += 1;
+        if (row[3][16]) highTop1Count += 1;
+      }
+    }
+    if (rows.length) {
+      defaultView.push({ scenario, rows });
+      locationChecks += rows.length;
+    }
+  }
   const firstTables = defaultView.slice(0, INITIAL_SCENARIO_LIMIT);
-  const defaultRows = defaultView.flatMap(({ rows }) => rows);
-  const locationChecks = defaultRows.length;
-  const missingMm = defaultRows.filter((row) => row[3][15] === "missing").length;
   const defaultStatus = defaultView.length
     ? `Scenariusze: ${firstTables.length}/${defaultView.length} · pasujące wiersze: ${locationChecks}`
     : "";
-  const errorCount = scenarios.reduce((sum, scenario) => sum + (scenario.errors || []).length, 0);
-  const highTop1Count = defaultRows.filter((row) => row[3][16]).length;
   const locationOptions = locations.map((location) => ({ value: location, label: location }));
   const durationOptions = durations.map((duration) => ({ value: String(duration), label: formatDaysLabel(duration) }));
   const mmStateOptions = [
@@ -634,9 +699,22 @@ function buildHtmlReport(payload, options = {}) {
       .scenario td.view-cell { padding:0; }
       .summary-label { flex-basis:auto; }
       .toolbar { gap:6px; }
-      #report-results table { border-radius:0; overflow:visible; }
-      #report-results thead th { position:sticky; top:var(--filters-height,0); z-index:2; }
-      .scenario-heading th { position:sticky; top:calc(var(--filters-height,0px) + var(--columns-height,0px)); z-index:1; }
+      #report-results table { display:block; border-collapse:separate; border-radius:0; overflow:visible; }
+      #report-results colgroup { display:none; }
+      #report-results thead { display:block; position:sticky; top:var(--filters-height,0); z-index:2; }
+      #report-results thead tr { display:grid; grid-template-columns:16% 8% 7% 7% 8% 12% 6% 12% 6% 12% 6%; align-items:stretch; }
+      #report-results thead th { position:static; display:flex; align-items:center; min-width:0; }
+      #report-results thead th:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(9),:nth-child(11)) { justify-content:flex-end; }
+      #report-results tbody.scenario { display:block; contain-intrinsic-block-size:auto calc(33px + var(--scenario-row-count) * 28px); }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) { display:grid; grid-template-columns:16% 8% 7% 7% 8% 12% 6% 12% 6% 12% 6%; align-items:stretch; }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) > td { display:flex; align-items:center; min-width:0; }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) > td:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(9),:nth-child(11)) { justify-content:flex-end; }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) > td.view-cell > .offer-view { width:100%; min-width:0; display:flex; align-items:center; }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) > td.view-cell:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(7),:nth-child(9),:nth-child(11)) > .offer-view { justify-content:flex-end; }
+      #report-results tbody.scenario tr:not(.scenario-heading,.scenario-errors) > td:is(:nth-child(6),:nth-child(8),:nth-child(10)) > .offer-view.mm { width:fit-content; min-height:0; }
+      #report-results tbody.scenario tr.scenario-heading { display:block; position:sticky; top:calc(var(--filters-height,0px) + var(--columns-height,0px)); z-index:1; }
+      #report-results tbody.scenario tr.scenario-heading th { display:block; position:static; }
+      #report-results tbody.scenario tr.scenario-errors, #report-results tbody.scenario tr.scenario-errors td { display:block; }
       .toolbar .filter-field, .toolbar .multi-filter > summary { min-width:118px; }
       .scenario td, .scenario th { font-size:12px; }
     }
@@ -767,9 +845,6 @@ function buildHtmlReport(payload, options = {}) {
 
     .view-cell { padding: 0; }
     .offer-view { display: block; padding: 5px 6px; min-height: 100%; }
-    .offer-view-automatic { display: none; }
-    body[data-offer-view="automatic"] .offer-view-all { display: none; }
-    body[data-offer-view="automatic"] .offer-view-automatic { display: block; }
     .rank-cell, .count-cell { color: var(--text); }
 
     td.location {

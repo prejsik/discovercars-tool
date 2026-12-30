@@ -478,7 +478,7 @@ jobs:
           mkdir -p output
           pages_api_url="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/pages"
           status=$(
-            curl --silent --show-error \
+            curl --silent --show-error --compressed \
               --output /tmp/pages-calibration.json \
               --write-out "%{http_code}" \
               --header "Accept: application/vnd.github+json" \
@@ -491,15 +491,11 @@ jobs:
             page_url=$(node -e "const fs = require('fs'); const data = JSON.parse(fs.readFileSync('/tmp/pages-calibration.json', 'utf8')); process.stdout.write(data.html_url || '');")
             page_base="${page_url%/}"
             if [[ -n "$page_base" ]]; then
-              curl --fail --silent --show-error --location \
-                "$page_base/latest-full/pricing-recommendations.json" \
-                --output output/previous-full-pricing-recommendations.json \
-                || rm -f output/previous-full-pricing-recommendations.json
-              curl --fail --silent --show-error --location \
+              curl --fail --silent --show-error --location --compressed \
                 "$page_base/latest-full/final-pricing-recommendations.json" \
                 --output output/previous-full-final-pricing-recommendations.json \
                 || rm -f output/previous-full-final-pricing-recommendations.json
-              curl --fail --silent --show-error --location \
+              curl --fail --silent --show-error --location --compressed \
                 "$page_base/latest-full/dom-recommendation-verification-summary.json" \
                 --output output/previous-dom-recommendation-verification-summary.json \
                 || rm -f output/previous-dom-recommendation-verification-summary.json
@@ -537,7 +533,7 @@ jobs:
         run: |
           pages_api_url="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/pages"
           status=$(
-            curl --silent --show-error \
+            curl --silent --show-error --compressed \
               --output /tmp/pages.json \
               --write-out "%{http_code}" \
               --header "Accept: application/vnd.github+json" \
@@ -618,9 +614,6 @@ jobs:
         shell: bash
         run: |
           workload_args=()
-          if [[ -f output/previous-full-pricing-recommendations.json ]]; then
-            workload_args+=(--previous=output/previous-full-pricing-recommendations.json)
-          fi
           if [[ -f output/previous-dom-recommendation-verification-summary.json ]]; then
             workload_args+=(--previous-dom=output/previous-dom-recommendation-verification-summary.json)
           fi
@@ -668,7 +661,7 @@ jobs:
     timeout-minutes: 175
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix: ${{ fromJSON(needs.scrape.outputs.shard_matrix || '{"shard":[0]}') }}
     steps:
       - name: Checkout repository
@@ -1007,9 +1000,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-      - name: Install Node dependencies
-        run: npm ci
       - name: Download ready report bundle
         id: bundle
         continue-on-error: true
