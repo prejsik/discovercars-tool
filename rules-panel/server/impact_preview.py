@@ -243,17 +243,27 @@ def export(task, label, directory, preloaded_workbook=None):
     # Reuse the real pre-loaded baseline workbook (loaded once before fork), while keeping both
     # real XLSX exports (report + import), workbook relationship validation and review-sheet reads intact.
     orig_load = uer.openpyxl.load_workbook
+    has_fast_load = hasattr(uer, "fast_load_workbook")
+    orig_fast_load = getattr(uer, "fast_load_workbook", None)
     if preloaded_workbook is not None:
-        def reuse_baseline(path, *args, **kwargs):
-            if Path(path) == baseline_path:
-                return preloaded_workbook
-            return orig_load(path, *args, **kwargs)
-        uer.openpyxl.load_workbook = reuse_baseline
+        def make_reuse_loader(fallback):
+            def reuse_baseline(path, *args, **kwargs):
+                if (not args and not kwargs
+                        and isinstance(path, (str, os.PathLike))
+                        and Path(path) == baseline_path):
+                    return preloaded_workbook
+                return fallback(path, *args, **kwargs)
+            return reuse_baseline
+        uer.openpyxl.load_workbook = make_reuse_loader(orig_load)
+        if has_fast_load:
+            uer.fast_load_workbook = make_reuse_loader(orig_fast_load)
     try:
         summary = apply_updates(baseline_path, directory / f"{label}-recommendations.json",
                                 report, config, None, False, import_output_path=imported)
     finally:
         uer.openpyxl.load_workbook = orig_load
+        if has_fast_load:
+            uer.fast_load_workbook = orig_fast_load
 
     guard(all(item["status"] not in {"ERROR", "FAIL"} for item in summary["validation"]),
           "validation_failed", "Real export validation reported an error.")
@@ -323,7 +333,7 @@ def _run_both_exports(task, directory):
         return export(task, "before", directory), export(task, "after", directory)
 
     baseline_path = Path(task["artifacts"]["baselineWorkbook"])
-    workbook = openpyxl.load_workbook(baseline_path)
+    workbook = getattr(uer, "fast_load_workbook", openpyxl.load_workbook)(baseline_path)
     result_path = directory / "before-export.pkl"
     parent_pid = os.getpid()
     sys.stdout.flush()

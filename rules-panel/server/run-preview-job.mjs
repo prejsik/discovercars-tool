@@ -132,7 +132,7 @@ async function evidence(directory, request, snapshot, runId, fetcher = fetch) {
   return { artifacts, policyProof };
 }
 
-function runTestCommand(command, args, { cwd, env, timeout, signal }) {
+export function runTestCommand(command, args, { cwd, env, timeout, signal, killGraceMs = 300, hardExitMs = 4000 }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) {
       reject(new Error("aborted"));
@@ -146,26 +146,50 @@ function runTestCommand(command, args, { cwd, env, timeout, signal }) {
       detached: process.platform !== "win32",
     });
     let settled = false;
-    const terminate = () => {
+    let terminatingError = null;
+    let killTimer = null;
+    let hardTimer = null;
+    const sendSignal = (sig) => {
       if (child.exitCode !== null || child.signalCode !== null) return;
       try {
-        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGTERM");
-        else child.kill("SIGTERM");
+        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, sig);
+        else child.kill(sig);
       } catch {}
     };
     const finish = (error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (hardTimer) clearTimeout(hardTimer);
       signal?.removeEventListener("abort", onAbort);
       if (error) reject(error);
       else resolvePromise();
     };
-    const timer = setTimeout(() => { terminate(); finish(new Error("timeout")); }, timeout);
-    const onAbort = () => { terminate(); finish(new Error("aborted")); };
+    const terminateAndWait = (error) => {
+      if (terminatingError || settled) return;
+      terminatingError = error;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(error);
+        return;
+      }
+      sendSignal("SIGTERM");
+      killTimer = setTimeout(() => { sendSignal("SIGKILL"); }, killGraceMs);
+      killTimer.unref?.();
+      hardTimer = setTimeout(() => {
+        sendSignal("SIGKILL");
+        child.unref?.();
+        finish(error);
+      }, hardExitMs);
+      hardTimer.unref?.();
+    };
+    const timer = setTimeout(() => terminateAndWait(new Error("timeout")), timeout);
+    const onAbort = () => terminateAndWait(new Error("aborted"));
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (error) => finish(error));
-    child.on("close", (code) => finish(code === 0 ? null : new Error(`exit ${code}`)));
+    child.on("error", (error) => finish(terminatingError ?? error));
+    child.on("close", (code) => finish(terminatingError ?? (code === 0 ? null : new Error(`exit ${code}`))));
   });
 }
 

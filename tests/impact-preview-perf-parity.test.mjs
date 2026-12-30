@@ -162,7 +162,7 @@ test("impact_preview.py returns machine-readable errors for malformed tasks and 
 });
 
 test("SIGTERM to impact_preview.py terminates forked child cleanly with no surviving worker or late writes", { skip: process.platform === "win32" }, async (t) => {
-  const { dir, request, final } = await createPreviewFixture(t, 400);
+  const { request, final } = await createPreviewFixture(t, 400);
   const stageDir = await mkdtemp(join(tmpdir(), "impact-sigterm-stage-"));
   t.after(() => rm(stageDir, { recursive: true, force: true }));
   const taskPath = join(stageDir, "task.json");
@@ -217,7 +217,111 @@ test("SIGTERM to impact_preview.py terminates forked child cleanly with no survi
   assert.ok(!beforeQuiet.includes("before-export.pkl"), "before-export.pkl must be cleaned up on SIGTERM");
   await new Promise((r) => setTimeout(r, 350));
   assert.equal(await snapshotAfterExit(), beforeQuiet, "no late writes may occur after parent exits");
-  assert.ok(dir.length > 0);
+});
+
+// GOOD TEST: guards BytesIO compatibility (e.g. PR #90 fast_load_workbook) against TypeError in reuse_baseline.
+test("impact_preview.py reuse_baseline forwards BytesIO and kwargs without TypeError and wraps fast_load_workbook", async (t) => {
+  const { request, final } = await createPreviewFixture(t, 2);
+  const stageDir = await mkdtemp(join(tmpdir(), "impact-bytesio-test-"));
+  t.after(() => rm(stageDir, { recursive: true, force: true }));
+  const taskPath = join(stageDir, "task.json");
+  const exportInput = { decisions: final.decisions.map(({ dom_repricing, ...item }) => item) };
+  await writeFile(taskPath, JSON.stringify({
+    ...request,
+    artifacts: {
+      baselineWorkbook: request.artifacts.baselineWorkbook.path,
+      baselineManifest: request.artifacts.baselineManifest.path,
+    },
+    before: exportInput,
+    after: exportInput,
+  }));
+
+  const probe = `
+import io, json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(root)})
+sys.path.insert(0, ${JSON.stringify(join(root, "rules-panel/server"))})
+import openpyxl
+import tools.update_excel_rates as uer
+import impact_preview as ip
+
+task_path = Path(sys.argv[1])
+task = json.loads(task_path.read_text(encoding="utf-8"))
+ip.write_json(task_path.parent / "locations.json", task["current"]["locations"])
+baseline_path = Path(task["artifacts"]["baselineWorkbook"])
+baseline_bytes = baseline_path.read_bytes()
+preloaded = openpyxl.load_workbook(baseline_path)
+
+fast_load_calls = []
+def fake_fast_load(path, *args, **kwargs):
+    fast_load_calls.append((type(path).__name__, bool(args or kwargs)))
+    return openpyxl.load_workbook(path, *args, **kwargs)
+
+uer.fast_load_workbook = fake_fast_load
+orig_apply = ip.apply_updates
+checked = {}
+
+def wrapped_apply(*args, **kwargs):
+    # 1. BytesIO through patched openpyxl.load_workbook must NOT raise TypeError.
+    wb_mem = uer.openpyxl.load_workbook(io.BytesIO(baseline_bytes))
+    checked["bytesio_sheets"] = wb_mem.sheetnames
+    wb_mem.close()
+    # 2. Extra kwargs on baseline_path must bypass reuse_baseline and call real loader.
+    wb_ro = uer.openpyxl.load_workbook(baseline_path, read_only=True)
+    checked["readonly_flag"] = wb_ro.read_only
+    wb_ro.close()
+    # 3. Direct baseline_path call on fast_load_workbook must reuse preloaded without invoking fallback.
+    checked["fast_reused"] = (uer.fast_load_workbook(baseline_path) is preloaded)
+    # 4. BytesIO through fast_load_workbook must forward cleanly to fallback without TypeError.
+    wb_fast_mem = uer.fast_load_workbook(io.BytesIO(baseline_bytes))
+    checked["fast_bytesio_sheets"] = wb_fast_mem.sheetnames
+    wb_fast_mem.close()
+    return orig_apply(*args, **kwargs)
+
+ip.apply_updates = wrapped_apply
+try:
+    ip.export(task, "before", task_path.parent, preloaded_workbook=preloaded)
+finally:
+    ip.apply_updates = orig_apply
+    delattr(uer, "fast_load_workbook")
+
+print(json.dumps({"checked": checked, "fast_load_calls": fast_load_calls}))
+`;
+  const res = spawnSync(pythonBin, ["-c", probe, taskPath], {
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.deepEqual(out.checked.bytesio_sheets, ["Sheet1"]);
+  assert.equal(out.checked.readonly_flag, true);
+  assert.equal(out.checked.fast_reused, true);
+  assert.deepEqual(out.checked.fast_bytesio_sheets, ["Sheet1"]);
+  assert.deepEqual(out.fast_load_calls, [["BytesIO", false]]);
+});
+
+// GOOD TEST: guards runTestCommand timeout against SIGTERM-ignoring subprocesses continuing to write after rejection.
+test("runTestCommand escalates to SIGKILL and waits for process death before rejecting on timeout", { skip: process.platform === "win32" }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "impact-sigkill-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "child.pid");
+  const lateFile = join(dir, "late-write.txt");
+  const script = `
+    const fs = require("node:fs");
+    process.on("SIGTERM", () => {});
+    fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+    setTimeout(() => fs.writeFileSync(${JSON.stringify(lateFile)}, "leaked"), 800);
+  `;
+  await assert.rejects(
+    job.runTestCommand(process.execPath, ["-e", script], { cwd: dir, env: process.env, timeout: 300 }),
+    /timeout/,
+  );
+  const childPid = Number((await readFile(pidFile, "utf8")).trim());
+  assert.ok(Number.isFinite(childPid) && childPid > 0);
+  assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" }, "SIGTERM-ignoring child must be dead when runTestCommand rejects");
+  await new Promise((r) => setTimeout(r, 400));
+  await assert.rejects(stat(lateFile), { code: "ENOENT" }, "killed process must never create late files");
 });
 
 test("impact_normalize.py supports both post-#81 slim and pre-#81 full formats, trailing whitespace, and rejects corruption", async (t) => {

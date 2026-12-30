@@ -115,12 +115,22 @@ def main():
     assert list(changed.values()) == [(150, None)], changed
     assert impact["removedRateCells"] == 1 and impact["addedRateCells"] == 0
 
-    # Overlapping tariff ranges fail closed with ambiguous_grid in _fast_aligned_diff as well.
-    try:
-        compare([("27-01-27", "29-01-27", 150), ("28-01-27", "29-01-27", 150)], [("27-01-27", "29-01-27", 150)])
-        raise AssertionError("Overlapping ranges should raise PreviewBlocked(ambiguous_grid)")
-    except PreviewBlocked as error:
-        assert error.code == "ambiguous_grid", error.code
+    # Overlapping tariff ranges fail closed with ambiguous_grid in BOTH aligned_rates and _fast_aligned_diff.
+    config = merge_fixture_config()
+    with tempfile.TemporaryDirectory() as temporary:
+        before_path, after_path = Path(temporary) / "before.xlsx", Path(temporary) / "after.xlsx"
+        export(before_path, [("27-01-27", "29-01-27", 150), ("28-01-27", "29-01-27", 150)])
+        export(after_path, [("27-01-27", "29-01-27", 150)])
+        before_grid, after_grid = grid(before_path, config)[0], grid(after_path, config)[0]
+        for label, fn in (
+            ("aligned_rates", lambda: aligned_rates(before_grid, after_grid)),
+            ("_fast_aligned_diff", lambda: _fast_aligned_diff(before_grid, after_grid, {}, {})),
+        ):
+            try:
+                fn()
+                raise AssertionError(f"{label} should raise PreviewBlocked(ambiguous_grid)")
+            except PreviewBlocked as error:
+                assert error.code == "ambiguous_grid", (label, error.code)
 
     print("Impact preview compares merged and split ranges day for day (including _fast_aligned_diff).")
 
