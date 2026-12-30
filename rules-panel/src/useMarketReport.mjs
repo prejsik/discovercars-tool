@@ -1,4 +1,4 @@
-import { useCallback,useEffect,useRef,useState } from 'react';
+import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
 
 export function useMarketReport(service,report,enabled) {
   const key=JSON.stringify([report?.runId,report?.reportSha256]);const current=useRef(key);current.current=key;
@@ -22,5 +22,7 @@ export function useMarketReport(service,report,enabled) {
     if(enabled&&report?.runId&&attempted.current!==key){attempted.current=key;void load();}
     return()=>{if(pending.current?.key===key){pending.current.controller.abort();pending.current=null;attempted.current=null;}};
   },[key,enabled,load,report?.runId]);
-  return {...(state.key===key?state:{data:null,busy:false,error:''}),load};
+  const matched=state.key===key;
+  const data=matched?state.data:null,busy=matched?state.busy:false,error=matched?state.error:'';
+  return useMemo(()=>({data,busy,error,load}),[data,busy,error,load]);
 }

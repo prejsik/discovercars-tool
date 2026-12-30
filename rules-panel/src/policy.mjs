@@ -364,7 +364,7 @@ export function validateModel(model, originalModel = model) {
   };
   scope(model.excel.apply_groups, 'excel.apply_groups', known);
   scope(model.excel.excluded_groups ?? [], 'excel.excluded_groups', known, false, false);
-  if (object(originalModel?.excel) && !same(lockedParts(model), lockedParts(originalModel))) {
+  if (model !== originalModel && object(originalModel?.excel) && !same(lockedParts(model), lockedParts(originalModel))) {
     error('model', 'Niedozwolona zmiana struktury lub innych ustawień, w tym rejestru lokalizacji, parytetu i kolejności reguł');
   }
   const duration = (low, high, path, maximum = 35) => {
@@ -490,103 +490,196 @@ export function validateModel(model, originalModel = model) {
   return { errors, warnings };
 }
 
-function legacyFloor(model, rows, zone, group, pickupDate, band, duration) {
-  const scoped = rows.filter((row) => row.id.startsWith('legacy:scoped_overrides:') && includes(row.zones, zone)
+function legacyFloor(rows, zone, group, pickupDate, band, duration) {
+  const scoped = rows.legacyScoped.filter((row) => includes(row.zones, zone)
     && row.groups.includes(group) && row.minDays === band[0] && row.maxDays === band[1]);
   if (scoped.length) return scoped;
-  const zoneRow = rows.find((row) => row.id === `legacy:zone:${zone}`);
+  const zoneRow = rows.legacyZoneByZone.get(zone);
   if (zoneRow) return [zoneRow];
-  const base = rows.find((row) => row.id === 'legacy:global');
-  const seasonal = rows.filter((row) => row.id.startsWith('legacy:bands:') && inDates(row, pickupDate)
+  const base = rows.legacyGlobal;
+  const seasonal = rows.legacyBands.filter((row) => inDates(row, pickupDate)
     && overlap(row, { minDays: band[0], maxDays: band[1] }));
   if (seasonal.length) return [...(base ? [base] : []), ...seasonal];
-  const long = rows.find((row) => row.id === 'legacy:long' && duration >= row.minDays);
-  const season = rows.find((row) => row.id === 'legacy:season' && band[0] >= row.minDays && inDates(row, pickupDate));
+  const long = rows.legacyLong && duration >= rows.legacyLong.minDays ? rows.legacyLong : null;
+  const season = rows.legacySeason && band[0] >= rows.legacySeason.minDays && inDates(rows.legacySeason, pickupDate) ? rows.legacySeason : null;
   return [...(base ? [base] : []), ...(long ? [long] : []), ...(season ? [season] : [])];
 }
 
-// This is a minima preview, not a recommendation, workbook simulation or market price.
-export function previewPolicy(model, { zone, group, pickupDate, duration, baselineRate } = {}) {
-  const result = {
-    floor: null, protected: false, marketAllowed: false, omitted: false, minimumAfterBaseline: null,
-    reasons: [], matchedRuleIds: [], correctionFloor: null,
-    limitations: ['Podgląd obejmuje tylko minima reguł. Nie wylicza celu rynkowego, rzeczywistej ceny, dostępnych dowodów, narzutu brokera, limitów ani parytetu w całym arkuszu.'],
-  };
+const MAX_VALID_DATE_CACHE = 4096;
+
+// Compiled read-only previewer for repeated queries against the same immutable model.
+export function createPolicyPreviewer(model) {
   const pricing = pricingOf(model);
   const excel = model.excel ?? {};
   const bad = validateModel(model).errors;
   if (bad.length) {
-    result.reasons.push('Konfiguracja jest nieprawidłowa. Popraw błędy walidacji przed sprawdzeniem reguł.');
-    result.limitations.push('Podgląd jest zablokowany z powodu nieprawidłowej konfiguracji.');
-    return result;
+    return () => ({
+      floor: null, protected: false, marketAllowed: false, omitted: false, minimumAfterBaseline: null,
+      reasons: ['Konfiguracja jest nieprawidłowa. Popraw błędy walidacji przed sprawdzeniem reguł.'],
+      matchedRuleIds: [], correctionFloor: null,
+      limitations: [
+        'Podgląd obejmuje tylko minima reguł. Nie wylicza celu rynkowego, rzeczywistej ceny, dostępnych dowodów, narzutu brokera, limitów ani parytetu w całym arkuszu.',
+        'Podgląd jest zablokowany z powodu nieprawidłowej konfiguracji.',
+      ],
+    });
   }
-  if (!knownZones(model).includes(zone) || !knownGroups(model).includes(group) || !realDate(pickupDate)
-    || !Number.isSafeInteger(duration) || duration < 1 || duration > 35
-    || (baselineRate != null && (typeof baselineRate !== 'number' || !Number.isFinite(baselineRate) || baselineRate < 0))) {
-    const message = 'Wybierz znaną strefę i klasę, rzeczywistą datę odbioru RRRR-MM-DD, czas najmu 1-35 dni i skończoną nieujemną stawkę bazową.';
-    result.reasons.push(message);
-    result.limitations.push(message);
-    return result;
-  }
+  const zonesSet = new Set(knownZones(model));
+  const groupsSet = new Set(knownGroups(model));
   const rows = buildRules(model);
-  const matched = new Set();
-  const periods = rows.filter((row) => row.category === 'protected' && inDates(row, pickupDate));
-  result.protected = periods.length > 0;
-  periods.forEach((row) => matched.add(row.id));
-  result.omitted = array(excel.omitted_group_zones?.[zone]).includes(group);
-  if (result.omitted) {
-    result.reasons.push(`${group}/${zone}: pozycja jest pomijana w arkuszu przed zastosowaniem minimów.`);
-    result.matchedRuleIds = [...matched];
-    return result;
-  }
-  const enabled = array(excel.apply_groups).includes(group) && !array(excel.excluded_groups).includes(group);
+  const applySet = new Set(array(excel.apply_groups));
+  const excludedSet = new Set(array(excel.excluded_groups));
+  const omittedByZone = new Map();
+  for (const [z, list] of entries(excel.omitted_group_zones)) omittedByZone.set(z, new Set(array(list)));
   const maximum = Math.min(20, positive(pricing.maxRecommendationRentalDays) ? pricing.maxRecommendationRentalDays : 20,
     positive(excel.max_recommendation_duration_days) ? excel.max_recommendation_duration_days : 20);
-  result.marketAllowed = enabled && !result.protected && duration <= maximum;
-  if (!enabled) result.reasons.push('Klasa jest zamrożona lub poza jawną listą klas dopuszczonych do zmian rynkowych. Obowiązkowe korekty minimów są niezależne.');
-  if (result.protected) result.reasons.push('Data odbioru jest chroniona. Korygować ją mogą tylko minima klas z jawnym wyjątkiem od ochrony.');
-  if (duration > maximum) result.reasons.push(`Najem powyżej ${maximum} dni jest wyłączony ze zmian rynkowych.`);
-  const band = DURATION_BANDS.find(([low, high]) => low <= duration && duration <= high);
-  const durationScope = { minDays: band[0], maxDays: band[1] };
-  const location = array(model.locations.locations).find((entry) => array(entry.zones).includes(zone));
-  const locationRow = rows.find((row) => row.category === 'location' && row.kind === location?.kind
-    && row.groups.includes(group) && row.minDays <= band[0] && row.maxDays >= band[1] && enabled && !result.protected);
-  const zoneRows = rows.filter((row) => row.id.startsWith(`zone:${zone}:`) && overlap(row, durationScope));
-  const groupRows = rows.filter((row) => row.id.startsWith('group:') && includes(row.groups, group)
-    && overlap(row, durationScope) && inDates(row, pickupDate) && (!result.protected || row.overrideProtected === true));
-  const scopedRows = rows.filter((row) => row.id.startsWith('scoped:') && row.groups.includes(group) && row.zones.includes(zone)
-    && row.minDays === band[0] && row.maxDays === band[1] && inDates(row, pickupDate)
-    && (!result.protected || row.overrideProtected === true));
-  if (result.protected && zoneRows.length) {
-    result.limitations.push('Rozbieżność ochrony SZLO i innych stref: silnik rekomendacji JS uwzględnia minimum strefy także w chronionych datach, lecz silnik Excel w Pythonie blokuje wtedy korekty minimum strefy. Obowiązujące minimum odzwierciedla Python.');
+  const locationByZone = new Map();
+  for (const entry of array(model.locations.locations)) {
+    for (const z of array(entry.zones)) if (!locationByZone.has(z)) locationByZone.set(z, entry);
   }
-  const mandatory = [...(!result.protected ? zoneRows : []), ...groupRows, ...scopedRows, ...(locationRow ? [locationRow] : [])];
-  let applicable = mandatory;
-  if (!applicable.length && result.marketAllowed) {
-    // JS selects the first location/date/duration rule; Python then checks its group/zone and exact column.
-    const first = array(pricing.priorityTop1Rules).findIndex((rule) => includes(array(rule.locations), location?.scraper_label)
-      && rule.startDate <= pickupDate && pickupDate <= rule.endDate
-      && array(rule.durationBands).some(([low, high]) => low <= duration && duration <= high));
-    const priority = rows.find((row) => row.id.split(':')[1] === String(first) && row.category === 'priority'
-      && includes(row.zones, zone) && row.groups.includes(group) && row.minDays === band[0] && row.maxDays === band[1]);
-    if (priority) applicable = [priority];
-    else applicable = legacyFloor(model, rows, zone, group, pickupDate, band, duration);
-    result.limitations.push('Minima priorytetowe i starsze reguły ograniczają rekomendację rynkową; same nie podnoszą stawki bazowej.');
+  const protectedRows = [];
+  const locationRows = [];
+  const zoneRowsByZone = new Map();
+  const groupRowsAll = [];
+  const scopedRowsByZone = new Map();
+  const priorityRowsByIndex = new Map();
+  const legacyScoped = [];
+  const legacyZoneByZone = new Map();
+  let legacyGlobal = null;
+  const legacyBands = [];
+  let legacyLong = null;
+  let legacySeason = null;
+  for (const row of rows) {
+    if (row.category === 'protected') protectedRows.push(row);
+    else if (row.category === 'location') locationRows.push(row);
+    else if (row.id.startsWith('zone:')) {
+      const z = row.zones[0];
+      let list = zoneRowsByZone.get(z);
+      if (!list) { list = []; zoneRowsByZone.set(z, list); }
+      list.push(row);
+    } else if (row.id.startsWith('group:')) groupRowsAll.push(row);
+    else if (row.id.startsWith('scoped:')) {
+      for (const z of new Set(row.zones)) {
+        let list = scopedRowsByZone.get(z);
+        if (!list) { list = []; scopedRowsByZone.set(z, list); }
+        list.push(row);
+      }
+    } else if (row.category === 'priority') {
+      const idx = row.id.split(':')[1];
+      let list = priorityRowsByIndex.get(idx);
+      if (!list) { list = []; priorityRowsByIndex.set(idx, list); }
+      list.push(row);
+    } else if (row.id.startsWith('legacy:scoped_overrides:')) legacyScoped.push(row);
+    else if (row.id.startsWith('legacy:zone:')) {
+      if (!legacyZoneByZone.has(row.zones[0])) legacyZoneByZone.set(row.zones[0], row);
+    } else if (row.id === 'legacy:global' && !legacyGlobal) legacyGlobal = row;
+    else if (row.id.startsWith('legacy:bands:')) legacyBands.push(row);
+    else if (row.id === 'legacy:long' && !legacyLong) legacyLong = row;
+    else if (row.id === 'legacy:season' && !legacySeason) legacySeason = row;
   }
-  const maximumAmount = (list) => list.length ? Math.max(...list.map((row) => row.amount)) : null;
-  result.floor = maximumAmount(applicable);
-  result.correctionFloor = maximumAmount(mandatory);
-  if (locationRow
-    && maximumAmount(zoneRows) < locationRow.amount && maximumAmount(groupRows) < locationRow.amount
-    && excel.group_price_parity?.enabled !== false && array(excel.group_price_parity?.base_groups).length) {
-    const premium = excel.group_price_parity?.premium_adjustments_pln_day?.[group];
-    if (typeof premium === 'number' && Number.isFinite(premium)) result.correctionFloor = Math.max(result.correctionFloor, locationRow.amount + Math.max(0, premium));
-  }
-  applicable.forEach((row) => matched.add(row.id));
-  if (result.floor != null) result.reasons.push(`Obowiązująca stawka minimalna: ${result.floor} PLN za dobę. Wyższa stawka bazowa nie jest obniżana przez minimum.`);
-  else result.reasons.push('Brak samodzielnie obowiązującego minimum. Stawka bazowa pozostaje bez zmian.');
-  if (locationRow) result.reasons.push('Obowiązkowe minimum miasta lub lotniska ma pierwszeństwo przed priorytetem i wszystkimi starszymi minimami.');
-  result.minimumAfterBaseline = baselineRate == null ? null : Math.max(baselineRate, result.correctionFloor ?? 0);
-  result.matchedRuleIds = [...matched];
-  return result;
+  const legacyIndex = { legacyScoped, legacyZoneByZone, legacyGlobal, legacyBands, legacyLong, legacySeason };
+  const priorityRules = array(pricing.priorityTop1Rules);
+  const parityEnabled = excel.group_price_parity?.enabled !== false && array(excel.group_price_parity?.base_groups).length > 0;
+  const premiumAdjustments = excel.group_price_parity?.premium_adjustments_pln_day;
+  const validDates = new Set();
+  const isRealDate = (d) => {
+    if (validDates.has(d)) return true;
+    if (!realDate(d)) return false;
+    if (validDates.size >= MAX_VALID_DATE_CACHE) validDates.clear();
+    validDates.add(d);
+    return true;
+  };
+
+  return function preview({ zone, group, pickupDate, duration, baselineRate } = {}) {
+    const result = {
+      floor: null, protected: false, marketAllowed: false, omitted: false, minimumAfterBaseline: null,
+      reasons: [], matchedRuleIds: [], correctionFloor: null,
+      limitations: ['Podgląd obejmuje tylko minima reguł. Nie wylicza celu rynkowego, rzeczywistej ceny, dostępnych dowodów, narzutu brokera, limitów ani parytetu w całym arkuszu.'],
+    };
+    if (!zonesSet.has(zone) || !groupsSet.has(group) || !isRealDate(pickupDate)
+      || !Number.isSafeInteger(duration) || duration < 1 || duration > 35
+      || (baselineRate != null && (typeof baselineRate !== 'number' || !Number.isFinite(baselineRate) || baselineRate < 0))) {
+      const message = 'Wybierz znaną strefę i klasę, rzeczywistą datę odbioru RRRR-MM-DD, czas najmu 1-35 dni i skończoną nieujemną stawkę bazową.';
+      result.reasons.push(message);
+      result.limitations.push(message);
+      return result;
+    }
+    const matched = new Set();
+    for (const row of protectedRows) {
+      if (inDates(row, pickupDate)) {
+        result.protected = true;
+        matched.add(row.id);
+      }
+    }
+    result.omitted = Boolean(omittedByZone.get(zone)?.has(group));
+    if (result.omitted) {
+      result.reasons.push(`${group}/${zone}: pozycja jest pomijana w arkuszu przed zastosowaniem minimów.`);
+      result.matchedRuleIds = [...matched];
+      return result;
+    }
+    const enabled = applySet.has(group) && !excludedSet.has(group);
+    result.marketAllowed = enabled && !result.protected && duration <= maximum;
+    if (!enabled) result.reasons.push('Klasa jest zamrożona lub poza jawną listą klas dopuszczonych do zmian rynkowych. Obowiązkowe korekty minimów są niezależne.');
+    if (result.protected) result.reasons.push('Data odbioru jest chroniona. Korygować ją mogą tylko minima klas z jawnym wyjątkiem od ochrony.');
+    if (duration > maximum) result.reasons.push(`Najem powyżej ${maximum} dni jest wyłączony ze zmian rynkowych.`);
+    const band = DURATION_BANDS.find(([low, high]) => low <= duration && duration <= high);
+    const durationScope = { minDays: band[0], maxDays: band[1] };
+    const location = locationByZone.get(zone);
+    const locationRow = enabled && !result.protected
+      ? locationRows.find((row) => row.kind === location?.kind && row.groups.includes(group) && row.minDays <= band[0] && row.maxDays >= band[1])
+      : undefined;
+    const zCandidates = zoneRowsByZone.get(zone);
+    const zoneRows = zCandidates ? zCandidates.filter((row) => overlap(row, durationScope)) : [];
+    const groupRows = [];
+    for (const row of groupRowsAll) {
+      if (includes(row.groups, group) && overlap(row, durationScope) && inDates(row, pickupDate) && (!result.protected || row.overrideProtected === true)) {
+        groupRows.push(row);
+      }
+    }
+    const sCandidates = scopedRowsByZone.get(zone);
+    const scopedRows = [];
+    if (sCandidates) {
+      for (const row of sCandidates) {
+        if (row.groups.includes(group) && row.minDays === band[0] && row.maxDays === band[1] && inDates(row, pickupDate) && (!result.protected || row.overrideProtected === true)) {
+          scopedRows.push(row);
+        }
+      }
+    }
+    if (result.protected && zoneRows.length) {
+      result.limitations.push('Rozbieżność ochrony SZLO i innych stref: silnik rekomendacji JS uwzględnia minimum strefy także w chronionych datach, lecz silnik Excel w Pythonie blokuje wtedy korekty minimum strefy. Obowiązujące minimum odzwierciedla Python.');
+    }
+    const mandatory = [...(!result.protected ? zoneRows : []), ...groupRows, ...scopedRows, ...(locationRow ? [locationRow] : [])];
+    let applicable = mandatory;
+    if (!applicable.length && result.marketAllowed) {
+      // JS selects the first location/date/duration rule; Python then checks its group/zone and exact column.
+      const first = priorityRules.findIndex((rule) => includes(array(rule.locations), location?.scraper_label)
+        && rule.startDate <= pickupDate && pickupDate <= rule.endDate
+        && array(rule.durationBands).some(([low, high]) => low <= duration && duration <= high));
+      const pCandidates = first >= 0 ? priorityRowsByIndex.get(String(first)) : null;
+      const priority = pCandidates?.find((row) => includes(row.zones, zone) && row.groups.includes(group) && row.minDays === band[0] && row.maxDays === band[1]);
+      if (priority) applicable = [priority];
+      else applicable = legacyFloor(legacyIndex, zone, group, pickupDate, band, duration);
+      result.limitations.push('Minima priorytetowe i starsze reguły ograniczają rekomendację rynkową; same nie podnoszą stawki bazowej.');
+    }
+    const maximumAmount = (list) => list.length ? Math.max(...list.map((row) => row.amount)) : null;
+    result.floor = maximumAmount(applicable);
+    result.correctionFloor = maximumAmount(mandatory);
+    if (locationRow
+      && maximumAmount(zoneRows) < locationRow.amount && maximumAmount(groupRows) < locationRow.amount
+      && parityEnabled) {
+      const premium = premiumAdjustments?.[group];
+      if (typeof premium === 'number' && Number.isFinite(premium)) result.correctionFloor = Math.max(result.correctionFloor, locationRow.amount + Math.max(0, premium));
+    }
+    applicable.forEach((row) => matched.add(row.id));
+    if (result.floor != null) result.reasons.push(`Obowiązująca stawka minimalna: ${result.floor} PLN za dobę. Wyższa stawka bazowa nie jest obniżana przez minimum.`);
+    else result.reasons.push('Brak samodzielnie obowiązującego minimum. Stawka bazowa pozostaje bez zmian.');
+    if (locationRow) result.reasons.push('Obowiązkowe minimum miasta lub lotniska ma pierwszeństwo przed priorytetem i wszystkimi starszymi minimami.');
+    result.minimumAfterBaseline = baselineRate == null ? null : Math.max(baselineRate, result.correctionFloor ?? 0);
+    result.matchedRuleIds = [...matched];
+    return result;
+  };
+}
+
+// This is a minima preview, not a recommendation, workbook simulation or market price.
+export function previewPolicy(model, query = {}) {
+  return createPolicyPreviewer(model)(query);
 }

@@ -5,7 +5,7 @@ import {DurationWarnings} from './DurationWarnings.jsx';
 import {FamilyDates} from './FamilyDates.jsx';
 import {canEditFamilyDates,updateFamilyDates} from './family-dates.mjs';
 import {familyTitles} from './editor.mjs';
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight,
@@ -76,6 +76,7 @@ import {
   setGroupEnabled,
   toDocuments,
   previewPolicy,
+  createPolicyPreviewer,
 } from "./policy.mjs";
 import {
   diffDocuments,
@@ -90,21 +91,33 @@ import "./polish.css";
 import "./compact.css";
 import logo from "./mm-cars-rental.svg";
 
-const money = (value) =>
-  new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 2 }).format(value);
-const date = (value) =>
-  value
-    ? new Date(`${value}T12:00:00`).toLocaleDateString("pl-PL")
-    : "Bezterminowo";
-const snapshotTime = (value) =>
-  new Date(value).toLocaleString("pl-PL", {
-    timeZone: "Europe/Warsaw",
-    timeZoneName: "short",
-  });
-const today = () =>
-  new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" }).format(
-    new Date(),
-  );
+const MONEY_FMT = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 2 });
+const DATE_FMT = new Intl.DateTimeFormat("pl-PL");
+const SNAPSHOT_FMT = new Intl.DateTimeFormat("pl-PL", {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZone: "Europe/Warsaw",
+  timeZoneName: "short",
+});
+const TODAY_FMT = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" });
+const dateCache = new Map();
+const MAX_DATE_CACHE = 4096;
+const money = (value) => MONEY_FMT.format(value);
+const date = (value) => {
+  if (!value) return "Bezterminowo";
+  let hit = dateCache.get(value);
+  if (hit !== undefined) return hit;
+  hit = DATE_FMT.format(new Date(`${value}T12:00:00`));
+  if (dateCache.size >= MAX_DATE_CACHE) dateCache.clear();
+  dateCache.set(value, hit);
+  return hit;
+};
+const snapshotTime = (value) => SNAPSHOT_FMT.format(new Date(value));
+const today = () => TODAY_FMT.format(new Date());
 const service = createService();
 const categories = {
   location: "Minima lokalizacji",
@@ -157,14 +170,23 @@ const groupText = (rule) =>
   !rule.groups?.length || rule.groups.includes("*")
     ? "Wszystkie klasy"
     : rule.groups.join(", ");
-const scopeText = (rule, model) =>
-  rule.kind === "airport"
-    ? "Wszystkie lotniska"
-    : rule.kind === "city"
-      ? "Poza lotniskami"
-      : !rule.zones?.length || rule.zones.includes("*")
-        ? "Wszystkie lokalizacje"
-        : rule.zones.map(zone => model ? locationOptions(model).find(item => item.value === zone)?.label ?? zone : zone).join(", ");
+const locationLabelMapCache = new WeakMap();
+function zoneLabelMap(model) {
+  if (!model) return null;
+  let map = locationLabelMapCache.get(model);
+  if (!map) {
+    map = new Map(locationOptions(model).map(item => [item.value, item.label]));
+    locationLabelMapCache.set(model, map);
+  }
+  return map;
+}
+const scopeText = (rule, model) => {
+  if (rule.kind === "airport") return "Wszystkie lotniska";
+  if (rule.kind === "city") return "Poza lotniskami";
+  if (!rule.zones?.length || rule.zones.includes("*")) return "Wszystkie lokalizacje";
+  const labels = zoneLabelMap(model);
+  return rule.zones.map(zone => labels?.get(zone) ?? zone).join(", ");
+};
 async function fetchSnapshot() {
   const response = await fetch("/policy-snapshot.json", { cache: "no-store" });
   if (!response.ok)
@@ -237,19 +259,14 @@ function App() {
       model ? diffDocuments(toDocuments(original), toDocuments(model)) : [],
     [original, model],
   );
-  const changedIds = useMemo(
-    () =>
-      new Set(
-        rules
-          .filter(
-            (rule) =>
-              JSON.stringify(rule) !==
-              JSON.stringify(originalRules.find((item) => item.id === rule.id)),
-          )
-          .map((rule) => rule.id),
-      ),
-    [rules, originalRules],
-  );
+  const changedIds = useMemo(() => {
+    const byId = new Map(originalRules.map((item) => [item.id, JSON.stringify(item)]));
+    return new Set(
+      rules
+        .filter((rule) => JSON.stringify(rule) !== byId.get(rule.id))
+        .map((rule) => rule.id),
+    );
+  }, [rules, originalRules]);
 
   function acceptWorkspace(data) {
     if (!data.snapshot?.documents || !data.capabilities)
@@ -400,6 +417,7 @@ function App() {
     }, 0);
   }
   function openMarket(reason='all',row=null,neighbors=[],transmission=null,range=null) {setMarketRequest({id:crypto.randomUUID(),reason,row,neighbors,transmission,range});go('prices');}
+  const openRulesContext = useCallback((query) => { setRuleContext(query); go('rules'); }, []);
   async function commit(next, label, changeReason = reason, confirmations = []) {
     if (blockedDraft)
       throw new Error("Rozpocznij nowy szkic na aktualnej wersji zasad.");
@@ -524,6 +542,25 @@ function App() {
       setBusy(false);
     }
   }
+  const ruleSearchText = useMemo(() => {
+    const map = new Map();
+    for (const rule of rules) {
+      map.set(
+        rule.id,
+        `${rule.title} ${groupText(rule)} ${scopeText(rule, model)} ${period(rule)}`.toLocaleLowerCase("pl"),
+      );
+    }
+    return map;
+  }, [rules, model]);
+  const filtered = useMemo(() => {
+    if (!model) return [];
+    const needle = search.toLocaleLowerCase("pl");
+    return filterRules(rules, { today: today(), period: rulePeriod }).filter(
+      (rule) =>
+        (category === "all" || rule.category === category) &&
+        (!needle || (ruleSearchText.get(rule.id) ?? "").includes(needle)),
+    );
+  }, [model, rules, rulePeriod, category, search, ruleSearchText]);
   if (!model)
     return (
       <div className="boot">
@@ -541,14 +578,6 @@ function App() {
         )}
       </div>
     );
-
-  const filtered = filterRules(rules, { today: today(), period: rulePeriod }).filter(
-    (rule) =>
-      (category === "all" || rule.category === category) &&
-      `${rule.title} ${groupText(rule)} ${scopeText(rule, model)} ${period(rule)}`
-        .toLocaleLowerCase("pl")
-        .includes(search.toLocaleLowerCase("pl")),
-  );
   return (
     <div className={view === "baseline" ? "app-shell" : "app-shell compact"} data-view={view}>
       <a className="skip-link" href="#main">
@@ -786,7 +815,7 @@ function App() {
               </>)}
             </>
           )}
-          {pricesVisited && <div hidden={view !== 'prices'}><MarketWorkspace active={view==='prices'} rulesModel={model} onRules={query=>{setRuleContext(query);go('rules');}} model={original} workspace={workspaceData} service={service} calendar={calendarEvents} market={market} request={marketRequest}/></div>}
+          {pricesVisited && <div hidden={view !== 'prices'}><MarketWorkspace active={view==='prices'} rulesModel={model} onRules={openRulesContext} model={original} workspace={workspaceData} service={service} calendar={calendarEvents} market={market} request={marketRequest}/></div>}
           {view === "groups" && (
             <>
             <Groups
@@ -928,7 +957,9 @@ function App() {
 
 function RuleRows({ rules, model, changedIds, blocked, expanded, onEdit, onDates }) {
   const families=groupRuleBands(rules);const titles=familyTitles(families);
-  const titleFor=rule=>titles[families.findIndex(family=>family.includes(rule))];
+  const titleByRule=new Map();
+  families.forEach((family,i)=>{for(const r of family)titleByRule.set(r,titles[i]);});
+  const titleFor=rule=>titleByRule.get(rule);
   const row = rule => <article className={`rule-row ${changedIds.has(rule.id) ? "changed" : ""}`} key={rule.id} data-rule-id={rule.id}>
     <RuleCells rule={rule} title={titleFor(rule)} model={model} changed={changedIds.has(rule.id)} />
     <div className="row-action">
@@ -939,7 +970,7 @@ function RuleRows({ rules, model, changedIds, blocked, expanded, onEdit, onDates
   const matrix=rules.every(rule=>['location','mandatory'].includes(rule.category));
   return <div className={matrix?'rule-table floor-table':'rule-table'}>
     <div className="table-head"><span>Reguła i zakres</span><span>Minimum / dobę</span><span>Najem</span>{matrix&&<div className="floor-columns">{DURATION_BANDS.map(([lo,hi])=><span key={lo}>{lo===hi?lo:lo+'–'+hi} d</span>)}</div>}<span>Daty startu</span><span className="sr-only">Działania</span></div>
-    {groupRuleBands(rules).map(family => family.length === 1 ? row(family[0]) : <details className="rule-family" key={`${family[0].id}:${expanded}`} open={expanded || family.some(rule => changedIds.has(rule.id))}>
+    {families.map(family => family.length === 1 ? row(family[0]) : <details className="rule-family" key={`${family[0].id}:${expanded}`} open={expanded || family.some(rule => changedIds.has(rule.id))}>
       <summary className={`rule-row ${family.some(rule => changedIds.has(rule.id)) ? "changed" : ""}`}>
         <RuleCells rule={family[0]} title={titleFor(family[0])} family={family} model={model} changed={family.some(rule => changedIds.has(rule.id))} />
         <ChevronRight className="family-chevron" size={18} />
@@ -1056,14 +1087,14 @@ function GroupConfirmation({pending,onClose,onSave}) {
  useEffect(()=>{const previous=document.activeElement;const element=ref.current;element.showModal();return()=>{element.close();previous?.focus();};},[]);
  return <dialog ref={ref} className="editor-dialog" aria-labelledby="group-confirm-title" onCancel={e=>{e.preventDefault();if(!saving)onClose();}}><form onSubmit={async e=>{e.preventDefault();setSaving(true);try{await onSave(pending.group,pending.enabled,reason);onClose();}catch(e){setError(e.message);}finally{setSaving(false);}}}><div className="dialog-body"><h2 id="group-confirm-title">{pending.enabled?'Włączyć':'Wyłączyć'} rekomendacje dla {pending.group}?</h2><ReasonField value={reason} onChange={setReason}/>{error&&<p role="alert">{error}</p>}</div><footer className="dialog-footer"><button type="button" className="button" disabled={saving} onClick={onClose}>Anuluj</button><button className="button primary" disabled={saving||reason.trim().length<3}>Zapisz w szkicu</button></footer></form></dialog>;
 }
-function MinimumComparison({model,query,onSelect}) {
+function MinimumComparison({preview,query,onSelect}) {
   const {zone,group,pickupDate}=query;
   const rows = useMemo(()=>{
     const ranges=[];
     // The base rate changes the final correction, not the underlying minimum.
     // Check every duration because eligibility can end inside an Excel band.
     for (let duration=DURATION_BANDS[0][0];duration<=DURATION_BANDS.at(-1)[1];duration++) {
-      const {floor,protected:protectedDate,marketAllowed,omitted}=previewPolicy(model,{zone,group,pickupDate,duration});
+      const {floor,protected:protectedDate,marketAllowed,omitted}=preview({zone,group,pickupDate,duration});
       const previous=ranges.at(-1);
       if (previous && previous.floor===floor && previous.protectedDate===protectedDate &&
           previous.marketAllowed===marketAllowed && previous.omitted===omitted &&
@@ -1074,7 +1105,7 @@ function MinimumComparison({model,query,onSelect}) {
       }
     }
     return ranges;
-  },[model,zone,group,pickupDate]);
+  },[preview,zone,group,pickupDate]);
   return <div className="comparison-scroll"><table className="comparison" aria-label="Porównanie minimów według długości najmu">
     <thead><tr><th>Najem</th><th>Minimum</th><th>Ochrona</th><th>Rekomendacje</th></tr></thead>
     <tbody>{rows.map(row=><tr key={row.minDays} className={query.duration>=row.minDays && query.duration<=row.maxDays?'chosen':''}>
@@ -1094,7 +1125,8 @@ function Preview({ model, rules }) {
     duration: 3,
     baselineRate: null,
   });
-  const result = useMemo(() => previewPolicy(model, query), [model, query]);
+  const preview = useMemo(() => createPolicyPreviewer(model), [model]);
+  const result = useMemo(() => preview(query), [preview, query]);
   const queryValid =
     Boolean(query.pickupDate) &&
     (query.baselineRate === null ||
@@ -1198,7 +1230,7 @@ function Preview({ model, rules }) {
           </div>
           <ShieldCheck size={32} />
         </div>
-        {queryValid && <MinimumComparison model={model} query={query} onSelect={duration=>set("duration",duration)}/>}
+        {queryValid && <MinimumComparison preview={preview} query={query} onSelect={duration=>set("duration",duration)}/>}
         <dl className="result-facts">
           <div>
             <dt>Rekomendacje rynkowe</dt>
