@@ -1,8 +1,8 @@
-import { readFile, writeFile, appendFile, mkdtemp, mkdir, rm, open } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile, appendFile, mkdtemp, mkdir, rm, open, chmod } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -85,8 +85,9 @@ async function evidence(directory, request, snapshot, runId, fetcher = fetch) {
   const sourceFiles = [["pricing-rules.config.example.json", snapshot.documents.pricing],
     ["locations.config.json", snapshot.documents.locations],
     ["input/broker-markup-frozen.json", JSON.parse(await readFile(join(root, "input/broker-markup-frozen.json"), "utf8"))]];
-  for (const [name, current] of sourceFiles) {
-    const bytes = await download(name, runId, fetcher, null, sourceBase);
+  const downloadedSources = await Promise.all(sourceFiles.map(async ([name, current]) =>
+    [name, current, await download(name, runId, fetcher, null, sourceBase)]));
+  for (const [name, current, bytes] of downloadedSources) {
     check(isDeepStrictEqual(JSON.parse(bytes.toString("utf8")), current),
       "source_changed", "Published pricing, locations or frozen calibration differ from the current pinned documents.");
     policyProof.hashes[name] = sha(bytes);
@@ -94,31 +95,154 @@ async function evidence(directory, request, snapshot, runId, fetcher = fetch) {
   await pin("runManifest", firstManifest);
   await pin("baselineWorkbook", await readFile(join(root, "input/mm-cars-rental-rates-inclusive-fp.xlsx")));
   await pin("baselineManifest", await readFile(join(root, "input/baseline-manifest.json")));
-  const original = join(directory, "published-final.json");
-  await download("final-pricing-recommendations.json", runId, fetcher, original);
-  const normalized = join(directory, "normalized-final.json");
-  try {
-    await exec(process.env.PYTHON ?? "python", [join(root, "rules-panel/server/impact_normalize.py"), original, normalized],
-      { windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024, env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" } });
-  } catch { fail("inconsistent_recommendations", "Published final recommendations failed streaming evidence validation."); }
-  await pin("finalRecommendations", await readFile(normalized));
   await pin("calibration", await readFile(join(root, "input/broker-markup-frozen.json")));
-  if (pricingChanged) await pin("results", await download("results-latest.json", runId, fetcher));
+  const original = join(directory, "published-final.json");
+  const resultsDownload = pricingChanged
+    ? download("results-latest.json", runId, fetcher).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }))
+    : null;
+  try {
+    await download("final-pricing-recommendations.json", runId, fetcher, original);
+  } catch (error) {
+    if (resultsDownload) await resultsDownload;
+    throw error;
+  }
+  const normalized = join(directory, "finalRecommendations.json");
+  let normalizedInfo;
+  try {
+    const { stdout } = await exec(process.env.PYTHON ?? "python", [join(root, "rules-panel/server/impact_normalize.py"), original, normalized],
+      { windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024, env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" } });
+    normalizedInfo = JSON.parse(stdout);
+  } catch {
+    if (resultsDownload) await resultsDownload;
+    fail("inconsistent_recommendations", "Published final recommendations failed streaming evidence validation.");
+  }
+  await rm(original, { force: true });
+  await chmod(normalized, 0o600).catch(() => {});
+  const normalizedSha = typeof normalizedInfo?.outputSha256 === "string" && /^[a-f0-9]{64}$/.test(normalizedInfo.outputSha256)
+    ? normalizedInfo.outputSha256
+    : sha(await readFile(normalized));
+  artifacts.finalRecommendations = { path: normalized, sha256: normalizedSha };
+  if (resultsDownload) {
+    const resultsOutcome = await resultsDownload;
+    if (!resultsOutcome.ok) throw resultsOutcome.error;
+    await pin("results", resultsOutcome.value);
+  }
   check(sha(firstManifest) === sha(await download("run-manifest.json", runId, fetcher)),
     "publication_race", "Published evidence changed during download.");
   return { artifacts, policyProof };
 }
 
-async function runTests() {
-  // Test output may contain financial fixtures on failure. Capture it, never relay it to public Actions logs.
+export function runTestCommand(command, args, { cwd, env, timeout, signal, killGraceMs = 300, hardExitMs = 4000 }) {
+  return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      windowsHide: true,
+      stdio: "ignore",
+      detached: process.platform !== "win32",
+    });
+    let settled = false;
+    let childClosed = false;
+    let terminatingError = null;
+    let killTimer = null;
+    let hardTimer = null;
+    let pollTimer = null;
+    const isGroupAlive = () => {
+      if (process.platform === "win32" || !child.pid) return !childClosed;
+      try {
+        process.kill(-child.pid, 0);
+        return true;
+      } catch (error) {
+        return error?.code !== "ESRCH";
+      }
+    };
+    const sendSignal = (sig) => {
+      if (!child.pid) return;
+      try {
+        if (process.platform !== "win32") process.kill(-child.pid, sig);
+        else if (!childClosed && child.exitCode === null && child.signalCode === null) child.kill(sig);
+      } catch {}
+    };
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolvePromise();
+    };
+    const maybeFinishTermination = () => {
+      if (terminatingError && childClosed && !isGroupAlive()) finish(terminatingError);
+    };
+    const terminateAndWait = (error) => {
+      if (terminatingError || settled) return;
+      terminatingError = error;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (childClosed && !isGroupAlive()) {
+        finish(error);
+        return;
+      }
+      sendSignal("SIGTERM");
+      pollTimer = setInterval(maybeFinishTermination, 25);
+      killTimer = setTimeout(() => {
+        sendSignal("SIGKILL");
+        maybeFinishTermination();
+      }, killGraceMs);
+      hardTimer = setTimeout(() => {
+        sendSignal("SIGKILL");
+        child.unref?.();
+        finish(error);
+      }, hardExitMs);
+    };
+    const timer = setTimeout(() => terminateAndWait(new Error("timeout")), timeout);
+    const onAbort = () => terminateAndWait(new Error("aborted"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", (error) => {
+      childClosed = true;
+      finish(terminatingError ?? error);
+    });
+    child.on("close", (code) => {
+      childClosed = true;
+      if (terminatingError) {
+        maybeFinishTermination();
+        return;
+      }
+      finish(code === 0 ? null : new Error(`exit ${code}`));
+    });
+  });
+}
+
+async function runTests({ signal, parallelJobs } = {}) {
+  // Test output may contain financial fixtures on failure. Never relay it to public Actions logs.
   const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1" };
   delete env.PANEL_PREVIEW_KEY;
   delete env.PANEL_PREVIEW_REQUEST;
-  const commands = [["npm", ["run", "test:all"], root],
-    ["npm", ["test"], join(root, "rules-panel")], ["npm", ["run", "test:engine"], join(root, "rules-panel")]];
-  for (const [command, args, cwd] of commands) {
-    try { await exec(command, args, { cwd, env, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024 }); }
-    catch { fail("tests_failed", "The required regression test suite failed. Publication is blocked."); }
+  const rootEnv = parallelJobs ? { ...env, JOBS: String(parallelJobs) } : env;
+  const commands = [
+    ["npm", ["run", "test:all"], root, rootEnv],
+    ["npm", ["test"], join(root, "rules-panel"), env],
+    ["npm", ["run", "test:engine"], join(root, "rules-panel"), env],
+  ];
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener("abort", onParentAbort, { once: true });
+  try {
+    const results = await Promise.allSettled(commands.map(([command, args, cwd, cmdEnv]) =>
+      runTestCommand(command, args, { cwd, env: cmdEnv, timeout: 600000, signal: controller.signal })
+        .catch((error) => { controller.abort(); throw error; })));
+    if (results.some((entry) => entry.status === "rejected")) {
+      fail("tests_failed", "The required regression test suite failed. Publication is blocked.");
+    }
+  } finally {
+    signal?.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -162,6 +286,10 @@ async function main() {
   const identity = { schemaVersion: 1, previewId: request.previewId, revision: request.previewId,
     draftRevision: request.draftRevision, sourceRevision: request.sourceRevision, sourceHash: request.sourceHash,
     modelHash: request.modelHash, baselineSha256: request.baselineSha256, runId: process.env.GITHUB_RUN_ID };
+  const testsAbort = new AbortController();
+  const parallelJobs = process.env.JOBS ?? Math.max(2, Math.floor(availableParallelism() / 2));
+  const testsPromise = runTests({ signal: testsAbort.signal, parallelJobs })
+    .then(() => ({ ok: true }), (error) => ({ ok: false, error }));
   try {
     const { artifacts, policyProof } = await evidence(directory, request, snapshot, process.env.GITHUB_RUN_ID);
     const preview = await runImpactPreview({ schemaVersion: 1, draftRevision: request.draftRevision,
@@ -169,9 +297,12 @@ async function main() {
       current: snapshot.documents, proposed: request.model, artifacts });
     check(preview.modelHash === request.modelHash && preview.sourceHash === request.sourceHash,
       "source_changed", "Preview hashes changed during export.");
-    await runTests();
+    const testsOutcome = await testsPromise;
+    if (!testsOutcome.ok) throw testsOutcome.error;
     result = { ...preview, ...identity, provenance: { ...preview.provenance, policyProof }, testsSucceeded: true, completedAt: new Date().toISOString() };
   } catch (error) {
+    testsAbort.abort();
+    await testsPromise;
     result = { ...identity, status: "blocked", testsSucceeded: false, dataCollectedAt: null,
       completedAt: new Date().toISOString(), error: { code: error.code ?? "preview_failed",
         message: publicErrorMessage(error.code) } };

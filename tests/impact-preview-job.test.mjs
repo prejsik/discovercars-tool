@@ -95,7 +95,9 @@ test("streaming reduction retains full decisions and verifies duplicate recommen
   const command = fileURLToPath(new URL("../rules-panel/server/impact_normalize.py", import.meta.url));
   const result = spawnSync("python", [command, path, output], { encoding: "utf8", windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  const reduced = JSON.parse(await readFile(output, "utf8"));
+  const normalizedBytes = await readFile(output);
+  const reduced = JSON.parse(normalizedBytes.toString("utf8"));
+  assert.equal(JSON.parse(result.stdout).outputSha256, createHash("sha256").update(normalizedBytes).digest("hex"));
   assert.deepEqual(reduced.decisions, [item]);
   assert.deepEqual(reduced.recommendationKeys, [["Test Airport", "2026-10-16", 2]]);
   assert.equal(reduced.normalization.originalSha256, createHash("sha256").update(await readFile(path)).digest("hex"));
@@ -111,6 +113,7 @@ test("streaming reduction retains full decisions and verifies duplicate recommen
     const { normalization, ...content } = JSON.parse(await readFile(output, "utf8"));
     const { normalization: ignored, ...expected } = reduced;
     assert.deepEqual(content, expected);
+    assert.equal(await check(item, decisionsLast), 0);
   }
   assert.notEqual(await check({ ...slim, suggested_rate_pln_day: 20 }), 0, "a changed rate is still rejected without evidence");
   assert.notEqual(await check({ ...item, dom_repricing: null }), 0, "present evidence must still match");
