@@ -11,6 +11,7 @@ const {
   resolveCompiledGroupFloorPlnDay, resolveCompiledScopedFloorPlnDay,
   resolveMandatoryZoneFloorPlnDay, validateMandatoryZoneFloorsPlnDay,
   resolveLocationTypeFloorPlnDay, validateLocationTypeFloorsPlnDay,
+  validateMandatoryGroupFloorsPlnDay,
   resolveMandatoryScopedFloorPlnDay, validateMandatoryScopedFloorsPlnDay, prepareMandatoryScopedFloors,
   resolveMandatoryGroupFloorPlnDay
 } = require("./pricingRules");
@@ -815,6 +816,15 @@ function buildRecommendationForLocation({ rootPayload, scenario, location, optio
 
 const PREPARED_PRICING_CONTEXT = Symbol("preparedPricingContext");
 
+function serializeOptions(rawOptions) {
+  try {
+    const serialized = JSON.stringify(rawOptions ?? null);
+    return serialized === undefined ? null : serialized;
+  } catch {
+    return null;
+  }
+}
+
 function preparePricingContext(rawOptions = {}) {
   const options = { ...DEFAULT_OPTIONS, ...(rawOptions || {}) };
   const apiOnlyConstraintRentalDays = new Set(validateApiOnlyConstraintRentalDays(options.apiOnlyConstraintRentalDays));
@@ -823,6 +833,7 @@ function preparePricingContext(rawOptions = {}) {
   }
   validateMandatoryZoneFloorsPlnDay(options.mandatoryZoneFloorsPlnDay);
   validateLocationTypeFloorsPlnDay(options.locationTypeFloorsPlnDay);
+  validateMandatoryGroupFloorsPlnDay(options.mandatoryGroupFloorsPlnDay);
   validateMandatoryScopedFloorsPlnDay(options.mandatoryScopedFloorsPlnDay);
   const needsRegistry = Object.keys(options.mandatoryZoneFloorsPlnDay || {}).length || options.locationTypeFloorsPlnDay
     || options.mandatoryScopedFloorsPlnDay?.length;
@@ -842,6 +853,7 @@ function preparePricingContext(rawOptions = {}) {
   return {
     [PREPARED_PRICING_CONTEXT]: true,
     sourceOptions: rawOptions,
+    sourceOptionsJson: serializeOptions(rawOptions),
     options,
     apiOnlyConstraintRentalDays,
     locationZones,
@@ -855,10 +867,18 @@ function preparePricingContext(rawOptions = {}) {
 
 function buildPricingRecommendations(payload, rawOptions = {}, preparedContext = null) {
   const scenarios = normalizeScenarios(payload);
-  const prepared = preparedContext?.[PREPARED_PRICING_CONTEXT] === true
+  let prepared = null;
+  if (preparedContext?.[PREPARED_PRICING_CONTEXT] === true
     && preparedContext.sourceOptions === rawOptions
-    ? preparedContext
-    : preparePricingContext(rawOptions);
+    && preparedContext.sourceOptionsJson !== null) {
+    const currentJson = serializeOptions(rawOptions);
+    if (currentJson !== null && currentJson === preparedContext.sourceOptionsJson) {
+      prepared = preparedContext;
+    }
+  }
+  if (!prepared) {
+    prepared = preparePricingContext(rawOptions);
+  }
   let options = prepared.options;
   if (options.recommendedFallbackToMinimum && options.recommendedWindowStartDate === undefined) {
     // Persist the full run's anchor so isolated shards and DOM repricing cannot move the window.

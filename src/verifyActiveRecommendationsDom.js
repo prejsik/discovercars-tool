@@ -566,7 +566,18 @@ async function verifyActiveRecommendations(payload, options = {}) {
   const checkpointPath = path.resolve(options.checkpointPath || path.join(workDir, "checkpoint.json"));
   const fingerprint = inputFingerprint(payload);
   const extractorHash = extractorCodeHash();
-  const rebuildCtx = createRebuildContext(payload?.options);
+  let rebuildCtx = createRebuildContext(payload?.options);
+  const refreshRebuildCtx = () => {
+    if (!payload?.options) {
+      rebuildCtx = null;
+      return null;
+    }
+    if (!rebuildCtx || rebuildCtx.pricingOptions !== payload.options
+      || rebuildCtx.policyFingerprint !== inputFingerprint(payload.options)) {
+      rebuildCtx = createRebuildContext(payload.options);
+    }
+    return rebuildCtx;
+  };
   const checkpoint = loadCheckpoint(checkpointPath, fingerprint, extractorHash);
   const decisions = Array.isArray(payload?.decisions) ? payload.decisions : (payload?.recommendations || []);
   const active = decisions.filter((item) => item?.action !== "hold");
@@ -707,17 +718,19 @@ async function verifyActiveRecommendations(payload, options = {}) {
         }
         let output;
         try {
-          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, pricingOptions: payload.options, rebuildCtx, verificationDeadline });
+          const activeRebuildCtx = refreshRebuildCtx();
+          output = await verifyGroup(liveGroup.map(({ item }) => item), { ...options, workDir, browserProvider, pricingOptions: payload.options, rebuildCtx: activeRebuildCtx, verificationDeadline });
         } catch (error) {
           output = liveGroup.map(({ item }) => blockRecommendation(item, "dom_recommendation_failed", [error.message || String(error)]));
         }
+        const postGroupRebuildCtx = refreshRebuildCtx();
         let checkpointChanged = false;
         output.forEach((item, offset) => {
           const { index, item: input } = liveGroup[offset];
           if (!repairAttempts.has(index)) return;
           const status = item.dom_verification_status;
           if (status === "confirmed" && item.dom_repricing
-            && isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx)) return;
+            && isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options, postGroupRebuildCtx)) return;
           const reason = (item.dom_verification_reasons || []).join(", ") || "dom_repair_not_confirmed";
           output[offset] = finishApiOnlyConstraintRepair(input, {
             attempted: true,
@@ -757,10 +770,10 @@ async function verifyActiveRecommendations(payload, options = {}) {
               ...(item.dom_repricing ? { repricing: item.dom_repricing } : {})
             };
             checkpoint.entries[index] = verdict;
-            const restored = applyVerdict(input, verdict, payload.options, rebuildCtx);
+            const restored = applyVerdict(input, verdict, payload.options, postGroupRebuildCtx);
             if (repairAttempts.has(index) && (restored.dom_verification_status !== "confirmed"
               || !restored.dom_repricing
-              || !isSourceVerified(restored, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx))) {
+              || !isSourceVerified(restored, payload?.source_generated_at, Date.now(), payload.options, postGroupRebuildCtx))) {
               const reason = (restored.dom_verification_reasons || []).join(", ") || "invalid_rebuilt_repair";
               verified.set(index, finishApiOnlyConstraintRepair(input, {
                 attempted: true,
@@ -803,8 +816,9 @@ async function verifyActiveRecommendations(payload, options = {}) {
   }
 
   let checkpointExpiredCount = 0;
+  const finalRebuildCtx = refreshRebuildCtx();
   for (const [index, item] of verified) {
-    if (item.action !== "hold" && !isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options, rebuildCtx)) {
+    if (item.action !== "hold" && !isSourceVerified(item, payload?.source_generated_at, Date.now(), payload.options, finalRebuildCtx)) {
       verified.set(index, blockRecommendation(decisions[index], "dom_recommendation_failed", ["dom_verification_expired"]));
       alreadyVerified.delete(index);
       checkpointReused.delete(index);

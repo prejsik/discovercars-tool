@@ -147,14 +147,34 @@ function prepareMandatoryScopedFloors(pricingRules, registry) {
   return excel;
 }
 
+function validateMandatoryGroupFloorsPlnDay(floors) {
+  if (floors === undefined || floors === null) return;
+  if (typeof floors !== 'object' || Array.isArray(floors)) {
+    throw new TypeError('mandatoryGroupFloorsPlnDay must be a group-to-bands object.');
+  }
+  for (const [group, bands] of Object.entries(floors)) {
+    if (bands !== undefined && bands !== null && !Array.isArray(bands)) {
+      throw new TypeError(`mandatoryGroupFloorsPlnDay.${group} must be an array.`);
+    }
+  }
+}
+
 function compileMandatoryZoneFloors(pricingRules) {
   const floors = pricingRules?.mandatoryZoneFloorsPlnDay;
   if (!floors) return null;
   const zoneFloorsByZone = new Map();
   for (const [zone, bands] of Object.entries(floors)) {
     const table = new Float64Array(36);
+    const filled = new Uint8Array(36);
     for (const band of bands) {
-      for (let d = band.minDays; d <= band.maxDays; d++) table[d] = band.minimumRatePlnDay;
+      const low = Math.max(1, band.minDays);
+      const high = Math.min(35, band.maxDays);
+      for (let d = low; d <= high; d++) {
+        if (!filled[d]) {
+          table[d] = band.minimumRatePlnDay;
+          filled[d] = 1;
+        }
+      }
     }
     zoneFloorsByZone.set(zone, table);
   }
@@ -162,6 +182,7 @@ function compileMandatoryZoneFloors(pricingRules) {
 }
 
 function compileMandatoryScopedFloors(pricingRules) {
+  validateMandatoryGroupFloorsPlnDay(pricingRules?.mandatoryGroupFloorsPlnDay);
   const floors = pricingRules?.mandatoryScopedFloorsPlnDay;
   validateMandatoryScopedFloorsPlnDay(floors);
   if (!floors?.length) return null;
@@ -217,7 +238,10 @@ function resolveCompiledGroupFloorPlnDay(group, rentalDays, pricingRules, pickup
   if (!floors) return 0;
   let max = 0;
   const gBands = floors[group];
-  if (gBands) {
+  if (gBands !== undefined && gBands !== null) {
+    if (!Array.isArray(gBands)) {
+      throw new TypeError(`mandatoryGroupFloorsPlnDay.${group} must be an array.`);
+    }
     for (let i = 0; i < gBands.length; i++) {
       const band = gBands[i];
       if (band.minDays <= rentalDays && rentalDays <= band.maxDays
@@ -228,7 +252,10 @@ function resolveCompiledGroupFloorPlnDay(group, rentalDays, pricingRules, pickup
     }
   }
   const wildBands = floors['*'];
-  if (wildBands) {
+  if (wildBands !== undefined && wildBands !== null) {
+    if (!Array.isArray(wildBands)) {
+      throw new TypeError('mandatoryGroupFloorsPlnDay.* must be an array.');
+    }
     for (let i = 0; i < wildBands.length; i++) {
       const band = wildBands[i];
       if (band.minDays <= rentalDays && rentalDays <= band.maxDays
@@ -296,6 +323,7 @@ module.exports = {
   resolveMandatoryGroupFloorPlnDay,
   resolveMandatoryZoneFloorPlnDay,
   validateLocationTypeFloorsPlnDay,
+  validateMandatoryGroupFloorsPlnDay,
   validateMandatoryScopedFloorsPlnDay,
   validateMandatoryZoneFloorsPlnDay
 };

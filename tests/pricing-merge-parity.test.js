@@ -778,3 +778,123 @@ test("GOOD TEST: mergeVerifiedRecommendationShards matches fail-closed behavior 
   assert.equal(merged.dom_verification.unverified_output_count, 1);
   assert.equal(merged.dom_verification.confirmed_count, 0);
 });
+
+test("GOOD TEST: non-array mandatoryGroupFloorsPlnDay entry throws TypeError and compileMandatoryZoneFloors preserves first match", () => {
+  const badOptions = {
+    ...makeValidPricingOptions(),
+    mandatoryGroupFloorsPlnDay: {
+      EDAV: { minDays: 1, maxDays: 35, minimumRatePlnDay: 999 }
+    }
+  };
+  const payload = {
+    generated_at: new Date().toISOString(),
+    run_id: "test-run-bad-group-floor",
+    locations: ["Warsaw Downtown"],
+    scenarios: [{ ...makeScenario({ mmTotal: 600, comp1Total: 540, comp2Total: 570 }), group: "EDAV" }]
+  };
+  assert.throws(
+    () => pricingRecommendations.buildPricingRecommendations(payload, badOptions),
+    TypeError
+  );
+  assert.throws(
+    () => pricingRules.resolveCompiledGroupFloorPlnDay("EDAV", 3, badOptions, "2026-10-15", false),
+    TypeError
+  );
+  assert.throws(
+    () => pricingRules.resolveCompiledGroupFloorPlnDay("EDAV", 3, {
+      mandatoryGroupFloorsPlnDay: { "*": { minDays: 1, maxDays: 35, minimumRatePlnDay: 999 } }
+    }, "2026-10-15", false),
+    TypeError
+  );
+
+  // First-match semantics matching Array.prototype.find in resolveMandatoryZoneFloorPlnDay
+  const overlapping = {
+    mandatoryZoneFloorsPlnDay: {
+      WA1: [
+        { minDays: 1, maxDays: 5, minimumRatePlnDay: 222 },
+        { minDays: 3, maxDays: 35, minimumRatePlnDay: 111 }
+      ]
+    }
+  };
+  const compiled = pricingRules.compileMandatoryZoneFloors(overlapping);
+  assert.equal(compiled.get("WA1")[3], pricingRules.resolveMandatoryZoneFloorPlnDay("WA1", 3, overlapping));
+  assert.equal(compiled.get("WA1")[3], 222);
+});
+
+test("GOOD TEST: in-place mutation of rawOptions after preparePricingContext is detected and ignored", () => {
+  const mutableOptions = {
+    ...makeValidPricingOptions(),
+    recommendedFallbackToMinimum: true,
+    recommendedWindowStartDate: "2026-10-10",
+    mandatoryGroupFloorsPlnDay: {},
+    mandatoryZoneFloorsPlnDay: {},
+    locationTypeFloorsPlnDay: null,
+    mandatoryScopedFloorsPlnDay: [
+      {
+        groups: ["EDAV"],
+        zones: ["WA2"],
+        startDate: "2026-10-01",
+        endDate: "2026-10-31",
+        minDays: 3,
+        maxDays: 4,
+        minimumRatePlnDay: 40,
+        overrideProtected: false
+      }
+    ]
+  };
+  const payload = {
+    generated_at: new Date().toISOString(),
+    run_id: "test-run-inplace-mutation",
+    locations: ["Warsaw Downtown"],
+    scenarios: [{ ...makeScenario({ mmTotal: 600, comp1Total: 540, comp2Total: 570 }), group: "EDAV" }]
+  };
+
+  const preparedCtx = pricingRecommendations.preparePricingContext(mutableOptions);
+  const beforeMutation = pricingRecommendations.buildPricingRecommendations(payload, mutableOptions, preparedCtx);
+  assert.equal(beforeMutation.decisions[0].action, "decrease");
+
+  // Mutate the SAME rawOptions object in place (40 -> 999)
+  mutableOptions.mandatoryScopedFloorsPlnDay[0].minimumRatePlnDay = 999;
+
+  const expected = pricingRecommendations.buildPricingRecommendations(payload, mutableOptions);
+  const afterMutation = pricingRecommendations.buildPricingRecommendations(payload, mutableOptions, preparedCtx);
+  assert.deepEqual(afterMutation.decisions, expected.decisions);
+  assert.equal(afterMutation.decisions[0].mandatory_minimum_rate_pln_day, 999);
+  assert.equal(afterMutation.decisions[0].action, "increase");
+  assert.ok(afterMutation.decisions[0].suggested_rate_pln_day >= 999);
+});
+
+test("GOOD TEST: in-place mutation of payload.options during async verifyActiveRecommendations fails closed", async () => {
+  const options = makeValidPricingOptions();
+  const baseOut = pricingRecommendations.buildPricingRecommendations(
+    { generated_at: new Date().toISOString(), run_id: "test-run-async-opt-mut", locations: ["Warsaw Downtown"], scenarios: [makeScenario()] },
+    options
+  );
+  const verified = makeDomVerifiedDecision(baseOut.decisions[0], baseOut.options, new Date(Date.now() - 1000).toISOString());
+  assert.equal(verified.action, "decrease");
+
+  const payload = {
+    ...baseOut,
+    options: structuredClone(baseOut.options),
+    decisions: [verified],
+    recommendations: [verified],
+    recommendation_count: 1
+  };
+  const cpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-async-opt-mut-"));
+  try {
+    const promise = verifyDom.verifyActiveRecommendations(payload, {
+      checkpointPath: path.join(cpDir, "checkpoint.json"),
+      maxDurationMs: 0,
+      workDir: cpDir
+    });
+    // Mutate payload.options in place after initial sync pass, while async verification/close awaits settle
+    payload.options.locationTypeFloorsPlnDay.minimumRatesByKind.city += 500;
+    const result = await promise;
+    assert.equal(result.decisions[0].action, "hold");
+    assert.equal(result.decisions[0].suggested_rate_pln_day, null);
+    assert.equal(result.dom_verification.confirmed_count, 0);
+    assert.equal(result.dom_verification.checkpoint_expired_count, 1);
+  } finally {
+    fs.rmSync(cpDir, { recursive: true, force: true });
+  }
+});
