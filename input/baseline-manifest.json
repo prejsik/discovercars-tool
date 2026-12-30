@@ -2,18 +2,18 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-29T10:21:13.948Z",
-  "workbook_sha256": "c906fbeb5893e29f91651de3f0b1ad10dfb242d47b63449cbbef488f97094ae0",
-  "source_filename": "INCLUSIVE-FP-8-20-min-71-zl.xlsx",
+  "approved_at": "2026-12-30T10:32:19.335Z",
+  "workbook_sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
+  "source_filename": "INCLUSIVE-FP-31-12-2026-01-01-2027.xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "a02fa7ff576d3f4b362a9c5f646ad4de891eee826bbe6c04e6e957d82c6a974e",
+  "previous_baseline_sha256": "c906fbeb5893e29f91651de3f0b1ad10dfb242d47b63449cbbef488f97094ae0",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "c906fbeb5893e29f91651de3f0b1ad10dfb242d47b63449cbbef488f97094ae0",
-    "source_filename": "INCLUSIVE-FP-8-20-min-71-zl.xlsx"
+    "workbook_sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
+    "source_filename": "INCLUSIVE-FP-31-12-2026-01-01-2027.xlsx"
   },
   "coverage": {
-    "sha256": "c906fbeb5893e29f91651de3f0b1ad10dfb242d47b63449cbbef488f97094ae0",
+    "sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
     "rowCount": 60952,
     "groups": [
       "CDMV",
@@ -953,5 +953,5 @@
     "firstDate": "2026-12-29",
     "lastDate": "2027-12-31"
   },
-  "note": "Baseline supplied by the user and committed through a reviewed pull request, because the panel refused the new classes (IWMV, SDAV, SFAV) until the rules listed them. Original workbook bytes preserved. Shared by both scheduled runs. Broker markup is not recalibrated."
+  "note": "Baseline selected and approved in the authenticated director panel. Original workbook bytes preserved. Shared by both scheduled runs. Broker markup is not recalibrated."
 }
