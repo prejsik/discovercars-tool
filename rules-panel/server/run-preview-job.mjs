@@ -192,18 +192,15 @@ export function runTestCommand(command, args, { cwd, env, timeout, signal, killG
       }
       sendSignal("SIGTERM");
       pollTimer = setInterval(maybeFinishTermination, 25);
-      pollTimer.unref?.();
       killTimer = setTimeout(() => {
         sendSignal("SIGKILL");
         maybeFinishTermination();
       }, killGraceMs);
-      killTimer.unref?.();
       hardTimer = setTimeout(() => {
         sendSignal("SIGKILL");
         child.unref?.();
         finish(error);
       }, hardExitMs);
-      hardTimer.unref?.();
     };
     const timer = setTimeout(() => terminateAndWait(new Error("timeout")), timeout);
     const onAbort = () => terminateAndWait(new Error("aborted"));
