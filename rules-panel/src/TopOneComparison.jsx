@@ -34,7 +34,7 @@ export function TopOneComparison({data,locations,selected,days,durations,transmi
  if(!days.length||!durations.length)return null;
  return <section className="attention-view top-one-comparison" aria-label="Stawki Top1">
   <h2>Stawki Top1</h2>
-  <MarketMap branches={compared} dates={days} locations={data.locations} onOpen={onOpen}
+  <MarketMap branches={compared} dates={days} locations={data.locations} onOpen={onOpen} scrollKey="top1"
    tableLabel="Porównanie stawek Top1" regionLabel="Mapa stawek Top1 według dat startu"
    legend={<><span><i className="legend-square tone-under-2" aria-hidden="true"/>MM Cars Rental</span><span><i className="legend-square tone-neutral" aria-hidden="true"/>Konkurencja</span><span><i className="legend-square tone-nodata" aria-hidden="true"/>? brak danych</span><span>Top1 · PLN brutto/dobę · udział MM wśród par z obiema cenami, z remisami</span></>}
    renderCell={({location},date,zones)=>{

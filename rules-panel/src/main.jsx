@@ -97,7 +97,7 @@ const SNAPSHOT_FMT = new Intl.DateTimeFormat("pl-PL", {
   year: "numeric",
   month: "numeric",
   day: "numeric",
-  hour: "2-digit",
+  hour: "numeric",
   minute: "2-digit",
   second: "2-digit",
   timeZone: "Europe/Warsaw",

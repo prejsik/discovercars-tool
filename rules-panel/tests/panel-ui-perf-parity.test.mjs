@@ -217,6 +217,17 @@ test('visual-format, operations, and market-model cached formatters match uncach
   }
   assert.equal(countLabel(1, 'dzień', 'dni', 'dni'), '1 dzień');
   assert.equal(countLabel(1234, 'dzień', 'dni', 'dni'), `${(1234).toLocaleString('pl-PL')} dni`);
+
+  // Verify single-digit hour formatting matches Date.prototype.toLocaleString('pl-PL', { timeZone, timeZoneName })
+  const snapshotFmt = new Intl.DateTimeFormat('pl-PL', {
+    year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', second: '2-digit',
+    timeZone: 'Europe/Warsaw', timeZoneName: 'short',
+  });
+  for (const iso of ['2026-01-15T08:05:09Z', '2026-10-15T09:30:05Z', '2026-12-27T00:01:02Z']) {
+    const d = new Date(iso);
+    assert.equal(snapshotFmt.format(d), d.toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', timeZoneName: 'short' }));
+  }
 });
 
 test('locationCoverageMap matches locationCoverage across all coverage edge cases including duplicate rows and null data', () => {

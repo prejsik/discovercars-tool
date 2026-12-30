@@ -12,7 +12,9 @@ export const AttentionView=React.memo(function AttentionView({data,onSelect,requ
  const setLocation=value=>onFilters({location:value||'*'});
  const [highlight,setHighlight]=useState(request?.row?.date??'');
  const rangeValid=validDate(from)&&validDate(to)&&from<=to&&Date.parse(to)-Date.parse(from)<366*86400000;
- const rows=useMemo(()=>(active||location)&&(rangeValid?data?.rows??[]:[]).length?(data?.rows??[]).filter(r=>r.transmission===transmission&&r.duration>=2&&r.duration<=14&&r.date>=from&&r.date<=to):[],[data,from,to,transmission,rangeValid,active,location]);
+ const keepMounted=Boolean(location)||reason==='reserve';
+ const needRows=Boolean(active)||keepMounted;
+ const rows=useMemo(()=>needRows&&rangeValid?(data?.rows??[]).filter(r=>r.transmission===transmission&&r.duration>=2&&r.duration<=14&&r.date>=from&&r.date<=to):[],[data,from,to,transmission,rangeValid,needRows]);
  const branches=useMemo(()=>branchOverview(rows),[rows]);
  useEffect(()=>{onSelect(null);},[from,to,transmission,location,reason,onSelect]);
 
@@ -26,7 +28,7 @@ export const AttentionView=React.memo(function AttentionView({data,onSelect,requ
  const reserveRows=useMemo(()=>location||mapLocations===null?rows:rows.filter(row=>mapLocations.includes(row.location)),[rows,location,mapLocations]);
  function openBranch(name,date=''){setLocation(name);setHighlight(date);}
  const position=navigation.findIndex(item=>item.location===location),summary=branches.find(item=>item.location===location);
- if(!active&&!location)return null;
+ if(!active&&!keepMounted)return null;
  if(reason==='reserve')return <ReserveScenarios rows={reserveRows} location={location} onSelect={onSelect}/>;
  return <section className="attention-view" aria-label="Przegląd oddziałów">
  {location?<header className="branch-header"><div className="branch-breadcrumb">
