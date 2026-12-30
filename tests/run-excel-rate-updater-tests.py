@@ -2595,7 +2595,462 @@ def test_fixture_workbooks():
             assert "Sheet1 was not modified" in str(error)
 
 
-CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks}
+def _workbook_exact_snapshot(path: Path) -> dict:
+    """Capture values, exact Python types, number_formats, styles, comments and metadata."""
+    from openpyxl.styles.numbers import BUILTIN_FORMATS
+    from openpyxl.xml.functions import tostring as opx_tostring
+
+    wb = openpyxl.load_workbook(path)
+    try:
+        style_cache = {}
+
+        def style_sig(sa):
+            key = tuple(sa)
+            if key not in style_cache:
+                nf_id = sa.numFmtId
+                nf = BUILTIN_FORMATS.get(nf_id, "General") if nf_id < 164 else wb._number_formats[nf_id - 164]
+                style_cache[key] = (
+                    nf,
+                    opx_tostring(wb._fills[sa.fillId].to_tree()),
+                    opx_tostring(wb._fonts[sa.fontId].to_tree()),
+                    opx_tostring(wb._borders[sa.borderId].to_tree()),
+                    opx_tostring(wb._alignments[sa.alignmentId].to_tree()),
+                    opx_tostring(wb._protections[sa.protectionId].to_tree()),
+                )
+            return style_cache[key]
+
+        default_sig = style_sig(wb._cell_styles[0])
+        sheets = {}
+        for name in wb.sheetnames:
+            ws = wb[name]
+            cells = {}
+            for coord, cell in sorted(ws._cells.items()):
+                sig = style_sig(cell._style) if cell.has_style else default_sig
+                c_obj = cell._comment if type(cell) is openpyxl.cell.cell.Cell else getattr(cell, "comment", None)
+                comment = (c_obj.text, c_obj.author) if c_obj else None
+                cells[coord] = (cell._value, type(cell._value).__name__, sig, comment)
+            sheets[name] = {
+                "dims": (ws.max_row, ws.max_column),
+                "merged": sorted(str(rng) for rng in ws.merged_cells.ranges),
+                "freeze_panes": ws.freeze_panes,
+                "auto_filter": ws.auto_filter.ref,
+                "col_widths": {
+                    k: (round(v.width, 4) if v.width else None, bool(v.hidden))
+                    for k, v in ws.column_dimensions.items() if v.width or v.hidden
+                },
+                "row_dims": {
+                    k: (v.height, bool(v.hidden), int(v.outlineLevel or 0))
+                    for k, v in ws.row_dimensions.items() if v.height is not None or v.hidden or v.outlineLevel
+                },
+                "cells": cells,
+            }
+        return {"sheetnames": list(wb.sheetnames), "sheets": sheets}
+    finally:
+        wb.close()
+
+
+def _build_shared_strings_workbook(path: Path) -> None:
+    """Build a minimal Sheet1 workbook with x: prefix, sharedStrings.xml, and numFmtId=164 ('')."""
+    import zipfile
+
+    with zipfile.ZipFile(ROOT / "input/mm-cars-rental-rates-inclusive-fp.xlsx", "r") as zin:
+        s1_str = zin.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        # Keep rows 1..4 and first 6 data rows from production workbook so styles/sharedStrings match production.
+        end_row10 = s1_str.index('<x:row r="11"')
+        end_sd = s1_str.index("</x:sheetData>")
+        trimmed = (s1_str[:end_row10] + s1_str[end_sd:]).encode("utf-8")
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                zout.writestr(info.filename, trimmed if info.filename == "xl/worksheets/sheet1.xml" else zin.read(info.filename))
+
+
+def test_fast_io_and_parity():
+    from openpyxl.chart import BarChart, Reference
+    from tools.excel_fast_io import fast_load_workbook, fast_save_workbook
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+
+        # 1. Fast load + fast save parity on production-format sharedStrings workbook (with numFmtId=164 '').
+        ss_wb_path = tmpdir / "shared-strings-prod-slice.xlsx"
+        _build_shared_strings_workbook(ss_wb_path)
+        wb_fast, used_fast = fast_load_workbook(ss_wb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_fast, True, "sharedStrings single-sheet workbook uses fast XML reader")
+        wb_std = openpyxl.load_workbook(ss_wb_path)
+
+        # Mutate identical float/int/whitespace/special-char values & comments on both workbooks.
+        for wb in (wb_fast, wb_std):
+            ws = wb["Sheet1"]
+            ws["I5"].value = 150.0  # float integer -> must serialize identically to openpyxl ('150' -> int)
+            ws["J5"].value = 123.45
+            ws["K5"].value = round(100 / 3, 6)
+            ws["B5"].value = "  padded & <tag>  "
+            ws["I5"].comment = Comment("Komentarz & <test>\nDruga linia", "Codex")
+            # Add a second sheet with default StyleArray() (General vs '' parity check)
+            ws2 = wb.create_sheet("Review")
+            ws2["A1"] = "Plain"
+            ws2["B1"] = ""
+            ws2["C1"] = 42.0
+            ws2["D1"] = 42.75
+            ws2["B1"].alignment = openpyxl.styles.Alignment(wrap_text=True, vertical="top")
+
+        fast_out = tmpdir / "fast-out.xlsx"
+        std_out = tmpdir / "std-out.xlsx"
+        save_meta = fast_save_workbook(wb_fast, fast_out, capture_clean_sheet="Sheet1")
+        assert save_meta and save_meta.get("used_fast_path") is True, "fast_save_workbook should use fast path"
+        assert "clean_sheet_bytes" in save_meta, "capture_clean_sheet should return Sheet1 XML bytes"
+        wb_std.save(std_out)
+        engine.validate_workbook_relationships(fast_out)
+        assert_equal(
+            _workbook_exact_snapshot(fast_out),
+            _workbook_exact_snapshot(std_out),
+            "fast_load_workbook + fast_save_workbook exact parity (values, types, '' vs General, floats, comments)",
+        )
+        wb_fast.close()
+        wb_std.close()
+
+        # GOOD TEST: MergedCell placeholders (A1:H1, E2:H2, E3:H3) loaded via standard openpyxl.load_workbook
+        # must serialize cleanly via fast_save_workbook (without fallback) and never access private Cell._comment
+        # or Cell._hyperlink attributes that MergedCell lacks on older/strict openpyxl versions.
+        from openpyxl.cell.cell import MergedCell
+
+        wb_merged = openpyxl.load_workbook(ss_wb_path)
+        ws_merged = wb_merged["Sheet1"]
+        merged_cells = [c for c in ws_merged._cells.values() if isinstance(c, MergedCell)]
+        assert len(merged_cells) >= 13, f"expected MergedCell placeholders in A1:H1/E2:H2/E3:H3, got {len(merged_cells)}"
+        assert_equal(
+            sorted(str(rng) for rng in ws_merged.merged_cells.ranges),
+            ["A1:H1", "E2:H2", "E3:H3"],
+            "merged header ranges present on loaded workbook",
+        )
+        merged_fast_out = tmpdir / "merged-fast-out.xlsx"
+        merged_std_out = tmpdir / "merged-std-out.xlsx"
+        merged_meta = fast_save_workbook(wb_merged, merged_fast_out, capture_clean_sheet="Sheet1")
+        assert merged_meta and merged_meta.get("used_fast_path") is True, "merged headers must still use fast_save_workbook without fallback"
+        wb_merged.save(merged_std_out)
+        engine.validate_workbook_relationships(merged_fast_out)
+        assert_equal(
+            _workbook_exact_snapshot(merged_fast_out),
+            _workbook_exact_snapshot(merged_std_out),
+            "openpyxl.load_workbook + fast_save_workbook exact parity on merged headers",
+        )
+
+        # Simulate older openpyxl MergedCell that has no `_comment` / `_hyperlink` attributes at all.
+        class _StrictMergedCell(MergedCell):
+            @property
+            def _comment(self):
+                raise AttributeError("'MergedCell' object has no attribute '_comment'")
+
+            @property
+            def _hyperlink(self):
+                raise AttributeError("'MergedCell' object has no attribute '_hyperlink'")
+
+        strict_wb = openpyxl.load_workbook(ss_wb_path)
+        strict_ws = strict_wb["Sheet1"]
+        for key, cell in list(strict_ws._cells.items()):
+            if isinstance(cell, MergedCell):
+                proxy = _StrictMergedCell(strict_ws, row=cell.row, column=cell.column)
+                proxy._style = cell._style
+                strict_ws._cells[key] = proxy
+        strict_fast_out = tmpdir / "strict-merged-fast.xlsx"
+        strict_imp_out = tmpdir / "strict-merged-import.xlsx"
+        strict_meta = fast_save_workbook(strict_wb, strict_fast_out, capture_clean_sheet="Sheet1")
+        assert strict_meta and strict_meta.get("used_fast_path") is True, "strict MergedCell without _comment must still fast-save"
+        engine.save_import_ready_workbook(strict_wb, "Sheet1", strict_imp_out)
+        engine.validate_workbook_relationships(strict_fast_out)
+        engine.validate_workbook_relationships(strict_imp_out)
+        assert_equal(
+            _workbook_exact_snapshot(strict_fast_out),
+            _workbook_exact_snapshot(merged_std_out),
+            "strict MergedCell fast_save_workbook matches standard openpyxl output",
+        )
+        imp_std_out = tmpdir / "merged-import-std.xlsx"
+        engine.clear_frozen_panes(wb_merged)
+        wb_merged.save(imp_std_out)
+        assert_equal(
+            _workbook_exact_snapshot(strict_imp_out),
+            _workbook_exact_snapshot(imp_std_out),
+            "strict MergedCell save_import_ready_workbook matches standard openpyxl output",
+        )
+        wb_merged.close()
+        strict_wb.close()
+
+        # 2. Automatic fallback checks: inlineStr (openpyxl re-save), multi-sheet, date serial,
+        #    formula, hyperlink, and chart.
+        resave_path = tmpdir / "resave-inlinestr.xlsx"
+        build_workbook(resave_path)
+        wb_re, used_re = fast_load_workbook(resave_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_re, False, "openpyxl inlineStr workbook must fall back to openpyxl.load_workbook")
+        wb_re.close()
+
+        # Multi-sheet workbook -> load fallback
+        multi_path = tmpdir / "multi-sheet.xlsx"
+        wb_multi = openpyxl.load_workbook(ss_wb_path)
+        wb_multi.create_sheet("Extra")
+        wb_multi.save(multi_path)
+        wb_multi.close()
+        wb_m, used_m = fast_load_workbook(multi_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_m, False, "multi-sheet workbook must fall back on load")
+        wb_m.close()
+
+        # Formula / hyperlink / chart -> both load fallback and save fallback with 0 diffs
+        for kind in ("formula", "hyperlink", "chart"):
+            fb_path = tmpdir / f"fallback-{kind}.xlsx"
+            build_workbook(fb_path)
+            wb_fb = openpyxl.load_workbook(fb_path)
+            ws_fb = wb_fb["Sheet1"]
+            if kind == "formula":
+                ws_fb["B5"] = "=A5"
+            elif kind == "hyperlink":
+                ws_fb["C5"] = "link"
+                ws_fb["C5"].hyperlink = "https://example.com"
+            elif kind == "chart":
+                chart = BarChart()
+                chart.add_data(Reference(ws_fb, min_col=9, min_row=4, max_row=8))
+                ws_fb.add_chart(chart, "P2")
+            wb_fb.save(fb_path)
+            wb_fb.close()
+
+            wb_loaded, used_load = fast_load_workbook(fb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+            assert_equal(used_load, False, f"{kind} workbook must fall back on load")
+            out_fb_fast = tmpdir / f"fallback-{kind}-fast.xlsx"
+            out_fb_std = tmpdir / f"fallback-{kind}-std.xlsx"
+            res_fb = fast_save_workbook(wb_loaded, out_fb_fast)
+            assert_equal(res_fb, None, f"{kind} workbook must fall back on save")
+            wb_loaded.save(out_fb_std)
+            wb_loaded.close()
+            assert_equal(
+                _workbook_exact_snapshot(out_fb_fast),
+                _workbook_exact_snapshot(out_fb_std),
+                f"{kind} fallback save produces exact parity",
+            )
+
+        # 3. FloorIndex equivalence vs uncached get_mandatory_floor / get_mandatory_correction_floor
+        prod_cfg = load_config(ROOT / "excel-rate-update.config.example.json")
+        prod_cfg["_pricing_rules"] = engine.get_pricing_rules(prod_cfg)
+        prod_cfg["_location_type_floors"] = engine.get_location_type_floors(prod_cfg)
+        prod_cfg["_mandatory_zone_floors"] = engine.get_mandatory_zone_floors(prod_cfg)
+        prod_cfg["_mandatory_group_floors"] = engine.get_mandatory_group_floors(prod_cfg)
+        prod_cfg["_mandatory_scoped_floors"] = engine.get_mandatory_scoped_floors(prod_cfg)
+        fi = engine.FloorIndex(prod_cfg)
+        test_dates = [date(2026, 7, 15), date(2026, 12, 24), date(2027, 1, 1), date(2027, 2, 10)]
+        test_zones = ["WA1", "WALO", "SZLO", "GDLO", "KR1"]
+        test_groups = ["CDMV", "EDMV", "SWAV", "FVMD", "CFAV"]
+        test_bands = [(1, 1), (2, 2), (3, 4), (5, 7), (8, 20), (21, 35)]
+        for z in test_zones:
+            for g in test_groups:
+                for d in test_dates:
+                    for lo, hi in test_bands:
+                        uncached_m = engine.get_mandatory_floor(z, g, lo, hi, prod_cfg, d)
+                        cached_m = fi.mandatory_floor(z, g, lo, hi, d)
+                        assert_equal(cached_m, uncached_m, f"FloorIndex.mandatory_floor mismatch for {z}/{g}/{d}/{lo}-{hi}")
+                        uncached_c = engine.get_mandatory_correction_floor(z, g, lo, hi, prod_cfg, d)
+                        cached_c = fi.correction_floor(z, g, lo, hi, d)
+                        assert_equal(cached_c, uncached_c, f"FloorIndex.correction_floor mismatch for {z}/{g}/{d}/{lo}-{hi}")
+
+        # 4. Standalone CLI invocation test (verifies relative excel_fast_io import works when invoked as script)
+        cli_wb = tmpdir / "cli-input.xlsx"
+        build_workbook(cli_wb)
+        cli_recs = tmpdir / "cli-recs.json"
+        cli_recs.write_text("[]", encoding="utf-8")
+        cli_cfg = tmpdir / "cli-cfg.json"
+        cli_cfg.write_text(json.dumps({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "pricing_rules_file": str(tmpdir / "no-pricing-rules.json"),
+        }), encoding="utf-8")
+        cli_out = tmpdir / "cli-out.xlsx"
+        cli_imp = tmpdir / "cli-imp.xlsx"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/update_excel_rates.py"),
+                "--workbook", str(cli_wb),
+                "--recommendations", str(cli_recs),
+                "--config", str(cli_cfg),
+                "--output", str(cli_out),
+                "--import-output", str(cli_imp),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cli_summary = json.loads(proc.stdout)
+        assert_equal(cli_summary["change_count"], 0, "CLI standalone invocation succeeds")
+        assert cli_out.exists() and cli_imp.exists(), "CLI produces both updated and import workbooks"
+
+        # GOOD TEST: enforce_mandatory_floors req_days_cache must include `prot` (protected-date flag).
+        # With two scoped rules active for the same date range (one overrideProtected=True on an existing
+        # column, one overrideProtected=False on a missing duration column), a protected row followed by an
+        # unprotected row for the same (group, zone) must still raise Missing Excel duration columns.
+        scoped_rules_path = tmpdir / "req-days-cache-rules.json"
+        scoped_rules_path.write_text(json.dumps({
+            "pricing": {
+                "mandatoryScopedFloorsPlnDay": [
+                    {
+                        "groups": ["CDMV"], "zones": ["WA1"],
+                        "startDate": "2026-12-20", "endDate": "2027-01-10",
+                        "minDays": 1, "maxDays": 1, "minimumRatePlnDay": 150,
+                        "overrideProtected": True,
+                    },
+                    {
+                        "groups": ["CDMV"], "zones": ["WA1"],
+                        "startDate": "2026-12-20", "endDate": "2027-01-10",
+                        "minDays": 21, "maxDays": 35, "minimumRatePlnDay": 140,
+                        "overrideProtected": False,
+                    },
+                ],
+            },
+        }), encoding="utf-8")
+        scoped_cfg = merge_fixture_config({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "protected_rate_periods": [{"start_date": "2026-12-15", "end_date": "2027-01-01"}],
+            "pricing_rules_file": str(scoped_rules_path),
+        })
+        for order_label, row_dates in (
+            ("protected-first", ("24-12-26", "05-01-27")),
+            ("unprotected-first", ("05-01-27", "24-12-26")),
+        ):
+            wb_req = openpyxl.Workbook()
+            ws_req = wb_req.active
+            ws_req.title = "Sheet1"
+            ws_req.append(["Rental rates for packages: INCLUSIVE FP"])
+            ws_req.append(["Min days", None, None, None, "Date format:", None, None, None, 1, 2, 3, 5, 8])
+            ws_req.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1, 2, 4, 7, 20])
+            ws_req.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                           "Booking end date", "Pickup start date", "Pickup end date",
+                           "Per day", "Per day", "Per day", "Per day", "Per day"])
+            for d_str in row_dates:
+                ws_req.append(["CDMV", None, None, "WA1", "01-12-26", d_str, d_str, d_str, 200, 180, 170, 160, 150])
+            dur_cols = get_duration_columns(ws_req, scoped_cfg)
+            try:
+                engine.enforce_mandatory_floors(ws_req, scoped_cfg, dur_cols, dry_run=True, existing_changes=[])
+                raise AssertionError(f"Expected Missing Excel duration columns error ({order_label})")
+            except ValueError as err:
+                assert "Missing Excel duration columns for mandatory floor CDMV/WA1" in str(err), (
+                    f"Unexpected error for {order_label}: {err}"
+                )
+            wb_req.close()
+
+        # 5. Parity edge cases: sharedStrings _x0041_ unescape, CRLF XML 1.0 normalization,
+        #    _fast_set_cell_value ERROR_CODES + >32767 truncation, nan/inf guard, BytesIO + export,
+        #    freeze_panes reuse guard, and preserve_pickup_date_ranges comment clearing on seg_idx==0.
+        import io
+        import zipfile
+
+        # 5a. sharedStrings escape decoding parity (_x005F_ and _x0041_ match openpyxl.reader.strings)
+        esc_wb_path = tmpdir / "escaped-shared-strings.xlsx"
+        with zipfile.ZipFile(ss_wb_path, "r") as zin, zipfile.ZipFile(esc_wb_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                data = zin.read(info.filename)
+                if info.filename == "xl/sharedStrings.xml":
+                    data = data.replace(b">CDMV<", b">CDMV_x005F_x0041__x0041_<", 1)
+                zout.writestr(info.filename, data)
+        wb_esc_fast, used_esc = engine.fast_load_workbook(esc_wb_path, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_esc, True, "escaped sharedStrings workbook uses fast loader")
+        wb_esc_std = openpyxl.load_workbook(esc_wb_path)
+        assert_equal(wb_esc_fast["Sheet1"]["A5"].value, wb_esc_std["Sheet1"]["A5"].value, "sharedStrings escape handling matches openpyxl")
+        wb_esc_fast.close()
+        wb_esc_std.close()
+
+        # 5b. CRLF XML 1.0 normalization parity
+        wb_crlf_fast = openpyxl.Workbook()
+        wb_crlf_std = openpyxl.Workbook()
+        for wb_c in (wb_crlf_fast, wb_crlf_std):
+            ws_c = wb_c.active
+            ws_c["A1"] = "line1\r\nline2"
+            ws_c["A2"] = "line1\rline2"
+            ws_c["A3"] = "line1\nline2"
+        crlf_fast_out = tmpdir / "crlf-fast.xlsx"
+        crlf_std_out = tmpdir / "crlf-std.xlsx"
+        fast_save_workbook(wb_crlf_fast, crlf_fast_out)
+        wb_crlf_std.save(crlf_std_out)
+        assert_equal(
+            _workbook_exact_snapshot(crlf_fast_out),
+            _workbook_exact_snapshot(crlf_std_out),
+            "CRLF/CR line endings match openpyxl on reload",
+        )
+        wb_crlf_fast.close()
+        wb_crlf_std.close()
+
+        # 5c. _fast_set_cell_value: ERROR_CODES and >32767 truncation parity
+        wb_sv = openpyxl.Workbook()
+        ws_sv = wb_sv.active
+        c_err_fast, c_err_std = ws_sv.cell(1, 1), ws_sv.cell(1, 2)
+        engine._fast_set_cell_value(c_err_fast, "#N/A")
+        c_err_std.value = "#N/A"
+        assert_equal((c_err_fast._value, c_err_fast.data_type), (c_err_std._value, c_err_std.data_type), "ERROR_CODES data_type parity")
+        c_long_fast, c_long_std = ws_sv.cell(2, 1), ws_sv.cell(2, 2)
+        long_str = "A" * 33000
+        engine._fast_set_cell_value(c_long_fast, long_str)
+        c_long_std.value = long_str
+        assert_equal((len(c_long_fast._value), c_long_fast.data_type), (32767, "s"), "strings > 32767 truncated like openpyxl")
+        assert_equal(c_long_fast._value, c_long_std._value, "long string truncation matches openpyxl")
+        wb_sv.close()
+
+        # 5d. nan/inf protection in build_validation_rows & enforce_mandatory_floors
+        wb_nan = openpyxl.Workbook()
+        ws_nan = wb_nan.active
+        ws_nan.title = "Sheet1"
+        ws_nan.append(["Rental rates for packages: INCLUSIVE FP"])
+        ws_nan.append(["Min days", None, None, None, "Date format:", None, None, None, 1])
+        ws_nan.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1])
+        ws_nan.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                       "Booking end date", "Pickup start date", "Pickup end date", "Per day"])
+        ws_nan.append(["CDMV", None, None, "WA1", "01-07-26", "10-07-26", "10-07-26", "10-07-26", float("nan")])
+        nan_cfg = merge_fixture_config({"location_zones": {"Warsaw": ["WA1"]}, "pricing_rules_file": str(tmpdir / "none.json")})
+        nan_durs = get_duration_columns(ws_nan, nan_cfg)
+        val_rows = engine.build_validation_rows(ws_nan, nan_cfg, nan_durs, [], [])
+        missing_row = next(r for r in val_rows if r[0] == "Puste stawki w kolumnach duration")
+        assert_equal(missing_row[2], 1, "float('nan') must be treated as missing rate in validation")
+        wb_nan.close()
+
+        # 5e. BytesIO input to engine.fast_load_workbook (both fast path and fallback path)
+        bio_fast = io.BytesIO(ss_wb_path.read_bytes())
+        wb_bio_f, used_bio_f = engine.fast_load_workbook(bio_fast, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_bio_f, True, "BytesIO sharedStrings workbook uses fast loader")
+        assert_equal(wb_bio_f["Sheet1"].max_row, 10, "BytesIO fast loader reads all rows")
+        wb_bio_f.close()
+
+        bio_fb = io.BytesIO(resave_path.read_bytes())
+        wb_bio_fb, used_bio_fb = engine.fast_load_workbook(bio_fb, sheet_name="Sheet1", data_start_row=5, return_meta=True)
+        assert_equal(used_bio_fb, False, "BytesIO inlineStr workbook falls back cleanly after rewind")
+        assert_equal(wb_bio_fb["Sheet1"].max_row, 14, "BytesIO fallback reads full workbook")
+        wb_bio_fb.close()
+
+        # 5f. save_import_ready_workbook does not reuse _precomputed if freeze_panes was still set
+        wb_frz = openpyxl.load_workbook(ss_wb_path)
+        frz_out = tmpdir / "frz-updated.xlsx"
+        frz_imp = tmpdir / "frz-import.xlsx"
+        frz_meta = fast_save_workbook(wb_frz, frz_out, capture_clean_sheet="Sheet1")
+        assert_equal(frz_meta["has_frozen_panes"], True, "capture records active freeze_panes")
+        engine.save_import_ready_workbook(wb_frz, "Sheet1", frz_imp, _precomputed=frz_meta)
+        wb_frz_check = openpyxl.load_workbook(frz_imp)
+        assert_equal(wb_frz_check["Sheet1"].freeze_panes, None, "import workbook always clears freeze_panes even if _precomputed had them")
+        wb_frz_check.close()
+        wb_frz.close()
+
+        # 5g. preserve_pickup_date_ranges clears stale comments on seg_idx==0 rows (matching main)
+        wb_cmt = openpyxl.Workbook()
+        ws_cmt = wb_cmt.active
+        ws_cmt.title = "Sheet1"
+        ws_cmt.append(["Rental rates for packages: INCLUSIVE FP"])
+        ws_cmt.append(["Min days", None, None, None, "Date format:", None, None, None, 1])
+        ws_cmt.append(["Max days", None, None, None, "dd-MM-yy", None, None, None, 1])
+        ws_cmt.append(["Group", "Description", "Rate code", "Zone", "Booking start date",
+                       "Booking end date", "Pickup start date", "Pickup end date", "Per day"])
+        ws_cmt.append(["CDMV", None, None, "WA1", "01-07-26", "10-07-26", "10-07-26", "10-07-26", 150])
+        ws_cmt["I5"].comment = Comment("old comment", "Codex")
+        cmt_cfg = merge_fixture_config({
+            "location_zones": {"Warsaw": ["WA1"]},
+            "pricing_rules_file": str(tmpdir / "none.json"),
+            "pickup_date_expansion": {"enabled": True, "mode": "source_ranges"},
+        })
+        engine.preserve_pickup_date_ranges(ws_cmt, cmt_cfg, set())
+        assert_equal(ws_cmt["I5"].comment, None, "preserve_pickup_date_ranges clears comments on unsplit seg_idx==0 rows")
+        wb_cmt.close()
+
+
+CASES = {"baseline": test_production_baseline, "fixtures": test_fixture_workbooks, "fast_io": test_fast_io_and_parity}
 
 
 def main():

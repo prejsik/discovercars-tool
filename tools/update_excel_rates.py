@@ -11,6 +11,7 @@ import json
 import math
 import posixpath
 import re
+from array import array
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from copy import copy
@@ -29,11 +30,80 @@ from zoneinfo import ZoneInfo
 
 try:
     import openpyxl
+    from openpyxl.cell.cell import Cell, ERROR_CODES, ILLEGAL_CHARACTERS_RE
     from openpyxl.comments import Comment
     from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles.cell_style import StyleArray
     from openpyxl.utils import get_column_letter
+    from openpyxl.utils.cell import coordinate_to_tuple
 except ImportError as exc:  # pragma: no cover - runtime environment guard
     raise SystemExit("Missing dependency: openpyxl. Install it with: pip install openpyxl") from exc
+
+_ERROR_CODES = frozenset(ERROR_CODES)
+
+try:
+    from tools.excel_fast_io import (
+        fast_load_workbook,
+        fast_save_workbook,
+        write_import_package_from_precomputed,
+    )
+except ImportError:
+    from excel_fast_io import (  # type: ignore[no-redef]
+        fast_load_workbook,
+        fast_save_workbook,
+        write_import_package_from_precomputed,
+    )
+
+_ARRAY_NEW = array.__new__
+_CELL_NEW = Cell.__new__
+_COL_LETTER_CACHE: dict[int, str] = {i: get_column_letter(i) for i in range(1, 200)}
+
+
+def _col_letter(col: int) -> str:
+    return _COL_LETTER_CACHE.get(col) or get_column_letter(col)
+
+
+def _cell_value(cells: dict[tuple[int, int], Any], row: int, col: int) -> Any:
+    cell = cells.get((row, col))
+    return cell._value if cell is not None else None
+
+
+def _fast_set_cell_value(cell: Cell, value: Any) -> None:
+    """Assign value directly to an openpyxl Cell for common safe primitives; delegate others."""
+    if value is None:
+        cell._value = None
+        cell.data_type = "n"
+        return
+    t = type(value)
+    if t is int or t is float:
+        cell._value = value
+        cell.data_type = "n"
+        return
+    if t is str:
+        if not value:
+            cell._value = ""
+            cell.data_type = "s"
+            return
+        if (
+            len(value) <= 32767
+            and value[0] != "="
+            and value not in _ERROR_CODES
+            and ILLEGAL_CHARACTERS_RE.search(value) is None
+        ):
+            cell._value = value
+            cell.data_type = "s"
+            return
+    cell.value = value
+
+
+def _set_cell_fill_hex(cell: Any, hex_color: str, fill_id_cache: dict[str, int], workbook: Any) -> None:
+    fill_id = fill_id_cache.get(hex_color)
+    if fill_id is None:
+        fill_id = workbook._fills.add(PatternFill(fill_type="solid", fgColor=hex_color))
+        fill_id_cache[hex_color] = fill_id
+    if not cell._style:
+        cell._style = StyleArray()
+    cell._style.fillId = fill_id
 
 
 # A full price list keeps over a million cells alive. By default Python rescans them all again and
@@ -164,6 +234,9 @@ def load_json(path: Path) -> Any:
 
 
 def get_pricing_rules(config: dict[str, Any]) -> dict[str, Any]:
+    cached = config.get("_pricing_rules")
+    if isinstance(cached, dict):
+        return cached
     path = Path(str(config.get("pricing_rules_file") or "pricing-rules.config.example.json"))
     if not path.exists():
         return {
@@ -474,6 +547,13 @@ def load_baseline_confirmation(config: dict[str, Any], input_workbook_sha256: st
 def parse_date_value(value: Any) -> date | None:
     if value is None:
         return None
+    t = type(value)
+    if t is str:
+        return parse_date_text(value)
+    if t is date:
+        return value
+    if t is datetime:
+        return value.date()
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -537,6 +617,11 @@ def format_pickup_date_like_template(value: date, template_value: Any) -> Any:
 def parse_number(value: Any) -> float | None:
     if value is None:
         return None
+    t = type(value)
+    if t is int:
+        return float(value)
+    if t is float:
+        return value if math.isfinite(value) else None
     if isinstance(value, (int, float)) and math.isfinite(float(value)):
         return float(value)
     text = str(value).strip().replace(" ", "").replace(",", ".")
@@ -566,7 +651,11 @@ def normalize_key(value: Any) -> str:
 
 
 def normalize_code(value: Any) -> str:
-    return str(value or "").strip().upper()
+    if type(value) is str:
+        return value.strip().upper()
+    if value is None:
+        return ""
+    return str(value).strip().upper()
 
 
 def get_duration_columns(ws: Any, config: dict[str, Any]) -> dict[int, tuple[int, str, int, int]]:
@@ -756,11 +845,17 @@ def group_is_allowed(group: Any, allowed_groups: set[str]) -> bool:
 
 
 def group_is_excluded(group: Any, config: dict[str, Any]) -> bool:
+    cached = config.get("_excluded_groups_set")
+    if cached is not None:
+        return normalize_code(group) in cached
     excluded = {normalize_code(item) for item in config.get("excluded_groups", [])}
     return normalize_code(group) in excluded
 
 
 def get_omitted_group_zones(config: dict[str, Any]) -> set[tuple[str, str]]:
+    cached = config.get("_omitted_group_zones")
+    if cached is not None:
+        return cached
     return {
         (normalize_code(group), normalize_code(zone))
         for zone, groups in (config.get("omitted_group_zones") or {}).items()
@@ -769,6 +864,27 @@ def get_omitted_group_zones(config: dict[str, Any]) -> set[tuple[str, str]]:
 
 
 def priority_top1_applies(target: dict[str, Any], group: Any, config: dict[str, Any]) -> bool:
+    parsed_rules = config.get("_priority_top1_rules_parsed")
+    if parsed_rules is not None:
+        if not parsed_rules:
+            return False
+        rule_id = target.get("priority_rule_id")
+        if rule_id is None:
+            return False
+        pickup = parse_date_value(target.get("target_date") or target.get("pickup_date"))
+        if pickup is None:
+            return False
+        band = (target.get("duration_min_days"), target.get("duration_max_days"))
+        zone = normalize_code(target.get("zone"))
+        grp = normalize_code(group)
+        for rid, zones, has_wild, groups_set, start_d, end_d, bands_set in parsed_rules:
+            if (rule_id == rid
+                    and (has_wild or zone in zones)
+                    and grp in groups_set
+                    and start_d <= pickup <= end_d
+                    and band in bands_set):
+                return True
+        return False
     for rule in config.get("_priority_top1_rules", []):
         pickup = parse_date_value(target.get("target_date") or target.get("pickup_date"))
         band = [target.get("duration_min_days"), target.get("duration_max_days")]
@@ -783,6 +899,9 @@ def priority_top1_applies(target: dict[str, Any], group: Any, config: dict[str, 
 
 
 def get_protected_rate_periods(config: dict[str, Any]) -> list[tuple[date, date]]:
+    cached = config.get("_protected_rate_periods")
+    if cached is not None:
+        return cached
     periods: list[tuple[date, date]] = []
     for item in config.get("protected_rate_periods") or []:
         settings = item if isinstance(item, dict) else {}
@@ -800,6 +919,9 @@ def date_is_rate_protected(value: Any, periods: list[tuple[date, date]]) -> bool
 
 
 def get_excluded_group_highlight_threshold(group: Any, config: dict[str, Any]) -> float | None:
+    cached = config.get("_excluded_group_highlights")
+    if cached is not None:
+        return cached.get(normalize_code(group))
     highlights = {
         normalize_code(key): parse_number(value)
         for key, value in (config.get("excluded_group_highlights") or {}).items()
@@ -808,6 +930,9 @@ def get_excluded_group_highlight_threshold(group: Any, config: dict[str, Any]) -
 
 
 def get_group_rate_adjustment(group: Any, config: dict[str, Any]) -> float:
+    cached = config.get("_group_rate_adjustments")
+    if cached is not None:
+        return cached.get(normalize_code(group), 0.0)
     adjustments = {
         normalize_code(key): parse_number(value) or 0
         for key, value in (config.get("group_rate_adjustments_pln_day") or {}).items()
@@ -816,6 +941,8 @@ def get_group_rate_adjustment(group: Any, config: dict[str, Any]) -> float:
 
 
 def get_group_price_parity(config: dict[str, Any]) -> tuple[list[str], dict[str, float]] | None:
+    if "_group_price_parity" in config:
+        return config["_group_price_parity"]
     parity = config.get("group_price_parity") or {}
     if parity.get("enabled") is False:
         return None
@@ -832,6 +959,8 @@ def get_group_price_parity(config: dict[str, Any]) -> tuple[list[str], dict[str,
 
 
 def get_city_top1_airport_cap(config: dict[str, Any]) -> tuple[float, set[str]] | None:
+    if "_city_top1_airport_cap" in config:
+        return config["_city_top1_airport_cap"]
     settings = config.get("city_top1_airport_cap") or {}
     if settings.get("enabled") is False:
         return None
@@ -1060,11 +1189,11 @@ def interpolate_color(light: Any, dark: Any, ratio: float) -> str:
     return "".join(f"{round(start[index] + (end[index] - start[index]) * ratio):02X}" for index in range(3))
 
 
-def get_delta_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFill:
+def _get_delta_fill_hex(change: dict[str, Any], config: dict[str, Any]) -> str:
     delta = parse_number(change.get("delta"))
     if delta is None or delta == 0:
         color = (config.get("colors") or {}).get("hold", "D9EAF7")
-        return PatternFill(fill_type="solid", fgColor=str(color).replace("#", ""))
+        return str(color).replace("#", "")
 
     steps = config.get("delta_color_steps") or {}
     palette = steps.get("increase" if delta > 0 else "decrease") or []
@@ -1072,28 +1201,38 @@ def get_delta_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFil
     thresholds = [item for item in thresholds if item is not None]
     if palette:
         color_index = 0
+        abs_delta = abs(delta)
         for threshold in thresholds:
-            if abs(delta) > threshold:
+            if abs_delta > threshold:
                 color_index += 1
         color = palette[min(color_index, len(palette) - 1)]
-        return PatternFill(fill_type="solid", fgColor=str(color).replace("#", ""))
+        return str(color).replace("#", "")
 
     scale = config.get("delta_color_scale") or {}
     max_delta = parse_number(scale.get("max_delta_pln_day")) or 30
     ratio = abs(delta) / max_delta
     if delta > 0:
-        color = interpolate_color(scale.get("increase_light", "E2F0D9"), scale.get("increase_dark", "00B050"), ratio)
-    else:
-        color = interpolate_color(scale.get("decrease_light", "F4CCCC"), scale.get("decrease_dark", "C00000"), ratio)
-    return PatternFill(fill_type="solid", fgColor=color)
+        return interpolate_color(scale.get("increase_light", "E2F0D9"), scale.get("increase_dark", "00B050"), ratio)
+    return interpolate_color(scale.get("decrease_light", "F4CCCC"), scale.get("decrease_dark", "C00000"), ratio)
 
 
-def get_recommendation_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFill | None:
+def get_delta_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFill:
+    return PatternFill(fill_type="solid", fgColor=_get_delta_fill_hex(change, config))
+
+
+def _get_recommendation_fill_hex(change: dict[str, Any], config: dict[str, Any]) -> str | None:
     recommendation_type = change.get("recommendation_type")
     color = (config.get("recommendation_colors") or {}).get(recommendation_type)
     if not color:
         return None
-    return PatternFill(fill_type="solid", fgColor=str(color).replace("#", ""))
+    return str(color).replace("#", "")
+
+
+def get_recommendation_fill(change: dict[str, Any], config: dict[str, Any]) -> PatternFill | None:
+    hex_color = _get_recommendation_fill_hex(change, config)
+    if not hex_color:
+        return None
+    return PatternFill(fill_type="solid", fgColor=hex_color)
 
 
 def append_city_top1_airport_cap_reason(change: dict[str, Any], reason: str) -> str:
@@ -1699,9 +1838,253 @@ def get_mandatory_scoped_floor(
     return max(matches) if matches else None
 
 
+class FloorIndex:
+    """O(1) mandatory floor evaluator keyed by (zone, group, low, high, date_regime)."""
+
+    def __init__(self, config: dict[str, Any]):
+        self.protected_periods = get_protected_rate_periods(config)
+        self.omitted = get_omitted_group_zones(config)
+        self.excluded = frozenset(normalize_code(item) for item in config.get("excluded_groups", []))
+        self.location_floors = get_location_type_floors(config)
+        self.allowed = (
+            frozenset(config.get("_location_type_allowed_groups") or resolve_apply_groups(config, None))
+            if self.location_floors
+            else frozenset()
+        )
+        self.zone_kinds = config.get("zone_location_kinds") or {}
+        self.parity = get_group_price_parity(config)
+        self.parity_premiums = self.parity[1] if self.parity else {}
+
+        self.zone_floors = get_mandatory_zone_floors(config)
+        self.group_floors = get_mandatory_group_floors(config)
+        self.scoped_floors = get_mandatory_scoped_floors(config)
+
+        self.group_date_rules: list[tuple[date, date]] = []
+        self.group_rules_by_group: dict[str, list[tuple[int, int, float, int | None, bool]]] = defaultdict(list)
+        for grp, bands in self.group_floors.items():
+            for band in bands:
+                date_idx = None
+                if band.get("start_date"):
+                    date_idx = len(self.group_date_rules)
+                    self.group_date_rules.append((
+                        parse_date_value(band["start_date"]),
+                        parse_date_value(band["end_date"]),
+                    ))
+                self.group_rules_by_group[grp].append((
+                    band["minDays"],
+                    band["maxDays"],
+                    float(band["minimumRatePlnDay"]),
+                    date_idx,
+                    band.get("override_protected_dates") is True,
+                ))
+
+        self.scoped_date_rules: list[tuple[date, date]] = []
+        self.scoped_by_gz: dict[tuple[str, str], list[tuple[int, int, float, int, bool]]] = defaultdict(list)
+        for rule in self.scoped_floors:
+            date_idx = len(self.scoped_date_rules)
+            self.scoped_date_rules.append((
+                parse_date_value(rule["startDate"]),
+                parse_date_value(rule["endDate"]),
+            ))
+            entry = (
+                rule["minDays"],
+                rule["maxDays"],
+                float(rule["minimumRatePlnDay"]),
+                date_idx,
+                rule["overrideProtected"] is True,
+            )
+            for g in rule["groups"]:
+                for z in rule["zones"]:
+                    self.scoped_by_gz[(g, z)].append(entry)
+
+        self._date_regime_cache: dict[date | None, tuple[bool, int, int]] = {}
+        self._zone_floor_cache: dict[tuple[str, int, int], float | None] = {}
+        self._loc_floor_cache: dict[tuple[str, str, int, int, bool], float | None] = {}
+        self._group_floor_cache: dict[tuple[str, int, int, bool, int], float | None] = {}
+        self._scoped_floor_cache: dict[tuple[str, str, int, int, bool, int], float | None] = {}
+        self._mand_floor_cache: dict[tuple[str, str, int, int, tuple[bool, int, int], bool], tuple[float | None, str]] = {}
+        self._corr_floor_cache: dict[tuple[str, str, int, int, tuple[bool, int, int], bool], tuple[float | None, str]] = {}
+
+    def date_regime(self, pickup: date | None) -> tuple[bool, int, int]:
+        res = self._date_regime_cache.get(pickup)
+        if res is not None:
+            return res
+        if pickup is None:
+            res = (False, 0, 0)
+        else:
+            prot = any(start_d <= pickup <= end_d for start_d, end_d in self.protected_periods)
+            gmask = 0
+            for idx, (start_d, end_d) in enumerate(self.group_date_rules):
+                if start_d <= pickup <= end_d:
+                    gmask |= (1 << idx)
+            smask = 0
+            for idx, (start_d, end_d) in enumerate(self.scoped_date_rules):
+                if start_d <= pickup <= end_d:
+                    smask |= (1 << idx)
+            res = (prot, gmask, smask)
+        self._date_regime_cache[pickup] = res
+        return res
+
+    def zone_floor(self, zone: str, low: int, high: int) -> float | None:
+        key = (zone, low, high)
+        if key in self._zone_floor_cache:
+            return self._zone_floor_cache[key]
+        bands = self.zone_floors.get(zone)
+        if not bands:
+            self._zone_floor_cache[key] = None
+            return None
+        best = None
+        for band in bands:
+            if low <= band["maxDays"] and high >= band["minDays"]:
+                val = float(band["minimumRatePlnDay"])
+                if best is None or val > best:
+                    best = val
+        self._zone_floor_cache[key] = best
+        return best
+
+    def loc_floor(self, zone: str, group: str, low: int, high: int, prot: bool) -> float | None:
+        key = (zone, group, low, high, prot)
+        if key in self._loc_floor_cache:
+            return self._loc_floor_cache[key]
+        rule = self.location_floors
+        if (
+            not rule
+            or prot
+            or group not in rule["groups"]
+            or group not in self.allowed
+            or group in self.excluded
+            or not rule["minDays"] <= low <= high <= rule["maxDays"]
+        ):
+            self._loc_floor_cache[key] = None
+            return None
+        kind = self.zone_kinds.get(zone)
+        rate = rule["minimumRatesByKind"].get(kind)
+        airport_long = rule.get("airportMinimumRate8To20PlnDay")
+        if kind == "airport" and airport_long is not None and high >= 8:
+            rate = airport_long if low >= 8 else max(rate, airport_long)
+        self._loc_floor_cache[key] = rate
+        return rate
+
+    def group_floor(self, group: str, low: int, high: int, prot: bool, gmask: int, has_pickup: bool) -> float | None:
+        key = (group, low, high, prot, gmask if has_pickup else -1)
+        if key in self._group_floor_cache:
+            return self._group_floor_cache[key]
+        rules = self.group_rules_by_group.get(group)
+        wild = self.group_rules_by_group.get("*")
+        if not rules and not wild:
+            self._group_floor_cache[key] = None
+            return None
+        best = None
+        for seq in (rules, wild):
+            if not seq:
+                continue
+            for rlow, rhigh, rate, date_idx, override in seq:
+                if low <= rhigh and high >= rlow:
+                    if date_idx is not None:
+                        if not has_pickup or not (gmask & (1 << date_idx)):
+                            continue
+                    if prot and not override:
+                        continue
+                    if best is None or rate > best:
+                        best = rate
+        self._group_floor_cache[key] = best
+        return best
+
+    def scoped_floor(self, zone: str, group: str, low: int, high: int, prot: bool, smask: int) -> float | None:
+        key = (zone, group, low, high, prot, smask)
+        if key in self._scoped_floor_cache:
+            return self._scoped_floor_cache[key]
+        if (group, zone) in self.omitted:
+            self._scoped_floor_cache[key] = None
+            return None
+        rules = self.scoped_by_gz.get((group, zone))
+        if not rules:
+            self._scoped_floor_cache[key] = None
+            return None
+        best = None
+        for rlow, rhigh, rate, date_idx, override in rules:
+            if low <= rhigh and high >= rlow and (smask & (1 << date_idx)) and (not prot or override):
+                if best is None or rate > best:
+                    best = rate
+        self._scoped_floor_cache[key] = best
+        return best
+
+    def mandatory_floor(self, zone: str, group: str, low: int, high: int, pickup: date | None) -> tuple[float | None, str]:
+        if self.scoped_floors and pickup is None:
+            raise ValueError("mandatoryScopedFloorsPlnDay requires a valid pickup date.")
+        reg = self.date_regime(pickup)
+        has_pickup = pickup is not None
+        key = (zone, group, low, high, reg, has_pickup)
+        res = self._mand_floor_cache.get(key)
+        if res is not None:
+            return res
+        prot, gmask, smask = reg
+        scoped_min = self.scoped_floor(zone, group, low, high, prot, smask) if self.scoped_floors else None
+        zf_raw = self.zone_floor(zone, low, high)
+        zone_min = None if (zf_raw is not None and prot) else zf_raw
+        loc_min = self.loc_floor(zone, group, low, high, prot)
+        if loc_min is not None:
+            zone_min = max(zone_min or 0, loc_min)
+        grp_min = self.group_floor(group, low, high, prot, gmask, has_pickup)
+        if scoped_min is not None:
+            grp_min = max(grp_min or 0, scoped_min)
+        if grp_min is not None and (zone_min is None or grp_min > zone_min):
+            res = (grp_min, "mandatory_group_floor")
+        else:
+            res = (zone_min, "mandatory_zone_floor")
+        self._mand_floor_cache[key] = res
+        return res
+
+    def correction_floor(self, zone: str, group: str, low: int, high: int, pickup: date | None) -> tuple[float | None, str]:
+        if self.scoped_floors and pickup is None:
+            raise ValueError("mandatoryScopedFloorsPlnDay requires a valid pickup date.")
+        reg = self.date_regime(pickup)
+        has_pickup = pickup is not None
+        key = (zone, group, low, high, reg, has_pickup)
+        res = self._corr_floor_cache.get(key)
+        if res is not None:
+            return res
+        prot, gmask, smask = reg
+        scoped_min = self.scoped_floor(zone, group, low, high, prot, smask) if self.scoped_floors else None
+        zf_raw = self.zone_floor(zone, low, high)
+        zone_min = None if (zf_raw is not None and prot) else zf_raw
+        loc_min = self.loc_floor(zone, group, low, high, prot)
+        if loc_min is not None:
+            zone_min = max(zone_min or 0, loc_min)
+        grp_raw = self.group_floor(group, low, high, prot, gmask, has_pickup)
+        grp_min = grp_raw
+        if scoped_min is not None:
+            grp_min = max(grp_min or 0, scoped_min)
+        if grp_min is not None and (zone_min is None or grp_min > zone_min):
+            minimum, rec_type = grp_min, "mandatory_group_floor"
+        else:
+            minimum, rec_type = zone_min, "mandatory_zone_floor"
+        if (
+            loc_min is not None
+            and (zf_raw or 0) < loc_min
+            and (grp_raw or 0) < loc_min
+        ):
+            if self.parity:
+                loc_corr = loc_min + max(0, self.parity_premiums.get(group, 0))
+                if loc_corr > minimum:
+                    minimum, rec_type = loc_corr, "mandatory_zone_floor"
+        res = (minimum, rec_type)
+        self._corr_floor_cache[key] = res
+        return res
+
+
 def get_mandatory_floor(
     zone: Any, group: Any, min_days: int, max_days: int, config: dict[str, Any], pickup_date: Any = None,
 ) -> tuple[float | None, str]:
+    fi = config.get("_floor_index")
+    if fi is not None:
+        return fi.mandatory_floor(
+            normalize_code(zone),
+            normalize_code(group),
+            min_days,
+            max_days,
+            parse_date_value(pickup_date) if pickup_date is not None else None,
+        )
     scoped_minimum = get_mandatory_scoped_floor(zone, group, min_days, max_days, config, pickup_date)
     zone_minimum = get_mandatory_zone_floor(zone, min_days, max_days, config)
     if zone_minimum is not None and date_is_rate_protected(parse_date_value(pickup_date), get_protected_rate_periods(config)):
@@ -1720,6 +2103,15 @@ def get_mandatory_floor(
 def get_mandatory_correction_floor(
     zone: Any, group: Any, min_days: int, max_days: int, config: dict[str, Any], pickup_date: Any = None,
 ) -> tuple[float | None, str]:
+    fi = config.get("_floor_index")
+    if fi is not None:
+        return fi.correction_floor(
+            normalize_code(zone),
+            normalize_code(group),
+            min_days,
+            max_days,
+            parse_date_value(pickup_date) if pickup_date is not None else None,
+        )
     minimum, recommendation_type = get_mandatory_floor(zone, group, min_days, max_days, config, pickup_date)
     location_minimum = get_location_type_floor(zone, group, min_days, max_days, config, pickup_date)
     # Reserve premium +1 for the new floor only; existing SZLO/holiday corrections are unchanged.
@@ -1749,71 +2141,123 @@ def enforce_mandatory_floors(
     ws: Any, config: dict[str, Any], duration_columns: dict[int, tuple[int, str, int, int]],
     dry_run: bool, existing_changes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    floors = get_mandatory_zone_floors(config)
-    group_floors = get_mandatory_group_floors(config)
-    location_floors = get_location_type_floors(config)
-    scoped_floors = get_mandatory_scoped_floors(config)
+    fi = config.get("_floor_index")
+    if fi is None:
+        fi = FloorIndex(config)
+    floors = fi.zone_floors
+    group_floors = fi.group_floors
+    location_floors = fi.location_floors
+    scoped_by_gz = fi.scoped_by_gz
     columns = config["columns"]
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    pickup_start_col = int(columns["pickup_start_date"])
+    pickup_end_col = int(columns["pickup_end_date"])
     bands_by_col = {col: (label, low, high) for col, label, low, high in duration_columns.values()}
+    duration_col_set = set(duration_columns)
     virtual_rates = {change["cell"]: change["new_rate"] for change in existing_changes}
     changes = []
     fixed_zones = set(config.get("fixed_import_zones", []))
+    zone_labels = config.get("zone_location_labels") or {}
+    cells = ws._cells
+    workbook = ws.parent
+    fill_id_cache: dict[str, int] = {}
+    has_wild_group = "*" in group_floors
+    loc_min_d = location_floors["minDays"] if location_floors else 0
+    loc_max_d = location_floors["maxDays"] if location_floors else 0
+    req_days_cache: dict[tuple[str, str, bool, bool, int], bool] = {}
+
     for row in range(int(config["data_start_row"]), ws.max_row + 1):
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
+        c_z = cells.get((row, zone_col))
+        zone = normalize_code(c_z._value if c_z is not None else None)
         if zone in fixed_zones:
             continue
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        pickup = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
-        scoped_bands = [rule for rule in scoped_floors if group in rule["groups"] and zone in rule["zones"]]
-        if scoped_bands and pickup is None:
+        c_g = cells.get((row, group_col))
+        group = normalize_code(c_g._value if c_g is not None else None)
+        c_p = cells.get((row, pickup_start_col))
+        pickup = parse_date_value(c_p._value if c_p is not None else None)
+        gz_scoped = scoped_by_gz.get((group, zone))
+        if gz_scoped and pickup is None:
             raise ValueError(f"Missing pickup date for mandatoryScopedFloorsPlnDay: row {row}.")
-        scoped_bands = [rule for rule in scoped_bands
-                        if rule["startDate"] <= pickup.isoformat() <= rule["endDate"]
-                        and (rule["overrideProtected"] or not date_is_rate_protected(pickup, get_protected_rate_periods(config)))]
-        has_location_floor = bool(location_floors and get_location_type_floor(
-            zone, group, location_floors["minDays"], location_floors["maxDays"], config) is not None)
-        if zone not in floors and group not in group_floors and "*" not in group_floors and not has_location_floor and not scoped_bands:
+        prot, _gmask, smask = fi.date_regime(pickup)
+        has_scoped = False
+        if gz_scoped:
+            for _lo, _hi, _r, didx, ovr in gz_scoped:
+                if (smask & (1 << didx)) and (ovr or not prot):
+                    has_scoped = True
+                    break
+        has_loc = bool(location_floors and fi.loc_floor(zone, group, loc_min_d, loc_max_d, False) is not None)
+        if zone not in floors and group not in group_floors and not has_wild_group and not has_loc and not has_scoped:
             continue
-        required_days = {day for band in floors.get(zone, []) + group_floors.get(group, []) + group_floors.get("*", []) + scoped_bands
-                         for day in range(band["minDays"], band["maxDays"] + 1)}
-        if has_location_floor:
-            required_days.update(range(location_floors["minDays"], location_floors["maxDays"] + 1))
-        missing_duration_days = sorted(required_days - set(duration_columns))
-        if missing_duration_days:
-            raise ValueError(f"Missing Excel duration columns for mandatory floor {group}/{zone}: {missing_duration_days}.")
+        req_key = (zone, group, has_loc, prot, smask if has_scoped else 0)
+        if req_key not in req_days_cache:
+            required_days: set[int] = set()
+            for band in floors.get(zone, ()):
+                required_days.update(range(band["minDays"], band["maxDays"] + 1))
+            for band in group_floors.get(group, ()):
+                required_days.update(range(band["minDays"], band["maxDays"] + 1))
+            if has_wild_group:
+                for band in group_floors["*"]:
+                    required_days.update(range(band["minDays"], band["maxDays"] + 1))
+            if has_scoped and gz_scoped:
+                for lo, hi, _r, didx, ovr in gz_scoped:
+                    if (smask & (1 << didx)) and (ovr or not prot):
+                        required_days.update(range(lo, hi + 1))
+            if has_loc:
+                required_days.update(range(loc_min_d, loc_max_d + 1))
+            missing_duration_days = sorted(required_days - duration_col_set)
+            if missing_duration_days:
+                raise ValueError(f"Missing Excel duration columns for mandatory floor {group}/{zone}: {missing_duration_days}.")
+            req_days_cache[req_key] = True
         if not group or pickup is None:
             raise ValueError(f"Missing group or pickup date for mandatory zone floor: row {row}.")
         for col, (label, low, high) in bands_by_col.items():
-            minimum, recommendation_type = get_mandatory_correction_floor(zone, group, low, high, config, pickup)
+            minimum, recommendation_type = fi.correction_floor(zone, group, low, high, pickup)
             if minimum is None:
                 continue
-            cell = ws.cell(row, col)
-            old_rate = parse_number(virtual_rates.get(cell.coordinate, cell.value))
+            cell = cells.get((row, col))
+            if cell is None:
+                cell = ws.cell(row, col)
+            raw_val = cell._value
+            coord = None
+            if virtual_rates:
+                coord = f"{_col_letter(col)}{row}"
+                old_rate = parse_number(virtual_rates.get(coord, raw_val))
+            else:
+                old_rate = (
+                    float(raw_val)
+                    if (type(raw_val) is int or (type(raw_val) is float and math.isfinite(raw_val)))
+                    else parse_number(raw_val)
+                )
             if old_rate is None:
                 raise ValueError(f"Invalid existing rate for mandatory zone floor: {zone}/{cell.coordinate}.")
             if old_rate >= minimum:
                 continue
-            if cell.coordinate in virtual_rates:
-                raise ValueError(f"Final recommendation below mandatory zone floor: {zone}/{cell.coordinate}.")
+            if coord is None:
+                coord = f"{_col_letter(col)}{row}"
+            if coord in virtual_rates:
+                raise ValueError(f"Final recommendation below mandatory zone floor: {zone}/{coord}.")
+            c_pe = cells.get((row, pickup_end_col))
+            pickup_end = parse_date_value(c_pe._value if c_pe is not None else None) or pickup
             change = {
                 "action": "increase", "recommendation_action": "increase",
                 "recommendation_type": recommendation_type, "target_rank": "",
                 "reason": ("Podniesienie stawki ponizej obowiazkowego minimum "
                            + ("klasy" if recommendation_type == "mandatory_group_floor" else "lokalizacji")
                            + "; bez celu rankingowego."),
-                "location": (config.get("zone_location_labels") or {}).get(zone, zone),
+                "location": zone_labels.get(zone, zone),
                 "zone": zone, "group": group, "pickup_date": pickup.isoformat(),
-                "pickup_end_date": (parse_date_value(ws.cell(row, int(columns["pickup_end_date"])).value) or pickup).isoformat(),
+                "pickup_end_date": pickup_end.isoformat(),
                 "duration_band": label, "duration_min_days": low, "duration_max_days": high,
-                "cell": cell.coordinate, "old_rate": old_rate, "new_rate": minimum,
+                "cell": coord, "old_rate": old_rate, "new_rate": minimum,
                 "delta": round(minimum - old_rate, 2), "minimum_rate_pln_day": minimum,
                 "minimum_reason": "Obowiazkowe minimum lokalizacji lub klasy w zatwierdzonym zakresie dat.",
                 "source_decision_count": 0,
             }
             changes.append(change)
             if not dry_run:
-                cell.value = int(minimum) if minimum.is_integer() else minimum
-                cell.fill = get_delta_fill(change, config)
+                _fast_set_cell_value(cell, int(minimum) if minimum.is_integer() else minimum)
+                _set_cell_fill_hex(cell, _get_delta_fill_hex(change, config), fill_id_cache, workbook)
                 cell.comment = build_rate_comment(change)
     return changes
 
@@ -2506,19 +2950,37 @@ def write_changed_positions_sheet(
     target_ws.column_dimensions[get_column_letter(comment_col)].width = 80
 
     target_ws["A1"] = "Legenda"
-    target_ws["A1"].font = Font(bold=True)
+    bold_font_id = workbook._fonts.add(Font(bold=True))
+    wrap_top_align_id = workbook._alignments.add(Alignment(wrap_text=True, vertical="top"))
+    fill_id_cache: dict[str, int] = {}
+
+    def get_fill_id(hex_color: str) -> int:
+        fid = fill_id_cache.get(hex_color)
+        if fid is None:
+            fid = workbook._fills.add(PatternFill(fill_type="solid", fgColor=hex_color))
+            fill_id_cache[hex_color] = fid
+        return fid
+
+    target_ws["A1"]._style = StyleArray()
+    target_ws["A1"]._style.fontId = bold_font_id
     for row, (color, label, description) in enumerate(legend_items, start=2):
-        target_ws.cell(row, 1).value = label
-        target_ws.cell(row, 1).fill = PatternFill(fill_type="solid", fgColor=color)
-        target_ws.cell(row, 1).font = Font(bold=True)
-        target_ws.cell(row, 2).value = description
-        target_ws.cell(row, 2).alignment = Alignment(wrap_text=True, vertical="top")
+        c1 = target_ws.cell(row, 1)
+        c1.value = label
+        c1._style = StyleArray()
+        c1._style.fillId = get_fill_id(color)
+        c1._style.fontId = bold_font_id
+        c2 = target_ws.cell(row, 2)
+        c2.value = description
+        c2._style = StyleArray()
+        c2._style.alignmentId = wrap_top_align_id
         line_count = sum(max(1, len(wrap(line, width=65))) for line in description.splitlines())
         target_ws.row_dimensions[row].height = min(409, 15 * line_count + 6)
 
     for row in range(1, header_row + 1):
         target_row = header_start_row + row - 1
-        target_ws.row_dimensions[target_row].height = source_ws.row_dimensions[row].height
+        src_rdim = source_ws.row_dimensions.get(row)
+        if src_rdim is not None and src_rdim.height is not None:
+            target_ws.row_dimensions[target_row].height = src_rdim.height
         for col in range(1, source_col_count + 1):
             copy_cell(source_ws.cell(row, col), target_ws.cell(target_row, col))
 
@@ -2526,31 +2988,74 @@ def write_changed_positions_sheet(
     data_start_row = target_header_row + 1
     target_ws.cell(target_header_row, comment_col).value = "Komentarz zmiany"
 
+    src_cells = source_ws._cells
+    dst_cells = target_ws._cells
+    src_rdims = source_ws.row_dimensions
+    dst_rdims = target_ws.row_dimensions
+    cell_new = _CELL_NEW
+    array_new = _ARRAY_NEW
+
     for index, grouped_changes in enumerate(changed_groups, start=data_start_row):
         change = grouped_changes[0]
-        source_row = source_ws[change["cell"]].row
-        target_ws.row_dimensions[index].height = source_ws.row_dimensions[source_row].height
-        recommendation_fill = get_recommendation_fill(change, config)
-        for col in range(1, source_col_count + 1):
-            copy_cell(source_ws.cell(source_row, col), target_ws.cell(index, col))
-            if recommendation_fill:
-                target_ws.cell(index, col).fill = copy(recommendation_fill)
+        source_row, changed_rate_col = coordinate_to_tuple(change["cell"])
+        src_rdim = src_rdims.get(source_row)
+        if src_rdim is not None and src_rdim.height is not None:
+            dst_rdims[index].height = src_rdim.height
+        rec_hex = _get_recommendation_fill_hex(change, config)
+        rec_fill_id = get_fill_id(rec_hex) if rec_hex else None
+        delta_fill_id = get_fill_id(_get_delta_fill_hex(get_strongest_delta_change(grouped_changes), config))
 
-        target_ws.cell(index, 1).value = ", ".join(change["group"] for change in grouped_changes)
-        target_ws.cell(index, 1).alignment = Alignment(wrap_text=True, vertical="top")
-        changed_rate_col = source_ws[change["cell"]].column
-        rate_cell = target_ws.cell(index, changed_rate_col)
-        rate_cell.value = get_grouped_rate_summary(grouped_changes)
-        rate_cell.fill = get_delta_fill(get_strongest_delta_change(grouped_changes), config)
-        rate_cell.alignment = Alignment(wrap_text=True, vertical="top")
+        for col in range(1, source_col_count + 1):
+            src = src_cells.get((source_row, col))
+            dst = cell_new(Cell)
+            dst.parent = target_ws
+            dst.row = index
+            dst.column = col
+            dst._comment = None
+            if src is not None:
+                src_hl = src._hyperlink if type(src) is Cell else getattr(src, "hyperlink", None)
+                dst._hyperlink = copy(src_hl) if src_hl else None
+            else:
+                dst._hyperlink = None
+            if src is not None and src.has_style:
+                st = array_new(StyleArray, "i", src._style)
+            else:
+                st = StyleArray()
+            if rec_fill_id is not None:
+                st.fillId = rec_fill_id
+            if col == 1:
+                _fast_set_cell_value(dst, ", ".join(item["group"] for item in grouped_changes))
+                st.alignmentId = wrap_top_align_id
+            elif col == changed_rate_col:
+                _fast_set_cell_value(dst, get_grouped_rate_summary(grouped_changes))
+                st.fillId = delta_fill_id
+                st.alignmentId = wrap_top_align_id
+            elif src is not None:
+                dst._value = src._value
+                dst.data_type = src.data_type
+            else:
+                dst._value = None
+                dst.data_type = "n"
+            dst._style = st
+            dst_cells[(index, col)] = dst
 
         explanation = build_change_explanation(grouped_changes)
-        comment_cell = target_ws.cell(index, comment_col)
-        comment_cell.value = explanation
+        comment_cell = cell_new(Cell)
+        comment_cell.parent = target_ws
+        comment_cell.row = index
+        comment_cell.column = comment_col
+        comment_cell._hyperlink = None
+        comment_cell._comment = None
+        _fast_set_cell_value(comment_cell, explanation)
         comment_cell.comment = Comment(explanation, "Codex")
-        comment_cell.alignment = Alignment(wrap_text=True, vertical="top")
-        if recommendation_fill:
-            comment_cell.fill = copy(recommendation_fill)
+        c_style = StyleArray()
+        c_style.alignmentId = wrap_top_align_id
+        if rec_fill_id is not None:
+            c_style.fillId = rec_fill_id
+        comment_cell._style = c_style
+        dst_cells[(index, comment_col)] = comment_cell
+
+    target_ws._current_row = target_ws.max_row
 
 
 def create_replaced_sheet(workbook: Any, sheet_name: str, index: int | None = None) -> Any:
@@ -2570,27 +3075,46 @@ def write_table_sheet(
     widths: dict[str, int] | None = None,
 ) -> Any:
     ws = create_replaced_sheet(workbook, sheet_name, index)
-    header_fill = PatternFill(fill_type="solid", fgColor="1F4E78")
-    header_font = Font(bold=True, color="FFFFFF")
+    header_style = StyleArray()
+    header_style.fillId = workbook._fills.add(PatternFill(fill_type="solid", fgColor="1F4E78"))
+    header_style.fontId = workbook._fonts.add(Font(bold=True, color="FFFFFF"))
+    wrap_top_align_id = workbook._alignments.add(Alignment(wrap_text=True, vertical="top"))
+    header_style.alignmentId = wrap_top_align_id
+    body_style = StyleArray()
+    body_style.alignmentId = wrap_top_align_id
     widths = widths or {}
+    ws_cells = ws._cells
+    cell_new = _CELL_NEW
+    array_new = _ARRAY_NEW
 
     for col, header in enumerate(headers, start=1):
-        cell = ws.cell(1, col)
-        cell.value = header
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(wrap_text=True, vertical="top")
-        letter = get_column_letter(col)
+        cell = cell_new(Cell)
+        cell.parent = ws
+        cell.row = 1
+        cell.column = col
+        cell._hyperlink = None
+        cell._comment = None
+        _fast_set_cell_value(cell, header)
+        cell._style = array_new(StyleArray, "i", header_style)
+        ws_cells[(1, col)] = cell
+        letter = _col_letter(col)
         ws.column_dimensions[letter].width = widths.get(header, min(max(len(header) + 4, 12), 36))
 
     for row_index, row_values in enumerate(rows, start=2):
         for col, value in enumerate(row_values, start=1):
-            cell = ws.cell(row_index, col)
-            cell.value = value
-            cell.alignment = Alignment(wrap_text=True, vertical="top")
+            cell = cell_new(Cell)
+            cell.parent = ws
+            cell.row = row_index
+            cell.column = col
+            cell._hyperlink = None
+            cell._comment = None
+            _fast_set_cell_value(cell, value)
+            cell._style = array_new(StyleArray, "i", body_style)
+            ws_cells[(row_index, col)] = cell
 
     if rows:
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:{_col_letter(len(headers))}{len(rows) + 1}"
+    ws._current_row = ws.max_row
     return ws
 
 
@@ -2681,14 +3205,18 @@ def write_recommendations_review_sheet(
         "Top3": 30,
     }
     ws = write_table_sheet(workbook, sheet_name, workbook.index(source_ws) + 2, headers, rows, widths)
+    status_fills = {
+        "Gotowe": workbook._fills.add(PatternFill(fill_type="solid", fgColor="C6EFCE")),
+        "Gotowe z uwaga": workbook._fills.add(PatternFill(fill_type="solid", fgColor="FCE4D6")),
+        "Sprawdz": workbook._fills.add(PatternFill(fill_type="solid", fgColor="FFC7CE")),
+    }
+    ws_cells = ws._cells
     for row in range(2, ws.max_row + 1):
-        status = ws.cell(row, 2).value
-        if status == "Gotowe":
-            ws.cell(row, 2).fill = PatternFill(fill_type="solid", fgColor="C6EFCE")
-        elif status == "Gotowe z uwaga":
-            ws.cell(row, 2).fill = PatternFill(fill_type="solid", fgColor="FCE4D6")
-        elif status == "Sprawdz":
-            ws.cell(row, 2).fill = PatternFill(fill_type="solid", fgColor="FFC7CE")
+        cell = ws_cells.get((row, 2))
+        if cell is not None:
+            fill_id = status_fills.get(cell._value)
+            if fill_id is not None:
+                cell._style.fillId = fill_id
 
 
 def format_provider_rate(provider: Any, rate: Any) -> str:
@@ -2728,6 +3256,9 @@ def build_validation_rows(
     skipped_targets: list[dict[str, Any]],
     dry_run: bool = False,
 ) -> list[list[Any]]:
+    fi = config.get("_floor_index")
+    if fi is None:
+        fi = FloorIndex(config)
     columns = config["columns"]
     data_start_row = int(config["data_start_row"])
     group_col = int(columns["group"])
@@ -2736,9 +3267,10 @@ def build_validation_rows(
     pickup_start_col = int(columns["pickup_start_date"])
     pickup_end_col = int(columns["pickup_end_date"])
     rate_cols = sorted({value[0] for value in duration_columns.values()})
-    excluded_groups = {normalize_code(item) for item in config.get("excluded_groups", [])}
+    col_letters = {col: _col_letter(col) for col in rate_cols}
+    excluded_groups = fi.excluded
     fixed_zones = set(config.get("fixed_import_zones", []))
-    approved_groups = resolve_apply_groups(config, None)
+    approved_groups = config.get("_location_type_allowed_groups") or resolve_apply_groups(config, None)
     unknown_groups: set[str] = set()
     bands_by_col = {col: (low, high) for col, _label, low, high in duration_columns.values()}
     virtual_rates = {change["cell"]: change["new_rate"] for change in changes
@@ -2746,7 +3278,7 @@ def build_validation_rows(
     mandatory_floor_violations: list[str] = []
     mandatory_group_floor_violations: list[str] = []
     location_type_floor_violations: list[str] = []
-    protected_periods = get_protected_rate_periods(config)
+    protected_periods = fi.protected_periods
     protected_changes = [
         f"{change.get('group')}/{change.get('zone')}/{change.get('pickup_date')}"
         for change in changes
@@ -2761,12 +3293,19 @@ def build_validation_rows(
     duplicates: list[str] = []
     seen_keys: set[tuple[str, str, date]] = set()
     duplicate_keys: set[tuple[str, str, date]] = set()
+    source_ranges = (config.get("pickup_date_expansion") or {}).get("mode") == "source_ranges"
+    cells = ws._cells
+    has_scoped = bool(fi.scoped_floors)
 
     for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, group_col).value)
-        zone = normalize_code(ws.cell(row, zone_col).value)
-        pickup_start = parse_date_value(ws.cell(row, pickup_start_col).value)
-        pickup_end = parse_date_value(ws.cell(row, pickup_end_col).value)
+        c_g = cells.get((row, group_col))
+        c_z = cells.get((row, zone_col))
+        c_ps = cells.get((row, pickup_start_col))
+        c_pe = cells.get((row, pickup_end_col))
+        group = normalize_code(c_g._value if c_g is not None else None)
+        zone = normalize_code(c_z._value if c_z is not None else None)
+        pickup_start = parse_date_value(c_ps._value if c_ps is not None else None)
+        pickup_end = parse_date_value(c_pe._value if c_pe is not None else None)
         if not group and not zone and pickup_start is None:
             continue
         data_rows += 1
@@ -2774,11 +3313,11 @@ def build_validation_rows(
             unknown_groups.add(group)
 
         if booking_end_col:
-            booking_end = parse_date_value(ws.cell(row, booking_end_col).value)
+            c_be = cells.get((row, booking_end_col))
+            booking_end = parse_date_value(c_be._value if c_be is not None else None)
             if booking_end != pickup_end:
                 booking_mismatch.append(f"row {row}: {group}/{zone}")
 
-        source_ranges = (config.get("pickup_date_expansion") or {}).get("mode") == "source_ranges"
         if (source_ranges and (pickup_start is None or pickup_end is None or pickup_start > pickup_end)
             or not source_ranges and pickup_start != pickup_end):
             pickup_mismatch.append(f"row {row}: {group}/{zone}")
@@ -2790,28 +3329,45 @@ def build_validation_rows(
                 duplicates.append(f"{group}/{zone}/{pickup_start.isoformat()}")
             seen_keys.add(key)
 
+        is_fixed = zone in fixed_zones
+        prot, gmask, smask = fi.date_regime(pickup_start) if not is_fixed else (False, 0, 0)
+        has_pickup = pickup_start is not None
+
         for col in rate_cols:
-            value = parse_number(ws.cell(row, col).value)
+            c_r = cells.get((row, col))
+            raw_v = c_r._value if c_r is not None else None
+            value = (
+                float(raw_v)
+                if (type(raw_v) is int or (type(raw_v) is float and math.isfinite(raw_v)))
+                else parse_number(raw_v)
+            )
             if value is None:
-                missing_rates.append(f"row {row} {get_column_letter(col)}")
-            if zone in fixed_zones:
+                missing_rates.append(f"row {row} {col_letters[col]}")
+            if is_fixed:
                 continue
-            minimum = get_mandatory_zone_floor(zone, *bands_by_col[col], config)
-            final_rate = parse_number(virtual_rates.get(ws.cell(row, col).coordinate, value))
-            if (minimum is not None and not date_is_rate_protected(pickup_start, protected_periods)
-                and (final_rate is None or final_rate < minimum)):
-                mandatory_floor_violations.append(f"row {row} {group}/{zone}/{get_column_letter(col)}")
-            group_minimum = get_mandatory_group_floor(group, *bands_by_col[col], config, pickup_start)
-            scoped_minimum = get_mandatory_scoped_floor(zone, group, *bands_by_col[col], config, pickup_start)
-            if scoped_minimum is not None:
-                group_minimum = max(group_minimum or 0, scoped_minimum)
+            low, high = bands_by_col[col]
+            if virtual_rates:
+                coord = f"{col_letters[col]}{row}"
+                final_rate = parse_number(virtual_rates.get(coord, value))
+            else:
+                final_rate = value
+            minimum = fi.zone_floor(zone, low, high)
+            if minimum is not None and not prot and (final_rate is None or final_rate < minimum):
+                mandatory_floor_violations.append(f"row {row} {group}/{zone}/{col_letters[col]}")
+            group_minimum = fi.group_floor(group, low, high, prot, gmask, has_pickup)
+            if has_scoped:
+                if not has_pickup:
+                    raise ValueError("mandatoryScopedFloorsPlnDay requires a valid pickup date.")
+                scoped_minimum = fi.scoped_floor(zone, group, low, high, prot, smask)
+                if scoped_minimum is not None:
+                    group_minimum = max(group_minimum or 0, scoped_minimum)
             if group_minimum is not None and (final_rate is None or final_rate < group_minimum):
-                mandatory_group_floor_violations.append(f"row {row} {group}/{zone}/{get_column_letter(col)}")
-            location_minimum = get_location_type_floor(zone, group, *bands_by_col[col], config, pickup_start)
+                mandatory_group_floor_violations.append(f"row {row} {group}/{zone}/{col_letters[col]}")
+            location_minimum = fi.loc_floor(zone, group, low, high, prot)
             if location_minimum is not None:
-                correction_minimum, _ = get_mandatory_correction_floor(zone, group, *bands_by_col[col], config, pickup_start)
+                correction_minimum, _ = fi.correction_floor(zone, group, low, high, pickup_start)
                 if final_rate is None or final_rate < correction_minimum:
-                    location_type_floor_violations.append(f"row {row} {group}/{zone}/{get_column_letter(col)}")
+                    location_type_floor_violations.append(f"row {row} {group}/{zone}/{col_letters[col]}")
 
     excluded_changed = [
         f"{change.get('group')}/{change.get('zone')}/{change.get('pickup_date')}"
@@ -2912,14 +3468,18 @@ def write_validation_sheet(
     headers = ["Kontrola", "Status", "Liczba problemow", "Szczegoly"]
     widths = {"Kontrola": 48, "Status": 14, "Liczba problemow": 18, "Szczegoly": 90}
     ws = write_table_sheet(workbook, sheet_name, workbook.index(source_ws) + 3, headers, rows, widths)
+    status_fills = {
+        "OK": workbook._fills.add(PatternFill(fill_type="solid", fgColor="C6EFCE")),
+        "WARNING": workbook._fills.add(PatternFill(fill_type="solid", fgColor="FCE4D6")),
+        "FAIL": workbook._fills.add(PatternFill(fill_type="solid", fgColor="FFC7CE")),
+    }
+    ws_cells = ws._cells
     for row in range(2, ws.max_row + 1):
-        status_cell = ws.cell(row, 2)
-        if status_cell.value == "OK":
-            status_cell.fill = PatternFill(fill_type="solid", fgColor="C6EFCE")
-        elif status_cell.value == "WARNING":
-            status_cell.fill = PatternFill(fill_type="solid", fgColor="FCE4D6")
-        elif status_cell.value == "FAIL":
-            status_cell.fill = PatternFill(fill_type="solid", fgColor="FFC7CE")
+        status_cell = ws_cells.get((row, 2))
+        if status_cell is not None:
+            fill_id = status_fills.get(status_cell._value)
+            if fill_id is not None:
+                status_cell._style.fillId = fill_id
 
 
 def average(values: list[float]) -> float | None:
@@ -3338,21 +3898,30 @@ def build_parity_minimum_rates(ws: Any, targets: dict, config: dict[str, Any],
     parity = get_group_price_parity(config)
     groups = (set(parity[0]) | set(parity[1])) & allowed_groups if parity else set()
     columns = config["columns"]
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    pickup_col = int(columns["pickup_start_date"])
     periods = get_protected_rate_periods(config)
+    cells = ws._cells
     minima: dict[tuple[str, date, int], float] = {}
     for row in range(int(config["data_start_row"]), ws.max_row + 1):
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        pickup = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
-        if group not in groups or date_is_rate_protected(pickup, periods):
+        group = normalize_code(_cell_value(cells, row, group_col))
+        if group not in groups:
             continue
-        for original in targets.get(zone, {}).get(pickup, []):
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        zone_targets = targets.get(zone)
+        if not zone_targets:
+            continue
+        pickup = parse_date_value(_cell_value(cells, row, pickup_col))
+        if date_is_rate_protected(pickup, periods):
+            continue
+        for original in zone_targets.get(pickup, ()):
             target = target_for_group(original, group)
             priority = priority_top1_applies(target, group, config)
             if (target.get("priority_rule_id") and not priority) or (group_is_excluded(group, config) and not priority):
                 continue
             key = (zone, pickup, int(target["rate_col"]))
-            rate = parse_number(ws.cell(row, key[2]).value)
+            rate = parse_number(_cell_value(cells, row, key[2]))
             base = None if rate is None else rate - get_group_rate_adjustment(group, config)
             _, _, minimum, _ = calculate_target_base_rate({**target, "group": group}, base, config)
             minima[key] = max(minima.get(key, 0), minimum)
@@ -3389,6 +3958,9 @@ def find_evidence_blocked_targets(
     direct_groups_by_cell: dict[tuple[str, date, int], dict[str, str]] = defaultdict(dict)
     rows_by_target: dict[tuple[str, date, int], dict[str, int]] = defaultdict(dict)
     columns = config["columns"]
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    pickup_col = int(columns["pickup_start_date"])
     data_start_row = int(config["data_start_row"])
     min_change = float(config.get("min_excel_change_pln_day", 0.01))
     parity = get_group_price_parity(config)
@@ -3397,14 +3969,20 @@ def find_evidence_blocked_targets(
     premium_adjustments = {group: adjustment for group, adjustment in premium_adjustments.items()
                            if group_is_allowed(group, allowed_groups)}
     parity_groups = set(base_groups) | set(premium_adjustments)
+    cells = ws._cells
 
     for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        pickup_date = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
-        if not zone or pickup_date is None:
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        if not zone:
             continue
-        for key, original_target in evidence_targets_by_zone_date.get((zone, pickup_date), []):
+        pickup_date = parse_date_value(_cell_value(cells, row, pickup_col))
+        if pickup_date is None:
+            continue
+        zd_targets = evidence_targets_by_zone_date.get((zone, pickup_date))
+        if not zd_targets:
+            continue
+        group = normalize_code(_cell_value(cells, row, group_col))
+        for key, original_target in zd_targets:
             rows_by_target[key][group] = row
             if not group_is_allowed(group, allowed_groups):
                 continue
@@ -3415,8 +3993,8 @@ def find_evidence_blocked_targets(
                 continue
 
             rate_col = key[2]
-            cell = ws.cell(row, rate_col)
-            old_rate = parse_number(cell.value)
+            coord = f"{_col_letter(rate_col)}{row}"
+            old_rate = parse_number(_cell_value(cells, row, rate_col))
             family_minimum = parity_minimum_rates.get(key, 0) if group in parity_groups else 0
             cap_info = city_top1_airport_caps.get(key)
             cap_ignored = (*key, group) in ignored_cap_cells
@@ -3426,18 +4004,19 @@ def find_evidence_blocked_targets(
             proposed_rate = rate_details["new_rate"]
             if old_rate is not None and abs(proposed_rate - old_rate) < min_change:
                 proposed_rate = old_rate
-            proposed_rates[cell.coordinate] = proposed_rate
-            direct_groups_by_cell[key][cell.coordinate] = group
+            proposed_rates[coord] = proposed_rate
+            direct_groups_by_cell[key][coord] = group
 
     final_rates = dict(proposed_rates)
     for key, rows in rows_by_target.items():
         base_rate = None
+        col_let = _col_letter(key[2])
         for group in base_groups:
             row = rows.get(group)
             if row is None:
                 continue
-            cell = ws.cell(row, key[2])
-            base_rate = parse_number(final_rates.get(cell.coordinate, cell.value))
+            coord = f"{col_let}{row}"
+            base_rate = parse_number(final_rates.get(coord, _cell_value(cells, row, key[2])))
             if base_rate is not None:
                 break
         if base_rate is None:
@@ -3449,20 +4028,21 @@ def find_evidence_blocked_targets(
             row = rows.get(group)
             if row is None:
                 continue
-            cell = ws.cell(row, key[2])
-            old_rate = parse_number(final_rates.get(cell.coordinate, cell.value))
+            coord = f"{col_let}{row}"
+            old_rate = parse_number(final_rates.get(coord, _cell_value(cells, row, key[2])))
             if old_rate is None or abs(parity_rate - old_rate) >= min_change:
-                final_rates[cell.coordinate] = parity_rate
+                final_rates[coord] = parity_rate
 
     blocked: dict[tuple[str, date, int], str] = {}
     for key, original_target in evidence_targets.items():
         disputed = any(item.get("unconfirmed_cheaper_api_competitor") is True
                        for item in original_target.get("constraint_items", []))
         if disputed:
+            col_let = _col_letter(key[2])
             for row in rows_by_target[key].values():
-                cell = ws.cell(row, key[2])
-                old_rate = money_to_grosze(cell.value)
-                new_rate = money_to_grosze(final_rates.get(cell.coordinate))
+                coord = f"{col_let}{row}"
+                old_rate = money_to_grosze(_cell_value(cells, row, key[2]))
+                new_rate = money_to_grosze(final_rates.get(coord))
                 if old_rate is not None and new_rate is not None and new_rate - old_rate >= LARGE_CHANGE_PLN_DAY * 100:
                     blocked[key] = (
                         f"{key[0]}/{key[1]} {original_target['duration_band']}: "
@@ -3530,11 +4110,12 @@ def build_city_top1_airport_rate_caps(
     group_col = int(columns["group"])
     zone_col = int(columns["zone"])
     pickup_col = int(columns["pickup_start_date"])
+    cells = ws._cells
     rows_by_zone_date: dict[tuple[str, date], dict[str, int]] = defaultdict(dict)
     for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, group_col).value)
-        zone = normalize_code(ws.cell(row, zone_col).value)
-        pickup_date = parse_date_value(ws.cell(row, pickup_col).value)
+        group = normalize_code(_cell_value(cells, row, group_col))
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        pickup_date = parse_date_value(_cell_value(cells, row, pickup_col))
         if group and zone and pickup_date is not None:
             rows_by_zone_date[(zone, pickup_date)][group] = row
 
@@ -3595,7 +4176,7 @@ def build_city_top1_airport_rate_caps(
                         )
                         if reference_group is not None:
                             reference_adjustment = get_group_rate_adjustment(reference_group, config)
-                            current_rate = parse_number(ws.cell(airport_rows[reference_group], rate_col).value)
+                            current_rate = parse_number(_cell_value(cells, airport_rows[reference_group], rate_col))
                             current_base = None if current_rate is None else current_rate - reference_adjustment
                             projected_base, _, _, _ = calculate_target_base_rate({**airport_target, "group": reference_group}, current_base, config)
                             family_minimum = max((get_minimum_rate(
@@ -3609,7 +4190,7 @@ def build_city_top1_airport_rate_caps(
                     else:
                         for group in candidate_groups:
                             row = airport_rows.get(group)
-                            rate = parse_number(ws.cell(row, rate_col).value) if row is not None else None
+                            rate = parse_number(_cell_value(cells, row, rate_col)) if row is not None else None
                             if rate is not None:
                                 minimum, _ = get_mandatory_correction_floor(
                                     airport_zone, group, city_target["duration_min_days"],
@@ -3637,7 +4218,7 @@ def build_city_top1_airport_rate_caps(
                         city_rows = rows_by_zone_date.get((normalized_city_zone, target_date), {})
                         reference_group = next((group for group in (parity[0] if parity else sorted(allowed_groups))
                                                 if group in city_rows and group_is_allowed(group, allowed_groups)), None)
-                        baseline = (parse_number(ws.cell(city_rows[reference_group], rate_col).value)
+                        baseline = (parse_number(_cell_value(cells, city_rows[reference_group], rate_col))
                                     if reference_group is not None else None)
                         if baseline is not None:
                             baseline_base_rates[cap_key] = baseline - get_group_rate_adjustment(reference_group, config)
@@ -3679,20 +4260,29 @@ def find_city_top1_airport_cap_violations(
     caps_by_zone_date: dict[tuple[str, date], list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     for (zone, pickup_date, rate_col), cap_info in caps.items():
         caps_by_zone_date[(zone, pickup_date)].append((rate_col, cap_info))
+    cells = ws._cells
     violations: list[str] = []
     for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, group_col).value)
-        zone = normalize_code(ws.cell(row, zone_col).value)
-        pickup_date = parse_date_value(ws.cell(row, pickup_col).value)
-        if not group_is_allowed(group, allowed_groups) or not zone or pickup_date is None or group_is_excluded(group, config):
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        if not zone:
             continue
-        for rate_col, cap_info in caps_by_zone_date.get((zone, pickup_date), []):
+        pickup_date = parse_date_value(_cell_value(cells, row, pickup_col))
+        if pickup_date is None:
+            continue
+        zd_caps = caps_by_zone_date.get((zone, pickup_date))
+        if not zd_caps:
+            continue
+        group = normalize_code(_cell_value(cells, row, group_col))
+        if not group_is_allowed(group, allowed_groups) or group_is_excluded(group, config):
+            continue
+        for rate_col, cap_info in zd_caps:
             if ignored_cap_cells and (zone, pickup_date, rate_col, group) in ignored_cap_cells:
                 continue
-            rate = parse_number(ws.cell(row, rate_col).value)
+            rate = parse_number(_cell_value(cells, row, rate_col))
             maximum_rate = get_applied_city_cap(cap_info) + get_group_rate_adjustment(group, config)
             if rate is not None and rate > maximum_rate + 0.001:
-                coordinate = ws.cell(row, rate_col).coordinate
+                col_let = _col_letter(rate_col)
+                coordinate = f"{col_let}{row}"
                 if preserved_rates and preserved_rates.get(coordinate) == rate:
                     if preserved_details is not None:
                         preserved_details.append({
@@ -3702,13 +4292,13 @@ def find_city_top1_airport_cap_violations(
                         })
                     continue
                 violations.append(
-                    f"{group}/{zone}/{pickup_date.isoformat()} {get_column_letter(rate_col)}: "
+                    f"{group}/{zone}/{pickup_date.isoformat()} {col_let}: "
                     f"{format_rate_for_comment(rate)} > {format_rate_for_comment(maximum_rate)}"
                 )
                 if details is not None:
                     details.append({
                         "group": group, "zone": zone, "pickupDate": pickup_date.isoformat(),
-                        "column": get_column_letter(rate_col), "cell": ws.cell(row, rate_col).coordinate,
+                        "column": col_let, "cell": coordinate,
                         "rate": rate, "limit": maximum_rate,
                         "location": (config.get("zone_location_labels") or {}).get(zone, zone),
                         "airportZone": cap_info.get("airport_zone"),
@@ -3753,16 +4343,20 @@ def write_row_snapshot(ws: Any, row: int, snapshot: dict[str, Any]) -> None:
 
 def seed_missing_zones(ws: Any, config: dict[str, Any]) -> dict[str, Any]:
     """Seed an absent zone once; never overwrite an existing zone or mirror its rates."""
+    zone_seeds = config.get("zone_seeds") or {}
+    if not zone_seeds:
+        return {"seeded_row_count": 0, "seeded_zones": {}, "unavailable_sources": {}}
     zone_col = int(config["columns"]["zone"])
     last_source_row = ws.max_row
     max_col = ws.max_column
+    cells = ws._cells
     rows_by_zone: dict[str, list[int]] = defaultdict(list)
     for row in range(int(config["data_start_row"]), last_source_row + 1):
-        rows_by_zone[normalize_code(ws.cell(row, zone_col).value)].append(row)
+        rows_by_zone[normalize_code(_cell_value(cells, row, zone_col))].append(row)
     pending: list[tuple[str, dict[str, Any]]] = []
     seeded_zones: dict[str, str] = {}
     unavailable_sources: dict[str, str] = {}
-    for target, source in (config.get("zone_seeds") or {}).items():
+    for target, source in zone_seeds.items():
         if target in rows_by_zone:
             continue
         if not rows_by_zone.get(source):
@@ -3779,30 +4373,36 @@ def seed_missing_zones(ws: Any, config: dict[str, Any]) -> dict[str, Any]:
 
 def remove_omitted_group_zone_rows(ws: Any, config: dict[str, Any]) -> dict[str, Any]:
     omitted = get_omitted_group_zones(config)
+    if not omitted:
+        return {"removed_row_count": 0}
     group_col, zone_col = int(config["columns"]["group"]), int(config["columns"]["zone"])
+    data_start = int(config["data_start_row"])
+    cells = ws._cells
     removed = [
-        row for row in range(int(config["data_start_row"]), ws.max_row + 1)
-        if (normalize_code(ws.cell(row, group_col).value),
-            normalize_code(ws.cell(row, zone_col).value)) in omitted
+        row for row in range(data_start, ws.max_row + 1)
+        if (normalize_code(_cell_value(cells, row, group_col)),
+            normalize_code(_cell_value(cells, row, zone_col))) in omitted
     ]
     if not removed:
         return {"removed_row_count": 0}
+    first_removed = removed[0]
     removed_set = set(removed)
+    new_cells: dict[tuple[int, int], Any] = {}
+    for (r, c), cell in cells.items():
+        if r < first_removed:
+            new_cells[(r, c)] = cell
+        elif r not in removed_set:
+            target = r - bisect_left(removed, r)
+            cell.row = target
+            new_cells[(target, c)] = cell
+    ws._cells = new_cells
+    ws._current_row = ws.max_row
     dimensions = {
         row: copy(dimension) for row, dimension in ws.row_dimensions.items()
-        if row >= removed[0] and row not in removed_set
+        if row >= first_removed and row not in removed_set
     }
-    blocks: list[list[int]] = []
-    for row in removed:
-        if blocks and row == blocks[-1][0] + blocks[-1][1]:
-            blocks[-1][1] += 1
-        else:
-            blocks.append([row, 1])
-    for start, count in reversed(blocks):
-        ws.delete_rows(start, count)
-    # openpyxl moves cells on deletion, but not the associated row dimensions.
     for row in list(ws.row_dimensions):
-        if row >= removed[0]:
+        if row >= first_removed:
             del ws.row_dimensions[row]
     for row, dimension in dimensions.items():
         target = row - bisect_left(removed, row)
@@ -3821,7 +4421,7 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
         recommendation_dates = {day for day in recommendation_dates if day >= cutoff}
     boundaries = set(recommendation_dates)
     boundaries.update(day + timedelta(days=1) for day in recommendation_dates if day < date.max)
-    periods = get_protected_rate_periods(config)
+    periods = list(get_protected_rate_periods(config))
     periods += [(parse_date_value(band["start_date"]), parse_date_value(band["end_date"]))
                 for bands in get_mandatory_group_floors(config).values() for band in bands if band.get("start_date")]
     periods += [(parse_date_value(rule["startDate"]), parse_date_value(rule["endDate"]))
@@ -3832,19 +4432,26 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
             boundaries.add(end + timedelta(days=1))
     ordered_boundaries = sorted(boundaries)
     columns = config["columns"]
-    start_col, end_col = int(columns["pickup_start_date"]), int(columns["pickup_end_date"])
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    start_col = int(columns["pickup_start_date"])
+    end_col = int(columns["pickup_end_date"])
     booking_start_col = int(columns.get("booking_start_date") or 0)
     data_start = int(config["data_start_row"])
-    max_col = ws.max_column
-    output = []
-    pairs = set()
+    max_row = ws.max_row
+    cells = ws._cells
+    br = bisect_right
+
+    # Pre-validate and plan every row before mutating Sheet1 so errors leave Sheet1 untouched.
+    planned_rows: list[tuple[int, list[date], list[date]]] = []
+    pairs: set[tuple[str, str]] = set()
     source_count = 0
     expired_count = 0
-    for row in range(data_start, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        start = parse_date_value(ws.cell(row, start_col).value)
-        end = parse_date_value(ws.cell(row, end_col).value)
+    for row in range(data_start, max_row + 1):
+        group = normalize_code(_cell_value(cells, row, group_col))
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        start = parse_date_value(_cell_value(cells, row, start_col))
+        end = parse_date_value(_cell_value(cells, row, end_col))
         if not group and not zone and start is None:
             continue
         if not group or not zone or start is None or end is None or start > end:
@@ -3854,39 +4461,135 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
             if end < cutoff:
                 expired_count += 1
                 continue
-            start = max(start, cutoff)
-        snapshot = snapshot_row(ws, row, max_col)
+            if start < cutoff:
+                start = cutoff
         pairs.add((group, zone))
         cuts = ([] if zone in fixed_zones else
-                ordered_boundaries[bisect_right(ordered_boundaries, start):bisect_right(ordered_boundaries, end)])
+                ordered_boundaries[br(ordered_boundaries, start):br(ordered_boundaries, end)])
         starts = [start, *cuts]
         ends = [day - timedelta(days=1) for day in cuts] + [end]
-        output.extend((snapshot, low, high) for low, high in zip(starts, ends))
-    if not output:
+        planned_rows.append((row, starts, ends))
+
+    if not planned_rows:
         raise ValueError("No valid source pickup ranges; Sheet1 was not modified.")
-    if ws.max_row >= data_start:
-        ws.delete_rows(data_start, ws.max_row - data_start + 1)
-    for row, (snapshot, start, end) in enumerate(output, data_start):
-        write_row_snapshot(ws, row, snapshot)
-        for column, day in ((start_col, start), (end_col, end)):
-            template = snapshot["cells"][column - 1]["value"]
-            ws.cell(row, column).value = format_pickup_date_like_template(day, template)
+
+    # Index existing cells by row once; keep header rows (< data_start) untouched.
+    rows_cells: dict[int, list[Any]] = defaultdict(list)
+    new_cells: dict[tuple[int, int], Any] = {}
+    for (r, c), cell in cells.items():
+        if r < data_start:
+            new_cells[(r, c)] = cell
+        else:
+            rows_cells[r].append(cell)
+
+    row_dims = ws.row_dimensions
+    orig_rdims: dict[int, tuple[Any, bool, int]] = {}
+    for r in list(row_dims):
+        if r >= data_start:
+            rd = row_dims[r]
+            if rd.height is not None or rd.hidden or rd.outlineLevel:
+                orig_rdims[r] = (rd.height, bool(rd.hidden), int(rd.outlineLevel or 0))
+            del row_dims[r]
+
+    out_row = data_start
+    out_count = 0
+    min_start = date.max
+    max_end = date.min
+    preserved_out_of_range = 0
+    cell_new = _CELL_NEW
+    array_new = _ARRAY_NEW
+
+    for src_row, starts, ends in planned_rows:
+        rc = rows_cells.get(src_row, ())
+        c_st = cells.get((src_row, start_col))
+        c_en = cells.get((src_row, end_col))
+        start_tmpl = c_st._value if c_st is not None else None
+        end_tmpl = c_en._value if c_en is not None else None
+        booking_shifted_val = None
         if booking_start_col and cutoff is not None:
             # A past booking start moves to the export day; a future one stays as the baseline has it.
-            template = snapshot["cells"][booking_start_col - 1]["value"]
-            booking_start = parse_date_value(template)
+            c_bs = cells.get((src_row, booking_start_col))
+            booking_tmpl = c_bs._value if c_bs is not None else None
+            booking_start = parse_date_value(booking_tmpl)
             if booking_start is not None and booking_start < cutoff:
-                ws.cell(row, booking_start_col).value = format_pickup_date_like_template(cutoff, template)
+                booking_shifted_val = format_pickup_date_like_template(cutoff, booking_tmpl)
+        rdim_info = orig_rdims.get(src_row)
+
+        for seg_idx, (low, high) in enumerate(zip(starts, ends)):
+            if low < min_start:
+                min_start = low
+            if high > max_end:
+                max_end = high
+            if low != high or low not in recommendation_dates:
+                preserved_out_of_range += 1
+
+            if seg_idx == 0:
+                for cell in rc:
+                    cell.row = out_row
+                    if type(cell) is Cell and cell._comment is not None:
+                        cell.comment = None
+                    new_cells[(out_row, cell.column)] = cell
+            else:
+                for src_cell in rc:
+                    nc = cell_new(Cell)
+                    nc.parent = ws
+                    nc.row = out_row
+                    nc.column = src_cell.column
+                    nc._value = src_cell._value
+                    nc.data_type = src_cell.data_type
+                    nc._comment = None
+                    nc._style = array_new(StyleArray, "i", src_cell._style) if src_cell.has_style else None
+                    src_hl = src_cell._hyperlink if type(src_cell) is Cell else getattr(src_cell, "hyperlink", None)
+                    nc._hyperlink = copy(src_hl) if src_hl else None
+                    new_cells[(out_row, src_cell.column)] = nc
+
+            new_start_val = format_pickup_date_like_template(low, start_tmpl)
+            c_s = new_cells.get((out_row, start_col))
+            if c_s is None:
+                c_s = Cell(ws, row=out_row, column=start_col)
+                new_cells[(out_row, start_col)] = c_s
+                c_s.value = new_start_val
+            elif c_s._value != new_start_val or type(c_s._value) is not type(new_start_val):
+                _fast_set_cell_value(c_s, new_start_val)
+
+            new_end_val = format_pickup_date_like_template(high, end_tmpl)
+            c_e = new_cells.get((out_row, end_col))
+            if c_e is None:
+                c_e = Cell(ws, row=out_row, column=end_col)
+                new_cells[(out_row, end_col)] = c_e
+                c_e.value = new_end_val
+            elif c_e._value != new_end_val or type(c_e._value) is not type(new_end_val):
+                _fast_set_cell_value(c_e, new_end_val)
+
+            if booking_shifted_val is not None:
+                c_b = new_cells.get((out_row, booking_start_col))
+                if c_b is None:
+                    c_b = Cell(ws, row=out_row, column=booking_start_col)
+                    new_cells[(out_row, booking_start_col)] = c_b
+                    c_b.value = booking_shifted_val
+                elif c_b._value != booking_shifted_val or type(c_b._value) is not type(booking_shifted_val):
+                    _fast_set_cell_value(c_b, booking_shifted_val)
+
+            if rdim_info is not None:
+                rd = row_dims[out_row]
+                rd.height = rdim_info[0]
+                rd.hidden = rdim_info[1]
+                rd.outlineLevel = rdim_info[2]
+            out_row += 1
+            out_count += 1
+
+    ws._cells = new_cells
+    ws._current_row = ws.max_row
     if ws.auto_filter.ref:
         ws.auto_filter.ref = re.sub(r"\d+$", str(ws.max_row), ws.auto_filter.ref)
     return {
         "enabled": True, "mode": "source_ranges",
         "pickup_cutoff_date": cutoff.isoformat() if cutoff is not None else None,
-        "start_date": min(start for _, start, _ in output).isoformat(),
-        "end_date": max(end for _, _, end in output).isoformat(),
-        "source_row_count": source_count, "expanded_row_count": len(output), "output_row_count": len(output),
-        "split_row_count": len(output) - source_count + expired_count,
-        "preserved_out_of_range_row_count": sum(start != end or start not in recommendation_dates for _, start, end in output),
+        "start_date": min_start.isoformat(),
+        "end_date": max_end.isoformat(),
+        "source_row_count": source_count, "expanded_row_count": out_count, "output_row_count": out_count,
+        "split_row_count": out_count - source_count + expired_count,
+        "preserved_out_of_range_row_count": preserved_out_of_range,
         "dropped_before_start_row_count": expired_count, "dropped_after_end_row_count": 0, "appended_horizon_row_count": 0,
         "source_groups": sorted({group for group, _ in pairs}),
         "expanded_groups": sorted({group for group, _ in pairs}),
@@ -3906,21 +4609,28 @@ def mirror_baseline_group_rates(
     if not sources:
         return summary
     columns = config["columns"]
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    start_col = int(columns["pickup_start_date"])
+    end_col = int(columns["pickup_end_date"])
     fixed_zones = set(config.get("fixed_import_zones", []))
     protected_periods = get_protected_rate_periods(config)
     rate_cols = sorted({value[0] for value in duration_columns.values()})
+    source_groups = set(sources.values())
+    tracked_groups = set(sources) | source_groups
+    cells = ws._cells
     source_rows: dict[tuple[str, str, date, date], int] = {}
     target_rows: list[tuple[int, str, tuple[str, str, date, date]]] = []
     for row in range(int(config["data_start_row"]), ws.max_row + 1):
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        if group not in sources and group not in sources.values():
+        group = normalize_code(_cell_value(cells, row, group_col))
+        if group not in tracked_groups:
             continue
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        start = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
-        end = parse_date_value(ws.cell(row, int(columns["pickup_end_date"])).value) or start
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        start = parse_date_value(_cell_value(cells, row, start_col))
+        end = parse_date_value(_cell_value(cells, row, end_col)) or start
         if start is None:
             continue
-        if group in sources.values():
+        if group in source_groups:
             source_rows[(group, zone, start, end)] = row
         if (group in sources and zone not in fixed_zones
                 and not any(start <= last and first <= end for first, last in protected_periods)):
@@ -3931,9 +4641,14 @@ def mirror_baseline_group_rates(
             summary["unmatched_rows"].append(f"{group}/{key[1]}/{key[2].isoformat()}")
             continue
         for col in rate_cols:
-            rate = ws.cell(source_row, col).value
-            if ws.cell(row, col).value != rate:
-                ws.cell(row, col).value = rate
+            rate = _cell_value(cells, source_row, col)
+            dst = cells.get((row, col))
+            dst_val = dst._value if dst is not None else None
+            if dst_val != rate:
+                if dst is None:
+                    ws.cell(row, col).value = rate
+                else:
+                    _fast_set_cell_value(dst, rate)
                 summary["mirrored_cell_count"] += 1
     return summary
 
@@ -4205,16 +4920,19 @@ def compact_pickup_ranges(ws: Any, config: dict[str, Any]) -> dict[str, int]:
     data_start = int(config["data_start_row"])
     last_row, max_col = ws.max_row, ws.max_column
     date_columns = {start_col, end_col, booking_col}
+    non_date_cols = [col for col in range(1, max_col + 1) if col not in date_columns]
+    cells = ws._cells
     runs: dict[tuple[Any, ...], list[list[Any]]] = defaultdict(list)
     for row in range(data_start, last_row + 1):
-        values = [ws.cell(row, col).value for col in range(1, max_col + 1)]
-        start, end = parse_date_value(values[start_col - 1]), parse_date_value(values[end_col - 1])
+        start_val = _cell_value(cells, row, start_col)
+        end_val = _cell_value(cells, row, end_col)
+        start, end = parse_date_value(start_val), parse_date_value(end_val)
         if start is None or end is None or start > end:
             runs[("row", row)].append([row, start, end, False])
             continue
-        booking = values[booking_col - 1] if booking_col else None
+        booking = _cell_value(cells, row, booking_col) if booking_col else None
         moves_booking = bool(booking_col) and parse_date_value(booking) == end
-        key = (tuple(value for col, value in enumerate(values, 1) if col not in date_columns),
+        key = (tuple(_cell_value(cells, row, col) for col in non_date_cols),
                moves_booking, None if moves_booking else booking)
         runs[key].append([row, start, end, moves_booking])
     merged: list[list[Any]] = []
@@ -4231,25 +4949,66 @@ def compact_pickup_ranges(ws: Any, config: dict[str, Any]) -> dict[str, int]:
     if len(merged) == source_count:
         return {"source_row_count": source_count, "output_row_count": source_count}
     merged.sort(key=lambda entry: entry[0])
-    snapshots = [(snapshot_row(ws, row, max_col), start, end, moves_booking)
-                 for row, start, end, moves_booking in merged]
-    ws.delete_rows(data_start, source_count)
-    for row in [row for row in ws.row_dimensions if row >= data_start]:
-        del ws.row_dimensions[row]
-    for row, (snapshot, start, end, moves_booking) in enumerate(snapshots, data_start):
-        write_row_snapshot(ws, row, snapshot)
+
+    # Index existing cells by row once; keep header rows (< data_start) untouched.
+    rows_cells: dict[int, list[Any]] = defaultdict(list)
+    new_cells: dict[tuple[int, int], Any] = {}
+    for (r, c), cell in cells.items():
+        if r < data_start:
+            new_cells[(r, c)] = cell
+        else:
+            rows_cells[r].append(cell)
+
+    row_dims = ws.row_dimensions
+    orig_rdims: dict[int, tuple[Any, bool, int]] = {}
+    for r in list(row_dims):
+        if r >= data_start:
+            rd = row_dims[r]
+            if rd.height is not None or rd.hidden or rd.outlineLevel:
+                orig_rdims[r] = (rd.height, bool(rd.hidden), int(rd.outlineLevel or 0))
+            del row_dims[r]
+
+    for out_row, (src_row, start, end, moves_booking) in enumerate(merged, data_start):
+        rc = rows_cells.get(src_row, ())
+        for cell in rc:
+            cell.row = out_row
+            new_cells[(out_row, cell.column)] = cell
+        rdim_info = orig_rdims.get(src_row)
+        if rdim_info is not None:
+            rd = row_dims[out_row]
+            rd.height = rdim_info[0]
+            rd.hidden = rdim_info[1]
+            rd.outlineLevel = rdim_info[2]
         if start is None:
             continue
         targets = [(start_col, start), (end_col, end)] + ([(booking_col, end)] if moves_booking else [])
         for column, day in targets:
-            ws.cell(row, column).value = format_pickup_date_like_template(day, snapshot["cells"][column - 1]["value"])
+            cell = new_cells.get((out_row, column))
+            if cell is None:
+                cell = Cell(ws, row=out_row, column=column)
+                new_cells[(out_row, column)] = cell
+                cell.value = format_pickup_date_like_template(day, None)
+            else:
+                new_val = format_pickup_date_like_template(day, cell._value)
+                if cell._value != new_val or type(cell._value) is not type(new_val):
+                    _fast_set_cell_value(cell, new_val)
+
+    ws._cells = new_cells
+    ws._current_row = ws.max_row
     if ws.auto_filter.ref:
         ws.auto_filter.ref = re.sub(r"\d+$", str(ws.max_row), ws.auto_filter.ref)
-    return {"source_row_count": source_count, "output_row_count": len(snapshots)}
+    return {"source_row_count": source_count, "output_row_count": len(merged)}
 
 
-def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path, max_bytes: int | None = None,
-                               config: dict[str, Any] | None = None) -> dict[str, int] | None:
+def save_import_ready_workbook(
+    workbook: Any,
+    sheet_name: str,
+    output_path: Path,
+    max_bytes: int | None = None,
+    config: dict[str, Any] | None = None,
+    *,
+    _precomputed: dict[str, Any] | None = None,
+) -> dict[str, int] | None:
     """Publish the one-sheet import only after it passes size and package checks.
 
     With `compact_import_ranges` in `config`, adjacent days with identical rates are merged first.
@@ -4258,19 +5017,37 @@ def save_import_ready_workbook(workbook: Any, sheet_name: str, output_path: Path
     for sheet in list(workbook.worksheets):
         if sheet.title != sheet_name:
             workbook.remove(sheet)
-    for row in workbook[sheet_name]:
-        for cell in row:
-            if cell.comment is not None:
+    compact = bool(config and config.get("compact_import_ranges"))
+    sheet_has_frozen = any(
+        view.pane is not None and view.pane.state in {"frozen", "frozenSplit"}
+        for view in workbook[sheet_name].views.sheetView
+    )
+    can_reuse = (
+        _precomputed is not None
+        and not compact
+        and not sheet_has_frozen
+        and not _precomputed.get("has_frozen_panes")
+        and _precomputed.get("sheet_title") == sheet_name
+        and "clean_sheet_bytes" in _precomputed
+    )
+    if not can_reuse:
+        for cell in workbook[sheet_name]._cells.values():
+            if type(cell) is Cell:
+                if cell._comment is not None:
+                    cell.comment = None
+            elif getattr(cell, "comment", None) is not None:
                 cell.comment = None
     # Saving recommendations leaves this VML reference in memory after comments are removed.
     workbook[sheet_name].legacy_drawing = None
-    compaction = (compact_pickup_ranges(workbook[sheet_name], config)
-                  if config and config.get("compact_import_ranges") else None)
+    compaction = compact_pickup_ranges(workbook[sheet_name], config) if compact else None
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clear_frozen_panes(workbook)
     with TemporaryDirectory(dir=output_path.parent, prefix=".excel-import-") as temporary:
         staged = Path(temporary) / output_path.name
-        workbook.save(staged)
+        if can_reuse:
+            write_import_package_from_precomputed(workbook, staged, _precomputed)
+        else:
+            fast_save_workbook(workbook, staged)
         size = staged.stat().st_size
         if max_bytes is not None and size > max_bytes:
             raise ValueError(f"Import workbook is {size} bytes, exceeding the limit of {max_bytes} bytes.")
@@ -4309,14 +5086,17 @@ def enforce_group_price_parity(
     }
     protected_periods = get_protected_rate_periods(config)
     min_change = float(config.get("min_excel_change_pln_day", 0.01))
+    cells = ws._cells
+    workbook = ws.parent
+    fill_id_cache: dict[str, int] = {}
     rows_by_key: dict[tuple[str, date], dict[str, int]] = defaultdict(dict)
 
     for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, group_col).value)
+        group = normalize_code(_cell_value(cells, row, group_col))
         if group not in tracked_groups:
             continue
-        zone = normalize_code(ws.cell(row, zone_col).value)
-        pickup_start = parse_date_value(ws.cell(row, pickup_col).value)
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        pickup_start = parse_date_value(_cell_value(cells, row, pickup_col))
         if not zone or pickup_start is None:
             continue
         rows_by_key[(zone, pickup_start)][group] = row
@@ -4328,13 +5108,14 @@ def enforce_group_price_parity(
         for col in rate_cols:
             if scope is not None and (zone, pickup_start, col) not in scope:
                 continue
+            col_let = _col_letter(col)
             base_rate = None
             for group in base_groups:
                 row = groups.get(group)
                 if row is None:
                     continue
-                cell = ws.cell(row, col)
-                base_rate = parse_number((simulated_rates or {}).get(cell.coordinate, cell.value))
+                coord = f"{col_let}{row}"
+                base_rate = parse_number((simulated_rates or {}).get(coord, _cell_value(cells, row, col)))
                 if base_rate is not None:
                     break
             if base_rate is None:
@@ -4350,8 +5131,8 @@ def enforce_group_price_parity(
                 row = groups.get(group)
                 if row is None:
                     continue
-                cell = ws.cell(row, col)
-                old_rate = parse_number((simulated_rates or {}).get(cell.coordinate, cell.value))
+                coord = f"{col_let}{row}"
+                old_rate = parse_number((simulated_rates or {}).get(coord, _cell_value(cells, row, col)))
                 if old_rate is not None and abs(target_rate - old_rate) < min_change:
                     continue
 
@@ -4370,7 +5151,7 @@ def enforce_group_price_parity(
                     "duration_band": duration_band,
                     "duration_min_days": duration_min_days,
                     "duration_max_days": duration_max_days,
-                    "cell": cell.coordinate,
+                    "cell": coord,
                     "old_rate": old_rate,
                     "new_rate": target_rate,
                     "delta": None if old_rate is None else round(target_rate - old_rate, 2),
@@ -4383,14 +5164,14 @@ def enforce_group_price_parity(
                 changes.append(change)
                 if dry_run:
                     if simulated_rates is not None:
-                        simulated_rates[cell.coordinate] = target_rate
+                        simulated_rates[coord] = target_rate
                     continue
 
-                cell.value = int(target_rate) if float(target_rate).is_integer() else round(target_rate, 2)
-                cell.fill = get_delta_fill(
-                    change,
-                    config,
-                )
+                cell = cells.get((row, col))
+                if cell is None:
+                    cell = ws.cell(row, col)
+                _fast_set_cell_value(cell, int(target_rate) if float(target_rate).is_integer() else round(target_rate, 2))
+                _set_cell_fill_hex(cell, _get_delta_fill_hex(change, config), fill_id_cache, workbook)
                 cell.comment = build_rate_comment(change)
 
     return changes
@@ -4437,20 +5218,55 @@ def apply_updates(
     input_workbook_sha256 = sha256_file(workbook_path)
     pricing_rules = get_pricing_rules(config)
     api_only_constraint_days = get_api_only_constraint_rental_days({**config, "_pricing_rules": pricing_rules})
-    config = {**config, "_pricing_rules": pricing_rules,
-              "_api_only_constraint_rental_days": api_only_constraint_days,
-              "_priority_top1_rules": pricing_rules.get("priorityTop1Rules", []),
-              "_pricing_policy": get_pricing_policy(config),
-              "_mandatory_zone_floors": get_mandatory_zone_floors(config),
-              "_mandatory_group_floors": get_mandatory_group_floors(config),
-              "_mandatory_scoped_floors": get_mandatory_scoped_floors(config),
-              "_location_type_floors": get_location_type_floors(config),
-              "_location_type_allowed_groups": resolve_apply_groups(config, None)}
+    priority_rules_raw = pricing_rules.get("priorityTop1Rules", [])
+    priority_rules_parsed = [
+        (
+            rule["id"],
+            frozenset(rule["zones"]),
+            "*" in rule["zones"],
+            frozenset(rule["groups"]),
+            parse_date_value(rule["startDate"]),
+            parse_date_value(rule["endDate"]),
+            frozenset(tuple(band) for band in rule["durationBands"]),
+        )
+        for rule in priority_rules_raw
+    ]
+    config = {
+        **config,
+        "_pricing_rules": pricing_rules,
+        "_api_only_constraint_rental_days": api_only_constraint_days,
+        "_priority_top1_rules": priority_rules_raw,
+        "_priority_top1_rules_parsed": priority_rules_parsed,
+        "_pricing_policy": get_pricing_policy(config),
+        "_protected_rate_periods": get_protected_rate_periods(config),
+        "_omitted_group_zones": get_omitted_group_zones(config),
+        "_excluded_groups_set": frozenset(normalize_code(item) for item in config.get("excluded_groups", [])),
+        "_group_price_parity": get_group_price_parity(config),
+        "_group_rate_adjustments": {
+            normalize_code(key): float(parse_number(value) or 0)
+            for key, value in (config.get("group_rate_adjustments_pln_day") or {}).items()
+        },
+        "_excluded_group_highlights": {
+            normalize_code(key): parse_number(value)
+            for key, value in (config.get("excluded_group_highlights") or {}).items()
+        },
+        "_city_top1_airport_cap": get_city_top1_airport_cap(config),
+        "_mandatory_zone_floors": get_mandatory_zone_floors(config),
+        "_mandatory_group_floors": get_mandatory_group_floors(config),
+        "_mandatory_scoped_floors": get_mandatory_scoped_floors(config),
+        "_location_type_floors": get_location_type_floors(config),
+        "_location_type_allowed_groups": resolve_apply_groups(config, None),
+    }
+    config["_floor_index"] = FloorIndex(config)
     baseline_confirmation = load_baseline_confirmation(config, input_workbook_sha256)
     allowed_groups = resolve_apply_groups(config, cli_groups)
     recommendations = load_recommendation_items(recommendations_path)
 
-    workbook = openpyxl.load_workbook(workbook_path)
+    workbook = fast_load_workbook(
+        workbook_path,
+        sheet_name=config.get("worksheet") or None,
+        data_start_row=int(config.get("data_start_row") or 5),
+    )
     sheet_name = config.get("worksheet") or workbook.sheetnames[0]
     if sheet_name not in workbook.sheetnames:
         raise ValueError(f"Worksheet '{sheet_name}' not found. Available sheets: {', '.join(workbook.sheetnames)}")
@@ -4521,45 +5337,62 @@ def apply_updates(
     ignored_cap_cells: set[tuple[str, date, int, str]] = set()
     parity = get_group_price_parity(config)
     parity_groups = (set(parity[0]) | set(parity[1])) & allowed_groups if parity else set()
-    for row in range(data_start_row, ws.max_row + 1):
-        group = normalize_code(ws.cell(row, int(columns["group"])).value)
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        pickup_date = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
-        if not group_is_allowed(group, allowed_groups) or date_is_rate_protected(pickup_date, protected_periods):
-            continue
-        for original_target in targets.get(zone, {}).get(pickup_date, []):
-            key = (zone, pickup_date, int(original_target["rate_col"]))
-            cap_info = city_top1_airport_caps.get(key)
-            target = target_for_group(original_target, group)
-            priority = priority_top1_applies(target, group, config)
-            if (target.get("priority_rule_id") and not priority) or (group_is_excluded(group, config) and not priority):
+    group_col = int(columns["group"])
+    zone_col = int(columns["zone"])
+    pickup_start_col = int(columns["pickup_start_date"])
+    pickup_end_col = int(columns["pickup_end_date"])
+    booking_end_col = int(columns.get("booking_end_date") or 0)
+    cells = ws._cells
+    fill_id_cache: dict[str, int] = {}
+
+    if city_top1_airport_caps:
+        for row in range(data_start_row, ws.max_row + 1):
+            zone = normalize_code(_cell_value(cells, row, zone_col))
+            zone_targets = targets.get(zone)
+            if not zone_targets:
                 continue
-            old_rate = parse_number(ws.cell(row, key[2]).value)
-            adjustment = get_group_rate_adjustment(group, config)
-            current_base = None if old_rate is None else old_rate - adjustment
-            _, _, minimum_rate, _ = calculate_target_base_rate({**target, "group": group}, current_base, config)
-            if cap_info is None:
+            pickup_date = parse_date_value(_cell_value(cells, row, pickup_start_col))
+            if date_is_rate_protected(pickup_date, protected_periods):
                 continue
-            base_cap = float(cap_info["base_rate_cap_pln_day"])
-            if minimum_rate <= base_cap + 0.001:
+            row_targets = zone_targets.get(pickup_date)
+            if not row_targets:
                 continue
-            affected_groups = parity_groups if group in parity_groups else {group}
-            ignored_cap_cells.update((*key, affected_group) for affected_group in affected_groups)
-            ignored = ignored_city_caps.setdefault(key, {
-                "zone": zone,
-                "location": target.get("location", zone),
-                "pickup_date": pickup_date.isoformat(),
-                "duration_band": target["duration_band"],
-                "groups": [],
-                "reason": (
-                    f"{group}/{zone}/{pickup_date.isoformat()} duration {target['duration_band']}: "
-                    f"floor {format_rate_for_comment(minimum_rate + adjustment)} PLN/doba > "
-                    f"limit miasta wzgledem lotniska {format_rate_for_comment(base_cap + adjustment)} PLN/doba. "
-                    "Pominieto limit miasta wzgledem lotniska; obowiazujace minimum ma pierwszenstwo. "
-                    "Rekomendacja pozostaje aktywna z zachowaniem minimum."
-                ),
-            })
-            ignored["groups"] = sorted(set(ignored["groups"]) | affected_groups)
+            group = normalize_code(_cell_value(cells, row, group_col))
+            if not group_is_allowed(group, allowed_groups):
+                continue
+            for original_target in row_targets:
+                key = (zone, pickup_date, int(original_target["rate_col"]))
+                cap_info = city_top1_airport_caps.get(key)
+                if cap_info is None:
+                    continue
+                target = target_for_group(original_target, group)
+                priority = priority_top1_applies(target, group, config)
+                if (target.get("priority_rule_id") and not priority) or (group_is_excluded(group, config) and not priority):
+                    continue
+                old_rate = parse_number(_cell_value(cells, row, key[2]))
+                adjustment = get_group_rate_adjustment(group, config)
+                current_base = None if old_rate is None else old_rate - adjustment
+                _, _, minimum_rate, _ = calculate_target_base_rate({**target, "group": group}, current_base, config)
+                base_cap = float(cap_info["base_rate_cap_pln_day"])
+                if minimum_rate <= base_cap + 0.001:
+                    continue
+                affected_groups = parity_groups if group in parity_groups else {group}
+                ignored_cap_cells.update((*key, affected_group) for affected_group in affected_groups)
+                ignored = ignored_city_caps.setdefault(key, {
+                    "zone": zone,
+                    "location": target.get("location", zone),
+                    "pickup_date": pickup_date.isoformat(),
+                    "duration_band": target["duration_band"],
+                    "groups": [],
+                    "reason": (
+                        f"{group}/{zone}/{pickup_date.isoformat()} duration {target['duration_band']}: "
+                        f"floor {format_rate_for_comment(minimum_rate + adjustment)} PLN/doba > "
+                        f"limit miasta wzgledem lotniska {format_rate_for_comment(base_cap + adjustment)} PLN/doba. "
+                        "Pominieto limit miasta wzgledem lotniska; obowiazujace minimum ma pierwszenstwo. "
+                        "Rekomendacja pozostaje aktywna z zachowaniem minimum."
+                    ),
+                })
+                ignored["groups"] = sorted(set(ignored["groups"]) | affected_groups)
 
     evidence_blocked_targets = find_evidence_blocked_targets(
         ws, targets, config, allowed_groups, city_top1_airport_caps,
@@ -4574,26 +5407,35 @@ def apply_updates(
         skipped_targets.append({**target, "skip_reason": reason})
     group_price_parity_scope.difference_update(evidence_blocked_targets)
 
+    do_normalize_pickup_end = config.get("normalize_pickup_end_to_start", True) and expansion_summary.get("mode") != "source_ranges"
     preserved_city_cap_rates: dict[str, float] = {}
     for row in range(data_start_row, ws.max_row + 1):
-        if config.get("normalize_pickup_end_to_start", True) and expansion_summary.get("mode") != "source_ranges":
-            if maybe_normalize_pickup_end_date(ws, row, columns, dry_run):
-                normalized_pickup_end_count += 1
-        if maybe_sync_booking_end_to_pickup_end(ws, row, columns, dry_run):
-            synced_booking_end_count += 1
+        if do_normalize_pickup_end:
+            ps_val = _cell_value(cells, row, pickup_start_col)
+            pe_val = _cell_value(cells, row, pickup_end_col)
+            if ps_val not in (None, "") and pe_val != ps_val:
+                if maybe_normalize_pickup_end_date(ws, row, columns, dry_run):
+                    normalized_pickup_end_count += 1
+        if booking_end_col:
+            pe_val = _cell_value(cells, row, pickup_end_col)
+            be_val = _cell_value(cells, row, booking_end_col)
+            if pe_val not in (None, "") and be_val != pe_val:
+                if maybe_sync_booking_end_to_pickup_end(ws, row, columns, dry_run):
+                    synced_booking_end_count += 1
 
-        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
-        if zone not in targets:
+        zone = normalize_code(_cell_value(cells, row, zone_col))
+        zone_targets = targets.get(zone)
+        if not zone_targets:
             continue
 
-        group = ws.cell(row, int(columns["group"])).value
-        pickup_start = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
+        pickup_start = parse_date_value(_cell_value(cells, row, pickup_start_col))
         if date_is_rate_protected(pickup_start, protected_periods):
             continue
-        row_targets = targets[zone].get(pickup_start, [])
+        row_targets = zone_targets.get(pickup_start)
         if not row_targets:
             continue
 
+        group = _cell_value(cells, row, group_col)
         if group_is_excluded(group, config) and not any(priority_top1_applies(t, group, config) for t in row_targets):
             excluded_group_highlight_count += highlight_excluded_group_rates(
                 ws,
@@ -4608,14 +5450,15 @@ def apply_updates(
         if not group_is_allowed(group, allowed_groups):
             continue
 
+        norm_group = normalize_code(group)
         for target in row_targets:
-            cap_key = (zone, pickup_start, int(target["rate_col"]))
+            rate_col = int(target["rate_col"])
+            cap_key = (zone, pickup_start, rate_col)
             if cap_key in evidence_blocked_targets:
                 if cap_key in city_top1_airport_caps:
-                    cell = ws.cell(row, int(target["rate_col"]))
-                    rate = parse_number(cell.value)
+                    rate = parse_number(_cell_value(cells, row, rate_col))
                     if rate is not None:
-                        preserved_city_cap_rates[cell.coordinate] = rate
+                        preserved_city_cap_rates[f"{_col_letter(rate_col)}{row}"] = rate
                 continue
             target = target_for_group(target, group)
             priority = priority_top1_applies(target, group, config)
@@ -4623,11 +5466,13 @@ def apply_updates(
                 continue
             if group_is_excluded(group, config) and not priority:
                 continue
-            cap_ignored = (*cap_key, normalize_code(group)) in ignored_cap_cells
-            cell = ws.cell(row, int(target["rate_col"]))
-            old_rate = parse_number(cell.value)
-            family_minimum = parity_minimum_rates.get(cap_key, 0) if normalize_code(group) in parity_groups else 0
-            cap_info = city_top1_airport_caps.get((zone, target["target_date"], int(target["rate_col"])))
+            cap_ignored = (*cap_key, norm_group) in ignored_cap_cells
+            cell = cells.get((row, rate_col))
+            if cell is None:
+                cell = ws.cell(row, rate_col)
+            old_rate = parse_number(cell._value)
+            family_minimum = parity_minimum_rates.get(cap_key, 0) if norm_group in parity_groups else 0
+            cap_info = city_top1_airport_caps.get((zone, target["target_date"], rate_col))
             rate_details = calculate_effective_target_rate(
                 target, group, old_rate, config, family_minimum, cap_info, cap_ignored,
             )
@@ -4651,6 +5496,7 @@ def apply_updates(
             constraint_evaluation = evaluate_target_constraints(target, new_rate)
             broker_markup_multiplier = parse_number(target.get("broker_markup_multiplier")) or 1
             predicted_site_rate = predict_site_rate(new_rate, target)
+            coord = f"{_col_letter(rate_col)}{row}"
             change = {
                 "priority_rule_id": target.get("priority_rule_id"),
                 "action": actual_action,
@@ -4662,13 +5508,13 @@ def apply_updates(
                 "reason": target.get("reason", ""),
                 "location": target.get("location", ""),
                 "zone": zone,
-                "group": normalize_code(group),
+                "group": norm_group,
                 "pickup_date": target["target_date"].isoformat(),
                 "duration_days": target.get("rental_days"),
                 "duration_band": target["duration_band"],
                 "duration_min_days": target.get("duration_min_days"),
                 "duration_max_days": target.get("duration_max_days"),
-                "cell": cell.coordinate,
+                "cell": coord,
                 "old_rate": old_rate,
                 "new_rate": new_rate,
                 "delta": None if old_rate is None else round(new_rate - old_rate, 2),
@@ -4730,8 +5576,8 @@ def apply_updates(
             }
 
             if not dry_run:
-                cell.value = int(new_rate) if float(new_rate).is_integer() else round(new_rate, 2)
-                cell.fill = get_delta_fill(change, config)
+                _fast_set_cell_value(cell, int(new_rate) if float(new_rate).is_integer() else round(new_rate, 2))
+                _set_cell_fill_hex(cell, _get_delta_fill_hex(change, config), fill_id_cache, workbook)
                 cell.comment = build_rate_comment(change)
 
             changes.append(change)
@@ -4838,11 +5684,21 @@ def apply_updates(
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         clear_frozen_panes(workbook)
-        workbook.save(output_path)
+        precomputed_import = fast_save_workbook(
+            workbook,
+            output_path,
+            capture_clean_sheet=sheet_name if import_output_path is not None else None,
+        )
         validate_workbook_relationships(output_path)
         if import_output_path is not None:
             import_compaction = save_import_ready_workbook(
-                workbook, sheet_name, import_output_path, config.get("max_import_bytes"), config)
+                workbook,
+                sheet_name,
+                import_output_path,
+                config.get("max_import_bytes"),
+                config,
+                _precomputed=precomputed_import if precomputed_import and "clean_sheet_bytes" in precomputed_import else None,
+            )
 
     return {
         "workbook": str(workbook_path),
