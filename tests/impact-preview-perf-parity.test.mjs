@@ -219,7 +219,7 @@ test("SIGTERM to impact_preview.py terminates forked child cleanly with no survi
   assert.equal(await snapshotAfterExit(), beforeQuiet, "no late writes may occur after parent exits");
 });
 
-// GOOD TEST: guards BytesIO compatibility (e.g. PR #90 fast_load_workbook) against TypeError in reuse_baseline.
+// GOOD TEST: guards BytesIO and sheet_name/data_start_row kwargs compatibility (PR #90 fast_load_workbook) in reuse_baseline.
 test("impact_preview.py reuse_baseline forwards BytesIO and kwargs without TypeError and wraps fast_load_workbook", async (t) => {
   const { request, final } = await createPreviewFixture(t, 2);
   const stageDir = await mkdtemp(join(tmpdir(), "impact-bytesio-test-"));
@@ -252,11 +252,15 @@ baseline_path = Path(task["artifacts"]["baselineWorkbook"])
 baseline_bytes = baseline_path.read_bytes()
 preloaded = openpyxl.load_workbook(baseline_path)
 
+orig_ox_load = openpyxl.load_workbook
 fast_load_calls = []
-def fake_fast_load(path, *args, **kwargs):
-    fast_load_calls.append((type(path).__name__, bool(args or kwargs)))
-    return openpyxl.load_workbook(path, *args, **kwargs)
+def fake_fast_load(path, sheet_name=None, data_start_row=5, *, return_meta=False):
+    fast_load_calls.append((type(path).__name__, sheet_name, data_start_row, return_meta))
+    wb = orig_ox_load(path)
+    return (wb, False) if return_meta else wb
 
+had_fast_load = hasattr(uer, "fast_load_workbook")
+prev_fast_load = getattr(uer, "fast_load_workbook", None)
 uer.fast_load_workbook = fake_fast_load
 orig_apply = ip.apply_updates
 checked = {}
@@ -266,13 +270,20 @@ def wrapped_apply(*args, **kwargs):
     wb_mem = uer.openpyxl.load_workbook(io.BytesIO(baseline_bytes))
     checked["bytesio_sheets"] = wb_mem.sheetnames
     wb_mem.close()
-    # 2. Extra kwargs on baseline_path must bypass reuse_baseline and call real loader.
+    # 2. Extra kwargs on openpyxl.load_workbook must bypass reuse_baseline and call real loader.
     wb_ro = uer.openpyxl.load_workbook(baseline_path, read_only=True)
     checked["readonly_flag"] = wb_ro.read_only
     wb_ro.close()
-    # 3. Direct baseline_path call on fast_load_workbook must reuse preloaded without invoking fallback.
-    checked["fast_reused"] = (uer.fast_load_workbook(baseline_path) is preloaded)
-    # 4. BytesIO through fast_load_workbook must forward cleanly to fallback without TypeError.
+    # 3. Direct baseline_path and PR #90 sheet_name/data_start_row calls on fast_load_workbook must reuse preloaded.
+    checked["fast_reused_plain"] = (uer.fast_load_workbook(baseline_path) is preloaded)
+    checked["fast_reused_kwargs"] = (
+        uer.fast_load_workbook(baseline_path, sheet_name="Sheet1", data_start_row=5) is preloaded
+    )
+    # 4. return_meta=True must bypass reuse_baseline and invoke fallback cleanly.
+    wb_meta, used_fast = uer.fast_load_workbook(baseline_path, return_meta=True)
+    checked["fast_return_meta"] = (wb_meta is not preloaded and used_fast is False)
+    wb_meta.close()
+    # 5. BytesIO through fast_load_workbook must forward cleanly to fallback without TypeError.
     wb_fast_mem = uer.fast_load_workbook(io.BytesIO(baseline_bytes))
     checked["fast_bytesio_sheets"] = wb_fast_mem.sheetnames
     wb_fast_mem.close()
@@ -283,7 +294,10 @@ try:
     ip.export(task, "before", task_path.parent, preloaded_workbook=preloaded)
 finally:
     ip.apply_updates = orig_apply
-    delattr(uer, "fast_load_workbook")
+    if had_fast_load:
+        uer.fast_load_workbook = prev_fast_load
+    else:
+        delattr(uer, "fast_load_workbook")
 
 print(json.dumps({"checked": checked, "fast_load_calls": fast_load_calls}))
 `;
@@ -296,15 +310,22 @@ print(json.dumps({"checked": checked, "fast_load_calls": fast_load_calls}))
   const out = JSON.parse(res.stdout);
   assert.deepEqual(out.checked.bytesio_sheets, ["Sheet1"]);
   assert.equal(out.checked.readonly_flag, true);
-  assert.equal(out.checked.fast_reused, true);
+  assert.equal(out.checked.fast_reused_plain, true);
+  assert.equal(out.checked.fast_reused_kwargs, true);
+  assert.equal(out.checked.fast_return_meta, true);
   assert.deepEqual(out.checked.fast_bytesio_sheets, ["Sheet1"]);
-  assert.deepEqual(out.fast_load_calls, [["BytesIO", false]]);
+  assert.deepEqual(out.fast_load_calls, [
+    ["PosixPath", null, 5, true],
+    ["BytesIO", null, 5, false],
+  ]);
 });
 
-// GOOD TEST: guards runTestCommand timeout against SIGTERM-ignoring subprocesses continuing to write after rejection.
-test("runTestCommand escalates to SIGKILL and waits for process death before rejecting on timeout", { skip: process.platform === "win32" }, async (t) => {
+// GOOD TEST: guards runTestCommand timeout against SIGTERM-ignoring subprocesses and grandchildren continuing to write after rejection.
+test("runTestCommand escalates to SIGKILL and waits for full process group death before rejecting on timeout", { skip: process.platform === "win32" }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "impact-sigkill-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Case 1: Direct child ignores SIGTERM.
   const pidFile = join(dir, "child.pid");
   const lateFile = join(dir, "late-write.txt");
   const script = `
@@ -322,6 +343,31 @@ test("runTestCommand escalates to SIGKILL and waits for process death before rej
   assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" }, "SIGTERM-ignoring child must be dead when runTestCommand rejects");
   await new Promise((r) => setTimeout(r, 400));
   await assert.rejects(stat(lateFile), { code: "ENOENT" }, "killed process must never create late files");
+
+  // Case 2: Direct child exits immediately on SIGTERM, while a grandchild in its process group ignores SIGTERM.
+  const grandchildPidFile = join(dir, "grandchild.pid");
+  const grandchildLateFile = join(dir, "grandchild-late.txt");
+  const grandchildScript = `
+    const fs = require("node:fs");
+    process.on("SIGTERM", () => {});
+    fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(process.pid));
+    setTimeout(() => fs.writeFileSync(${JSON.stringify(grandchildLateFile)}, "leaked"), 1000);
+  `;
+  const parentScript = `
+    const { spawn } = require("node:child_process");
+    const child = spawn(process.execPath, ["-e", ${JSON.stringify(grandchildScript)}], { stdio: "ignore" });
+    process.on("SIGTERM", () => process.exit(0));
+    setTimeout(() => child.kill("SIGTERM"), 5000);
+  `;
+  await assert.rejects(
+    job.runTestCommand(process.execPath, ["-e", parentScript], { cwd: dir, env: process.env, timeout: 300 }),
+    /timeout/,
+  );
+  const grandchildPid = Number((await readFile(grandchildPidFile, "utf8")).trim());
+  assert.ok(Number.isFinite(grandchildPid) && grandchildPid > 0);
+  assert.throws(() => process.kill(grandchildPid, 0), { code: "ESRCH" }, "SIGTERM-ignoring grandchild must be dead when runTestCommand rejects");
+  await new Promise((r) => setTimeout(r, 500));
+  await assert.rejects(stat(grandchildLateFile), { code: "ENOENT" }, "killed grandchild must never create late files");
 });
 
 test("impact_normalize.py supports both post-#81 slim and pre-#81 full formats, trailing whitespace, and rejects corruption", async (t) => {

@@ -146,14 +146,25 @@ export function runTestCommand(command, args, { cwd, env, timeout, signal, killG
       detached: process.platform !== "win32",
     });
     let settled = false;
+    let childClosed = false;
     let terminatingError = null;
     let killTimer = null;
     let hardTimer = null;
-    const sendSignal = (sig) => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
+    let pollTimer = null;
+    const isGroupAlive = () => {
+      if (process.platform === "win32" || !child.pid) return !childClosed;
       try {
-        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, sig);
-        else child.kill(sig);
+        process.kill(-child.pid, 0);
+        return true;
+      } catch (error) {
+        return error?.code !== "ESRCH";
+      }
+    };
+    const sendSignal = (sig) => {
+      if (!child.pid) return;
+      try {
+        if (process.platform !== "win32") process.kill(-child.pid, sig);
+        else if (!childClosed && child.exitCode === null && child.signalCode === null) child.kill(sig);
       } catch {}
     };
     const finish = (error) => {
@@ -162,21 +173,30 @@ export function runTestCommand(command, args, { cwd, env, timeout, signal, killG
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       if (hardTimer) clearTimeout(hardTimer);
+      if (pollTimer) clearInterval(pollTimer);
       signal?.removeEventListener("abort", onAbort);
       if (error) reject(error);
       else resolvePromise();
+    };
+    const maybeFinishTermination = () => {
+      if (terminatingError && childClosed && !isGroupAlive()) finish(terminatingError);
     };
     const terminateAndWait = (error) => {
       if (terminatingError || settled) return;
       terminatingError = error;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (child.exitCode !== null || child.signalCode !== null) {
+      if (childClosed && !isGroupAlive()) {
         finish(error);
         return;
       }
       sendSignal("SIGTERM");
-      killTimer = setTimeout(() => { sendSignal("SIGKILL"); }, killGraceMs);
+      pollTimer = setInterval(maybeFinishTermination, 25);
+      pollTimer.unref?.();
+      killTimer = setTimeout(() => {
+        sendSignal("SIGKILL");
+        maybeFinishTermination();
+      }, killGraceMs);
       killTimer.unref?.();
       hardTimer = setTimeout(() => {
         sendSignal("SIGKILL");
@@ -188,8 +208,18 @@ export function runTestCommand(command, args, { cwd, env, timeout, signal, killG
     const timer = setTimeout(() => terminateAndWait(new Error("timeout")), timeout);
     const onAbort = () => terminateAndWait(new Error("aborted"));
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (error) => finish(terminatingError ?? error));
-    child.on("close", (code) => finish(terminatingError ?? (code === 0 ? null : new Error(`exit ${code}`))));
+    child.on("error", (error) => {
+      childClosed = true;
+      finish(terminatingError ?? error);
+    });
+    child.on("close", (code) => {
+      childClosed = true;
+      if (terminatingError) {
+        maybeFinishTermination();
+        return;
+      }
+      finish(code === 0 ? null : new Error(`exit ${code}`));
+    });
   });
 }
 

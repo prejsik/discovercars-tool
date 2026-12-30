@@ -246,17 +246,24 @@ def export(task, label, directory, preloaded_workbook=None):
     has_fast_load = hasattr(uer, "fast_load_workbook")
     orig_fast_load = getattr(uer, "fast_load_workbook", None)
     if preloaded_workbook is not None:
-        def make_reuse_loader(fallback):
+        def make_reuse_loader(fallback, allow_fast_kwargs=False):
             def reuse_baseline(path, *args, **kwargs):
-                if (not args and not kwargs
+                if (not args
                         and isinstance(path, (str, os.PathLike))
                         and Path(path) == baseline_path):
-                    return preloaded_workbook
+                    if not kwargs:
+                        return preloaded_workbook
+                    if (allow_fast_kwargs
+                            and set(kwargs.keys()) <= {"sheet_name", "data_start_row"}
+                            and not kwargs.get("return_meta")):
+                        requested_sheet = kwargs.get("sheet_name")
+                        if requested_sheet is None or requested_sheet in preloaded_workbook.sheetnames:
+                            return preloaded_workbook
                 return fallback(path, *args, **kwargs)
             return reuse_baseline
-        uer.openpyxl.load_workbook = make_reuse_loader(orig_load)
+        uer.openpyxl.load_workbook = make_reuse_loader(orig_load, allow_fast_kwargs=False)
         if has_fast_load:
-            uer.fast_load_workbook = make_reuse_loader(orig_fast_load)
+            uer.fast_load_workbook = make_reuse_loader(orig_fast_load, allow_fast_kwargs=True)
     try:
         summary = apply_updates(baseline_path, directory / f"{label}-recommendations.json",
                                 report, config, None, False, import_output_path=imported)
@@ -333,7 +340,15 @@ def _run_both_exports(task, directory):
         return export(task, "before", directory), export(task, "after", directory)
 
     baseline_path = Path(task["artifacts"]["baselineWorkbook"])
-    workbook = getattr(uer, "fast_load_workbook", openpyxl.load_workbook)(baseline_path)
+    excel_cfg = task["current"]["excel"]
+    if hasattr(uer, "fast_load_workbook"):
+        workbook = uer.fast_load_workbook(
+            baseline_path,
+            sheet_name=excel_cfg.get("worksheet") or None,
+            data_start_row=int(excel_cfg.get("data_start_row") or 5),
+        )
+    else:
+        workbook = openpyxl.load_workbook(baseline_path)
     result_path = directory / "before-export.pkl"
     parent_pid = os.getpid()
     sys.stdout.flush()
