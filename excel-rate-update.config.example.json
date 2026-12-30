@@ -111,6 +111,9 @@
       "EDMV": 1
     }
   },
+  "baseline_rate_sources": {
+    "CFAV": "CDMV"
+  },
   "protected_rate_periods": [
     {
       "start_date": "2026-12-15",

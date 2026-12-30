@@ -2174,10 +2174,14 @@ def get_group_rules_legend_text(config: dict[str, Any]) -> str:
         " Nie eksportujemy dla zadnej daty ani duration: " + ", ".join(omitted) + "."
         if omitted else ""
     )
+    mirror_rule = "".join(
+        f" Cena bazowa {normalize_code(group)} jest zawsze przejmowana z {normalize_code(source)}, poza chronionymi datami."
+        for group, source in (config.get("baseline_rate_sources") or {}).items()
+    )
     return (
         f"Zmiany dozwolone tylko dla klas: {format_group_list(sorted(resolve_apply_groups(config, None)))}. "
         f"Zmiana stawek: {format_group_list(base_groups)} maja taka sama cene bazowa; "
-        f"{premium_text or 'brak grup premium'}. "
+        f"{premium_text or 'brak grup premium'}.{mirror_rule} "
         f"Bez zmian z rekomendacji konkurencyjnych: {format_group_list(excluded_groups)}."
         " Klasy bez reguly zachowuja stawki bazowe i sa wskazane w arkuszu Validation."
         f"{duration_rule}"
@@ -3890,6 +3894,50 @@ def preserve_pickup_date_ranges(ws: Any, config: dict[str, Any], recommendation_
     }
 
 
+def mirror_baseline_group_rates(
+    ws: Any,
+    config: dict[str, Any],
+    duration_columns: dict[int, tuple[int, str, int, int]],
+) -> dict[str, Any]:
+    """Start selected classes from another class's baseline rates, so both classes also match where the market changes nothing."""
+    sources = {normalize_code(group): normalize_code(source)
+               for group, source in (config.get("baseline_rate_sources") or {}).items()}
+    summary: dict[str, Any] = {"groups": sources, "mirrored_cell_count": 0, "unmatched_rows": []}
+    if not sources:
+        return summary
+    columns = config["columns"]
+    fixed_zones = set(config.get("fixed_import_zones", []))
+    protected_periods = get_protected_rate_periods(config)
+    rate_cols = sorted({value[0] for value in duration_columns.values()})
+    source_rows: dict[tuple[str, str, date, date], int] = {}
+    target_rows: list[tuple[int, str, tuple[str, str, date, date]]] = []
+    for row in range(int(config["data_start_row"]), ws.max_row + 1):
+        group = normalize_code(ws.cell(row, int(columns["group"])).value)
+        if group not in sources and group not in sources.values():
+            continue
+        zone = normalize_code(ws.cell(row, int(columns["zone"])).value)
+        start = parse_date_value(ws.cell(row, int(columns["pickup_start_date"])).value)
+        end = parse_date_value(ws.cell(row, int(columns["pickup_end_date"])).value) or start
+        if start is None:
+            continue
+        if group in sources.values():
+            source_rows[(group, zone, start, end)] = row
+        if (group in sources and zone not in fixed_zones
+                and not any(start <= last and first <= end for first, last in protected_periods)):
+            target_rows.append((row, group, (sources[group], zone, start, end)))
+    for row, group, key in target_rows:
+        source_row = source_rows.get(key)
+        if source_row is None:
+            summary["unmatched_rows"].append(f"{group}/{key[1]}/{key[2].isoformat()}")
+            continue
+        for col in rate_cols:
+            rate = ws.cell(source_row, col).value
+            if ws.cell(row, col).value != rate:
+                ws.cell(row, col).value = rate
+                summary["mirrored_cell_count"] += 1
+    return summary
+
+
 def expand_pickup_date_rows(ws: Any, config: dict[str, Any], recommendation_dates: set[date] | None = None) -> dict[str, Any]:
     settings = config.get("pickup_date_expansion") or {}
     if not settings.get("enabled"):
@@ -4418,6 +4466,7 @@ def apply_updates(
     )
     recommendation_scope_dates = get_recommendation_scope_dates(recommendations)
     duration_columns = get_duration_columns(ws, config)
+    baseline_mirror_summary = mirror_baseline_group_rates(ws, config, duration_columns)
     targets, skipped_targets = build_targets(recommendations, duration_columns, config)
     accepted_target_count = 0
     filtered_unaccepted_target_count = 0
@@ -4723,6 +4772,13 @@ def apply_updates(
         dry_run=dry_run,
     )
 
+    for group, source in baseline_mirror_summary["groups"].items():
+        unmatched = [item for item in baseline_mirror_summary["unmatched_rows"] if item.startswith(f"{group}/")]
+        validation_rows.append([
+            f"Cena bazowa {group} przejeta z {source} (wiersze bez odpowiednika)",
+            get_validation_status(len(unmatched), warning=True), len(unmatched), first_items(unmatched),
+        ])
+
     disputed_increases = [reason for reason in evidence_blocked_targets.values()
                           if "Brak tanszego konkurenta z API" in reason]
     if disputed_increases:
@@ -4828,6 +4884,8 @@ def apply_updates(
         "synced_booking_end_count": synced_booking_end_count,
         "pickup_date_expansion": expansion_summary,
         "zone_seeding": zone_seed_summary,
+        "baseline_rate_mirroring": {**baseline_mirror_summary,
+                                    "unmatched_rows": baseline_mirror_summary["unmatched_rows"][:100]},
         "omitted_group_zone_rows": omitted_group_zone_summary,
         "skipped_target_count": len(skipped_targets),
         "accepted_only": accepted_only,
