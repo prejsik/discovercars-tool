@@ -2,19 +2,19 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-30T10:32:19.335Z",
-  "workbook_sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
-  "source_filename": "INCLUSIVE-FP-31-12-2026-01-01-2027.xlsx",
+  "approved_at": "2026-12-31T10:14:15.195Z",
+  "workbook_sha256": "111159b4a2d2babde9939d40380b4cf6109856c2260786fc382606e4c32f52da",
+  "source_filename": "INCLUSIVE-FP-minimum-02-31-01-2027.xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "c906fbeb5893e29f91651de3f0b1ad10dfb242d47b63449cbbef488f97094ae0",
+  "previous_baseline_sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
-    "source_filename": "INCLUSIVE-FP-31-12-2026-01-01-2027.xlsx"
+    "workbook_sha256": "111159b4a2d2babde9939d40380b4cf6109856c2260786fc382606e4c32f52da",
+    "source_filename": "INCLUSIVE-FP-minimum-02-31-01-2027.xlsx"
   },
   "coverage": {
-    "sha256": "db1e610783571fc4394785dafb2eecbc1e718b6baf121115620b428845267fe3",
-    "rowCount": 60952,
+    "sha256": "111159b4a2d2babde9939d40380b4cf6109856c2260786fc382606e4c32f52da",
+    "rowCount": 60959,
     "groups": [
       "CDMV",
       "CFAV",
