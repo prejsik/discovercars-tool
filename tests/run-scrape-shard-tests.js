@@ -72,18 +72,18 @@ test("plan partitions dates deterministically with exact scenario and location u
 
 test("45-day interleaved runners all retain nearest dates for their final chunk", () => {
   const fullScope = buildScrapeScope({ now: NOW, rollingDays: 45, durations: [2, 14], locations: ["Warsaw"] });
-  const p = api().buildPlan({ scope: fullScope, runId: "run-123", shardCount: 3, now: NOW });
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates.length), [15, 15, 15]);
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates[0]).sort(), ["2026-10-02", "2026-10-03", "2026-10-04"]);
-  assert.deepEqual(p.shards.map((shard) => shard.start_dates.at(-1)), ["2026-11-15", "2026-11-14", "2026-11-13"]);
+  const p = api().buildPlan({ scope: fullScope, runId: "run-123", shardCount: 4, now: NOW });
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates.length), [12, 11, 11, 11]);
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates[0]).sort(), ["2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"]);
+  assert.deepEqual(p.shards.map((shard) => shard.start_dates.at(-1)), ["2026-11-15", "2026-11-14", "2026-11-13", "2026-11-12"]);
   assert.deepEqual(p.shards.flatMap((shard) => shard.start_dates).sort(), fullScope.start_dates);
   assert.deepEqual(p.scope, fullScope);
 });
 
-test("three runners stay within twelve global pages and immutable plan rejects tampering", () => {
-  const p = api().buildPlan({ scope: scope(), runId: "run-123", shardCount: 3, now: NOW });
-  assert.equal(p.shards.length * p.options.chunkConcurrency * p.options.scenarioConcurrency * p.options.locationConcurrency, 12);
-  assert.equal(p.global_concurrency_budget, 12);
+test("four runners stay within sixteen global pages and immutable plan rejects tampering", () => {
+  const p = api().buildPlan({ scope: buildScrapeScope({ now: NOW, rollingDays: 4, durations: [2, 3], locations: ["Warsaw", "Gdansk"] }), runId: "run-123", shardCount: 4, now: NOW });
+  assert.equal(p.shards.length * p.options.chunkConcurrency * p.options.scenarioConcurrency * p.options.locationConcurrency, 16);
+  assert.equal(p.global_concurrency_budget, 16);
   assert.equal(api().validatePlan(p, { runId: "run-123" }), p);
   assert.equal(p.options.maxActivePages, 4);
   for (const change of [(v) => { v.run_id = "other"; }, (v) => { v.scope.locations.push("Poznan"); },
@@ -91,7 +91,7 @@ test("three runners stay within twelve global pages and immutable plan rejects t
     const bad = clone(p); change(bad); assert.throws(() => api().validatePlan(bad));
   }
   assert.throws(() => api().buildPlan({ scope: scope(), runId: "", shardCount: 2 }));
-  assert.throws(() => api().buildPlan({ scope: scope(), runId: "x", shardCount: 4 }));
+  assert.throws(() => api().buildPlan({ scope: scope(), runId: "x", shardCount: 5 }));
 });
 
 test("inherited run identity rejects a foreign collection plan", () => {
