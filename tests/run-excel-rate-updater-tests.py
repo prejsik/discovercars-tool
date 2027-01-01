@@ -36,7 +36,7 @@ from tools.update_excel_rates import (  # noqa: E402
     seed_missing_zones,
     target_matches_recommendation_types,
 )
-from excel_test_fixtures import load_fixture_config, merge_fixture_config  # noqa: E402
+from excel_test_fixtures import FIXTURE_REGISTRY_PATH, load_fixture_config, merge_fixture_config  # noqa: E402
 from tools import update_excel_rates as engine  # noqa: E402
 
 
@@ -1274,6 +1274,9 @@ def test_fixture_workbooks():
         else:
             raise AssertionError("approved extension with a mismatched workbook must be rejected")
 
+    registry_aliases = json.loads(FIXTURE_REGISTRY_PATH.read_text(encoding="utf-8"))["aliases"]
+    assert registry_aliases and all(example_config["location_zones"].get(alias) == zones
+                                    for alias, zones in registry_aliases.items()), "older point names keep their zones"
     assert_equal(example_config["city_zone_airport_zones"]["WA1"], ["WALO"], "Warsaw West city-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["WA2"], ["WALO"], "Warsaw city-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["KRDW"], ["KRLO"], "Krakow station-airport mapping")
