@@ -63,8 +63,10 @@ function buildRecommendationWorkload({
   const observedSecondsPerGroup = pendingGroups.size ? totalCostMs / 1000 / pendingGroups.size : defaultLocationCost / 1000;
   const targetWorkerSeconds = 5400;
   const maxParallel = 6; // the same as max-parallel of the verify job
-  const adaptiveShardCount = Math.min(16, pendingGroups.size || 1, Math.max(Math.min(4, pendingGroups.size || 1),
-    Math.ceil(totalCostMs / 1000 / targetWorkerSeconds)));
+  // A partly filled last wave leaves machines idle, so more than one wave always means full waves (at most 16 shards).
+  const fullWaves = Math.floor(16 / maxParallel) * maxParallel;
+  const neededShards = Math.max(4, Math.ceil(totalCostMs / 1000 / targetWorkerSeconds));
+  const adaptiveShardCount = Math.min(pendingGroups.size || 1, neededShards > maxParallel ? fullWaves : neededShards);
   const normalizedShardCount = shardCount === undefined ? adaptiveShardCount : Number(shardCount);
   if (!Number.isInteger(normalizedShardCount) || normalizedShardCount < 1 || normalizedShardCount > 16) {
     throw new Error("shardCount must be an integer between 1 and 16");
