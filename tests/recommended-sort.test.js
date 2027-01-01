@@ -341,7 +341,7 @@ test("captures a requested Recommended offer when no policy callback is configur
 });
 
 // Sorts and pages in the browser, like the live site on 1.01.2027: MM Cars Rental filled the first page in every order.
-function pagedResultsPage({ orders, sortApplied = true, sortDelayMs = 0, paginated = true, startPage = 1, scrollsAfterPaging = false, losesFirstClicks = false }) {
+function pagedResultsPage({ orders, appliesRecommended = true, sortDelayMs = 0, paginated = true, startPage = 1, scrollsAfterPaging = false, losesFirstClicks = false }) {
   const cardsOf = (offers) => offers.map(([provider, price, id], index) => card({ provider, price, id, index })).join("");
   const pages = Object.fromEntries(Object.entries(orders).map(([sort, list]) => [sort, list.map(cardsOf)]));
   return `<!doctype html><html><body>
@@ -363,7 +363,7 @@ function pagedResultsPage({ orders, sortApplied = true, sortDelayMs = 0, paginat
       document.querySelector("select").addEventListener("change", ({ target }) => {
         const chosen = target.value;
         page = 1;
-        setTimeout(() => { if (${sortApplied}) order = chosen; render(); }, ${sortDelayMs});
+        setTimeout(() => { if (${appliesRecommended} || chosen !== "Recommended") order = chosen; render(); }, ${sortDelayMs});
       });
       buttons.forEach((button, index) => button.addEventListener("click", () => {
         if (${losesFirstClicks} && lostClick !== index) { lostClick = index; return; }
@@ -398,7 +398,8 @@ test("an unchanged first page counts as Recommended only when the second page pr
     // Only the rating order differs; the site loses every first click on a page number and scrolls down after paging.
     { orders: { ...sameFirstPage, Recommended: [mm, [a, b]], SupplierRating: [mm, [c, a]] }, startPage: 2,
       losesFirstClicks: true, scrollsAfterPaging: true },
-    { orders: sameFirstPage, sortApplied: false },
+    // Other orders work, but choosing Recommended only changes the label.
+    { orders: sameFirstPage, appliesRecommended: false },
     { orders: { Price: [mm, [a, b]], Recommended: [mm, [a, b]], SupplierRating: [mm, [a, b]] } },
     { orders: sameFirstPage, paginated: false },
     // The label says Recommended at once, the real order with a competitor in front comes much later.
@@ -406,13 +407,13 @@ test("an unchanged first page counts as Recommended only when the second page pr
   ];
   const results = [];
   for (const options of cases) results.push(await capture(options));
-  const [differsFromPrice, differsFromRating, frozen, sameEverywhere, notPaginated, late] = results;
+  const [differsFromPrice, differsFromRating, labelOnly, sameEverywhere, notPaginated, late] = results;
   for (const confirmed of [differsFromPrice, differsFromRating]) {
     assert.equal(confirmed.status, "confirmed", JSON.stringify(confirmed));
     assert.equal(confirmed.top_offer.provider_name, "MM Cars Rental");
     assert.equal(confirmed.top_offer.total_price, 61.12);
   }
-  for (const rejected of [frozen, sameEverywhere, notPaginated]) {
+  for (const rejected of [labelOnly, sameEverywhere, notPaginated]) {
     assert.equal(rejected.status, "failed", JSON.stringify(rejected));
     assert.equal(rejected.reason, "recommended_refresh_unconfirmed");
   }
