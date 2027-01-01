@@ -2600,8 +2600,14 @@ class DiscoverCarsScraper {
       }));
     });
     const readDomSnapshot = async () => {
-      const state = {};
+      let state = {};
       await bounded(this.extractOffersFromDom(page, location, { readState: state }));
+      if (!state.atTop) {
+        // The site can scroll down by itself after a page change: go back up and read again.
+        await bounded(page.evaluate(() => window.scrollTo(0, 0)));
+        state = {};
+        await bounded(this.extractOffersFromDom(page, location, { readState: state }));
+      }
       const identitySignature = JSON.stringify((state.cards || []).map(({ index, quoteKey, offer }) => [
         index,
         quoteKey || offer?.offerId || "",

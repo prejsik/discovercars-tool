@@ -339,3 +339,40 @@ test("captures a requested Recommended offer when no policy callback is configur
   assert.equal(output.recommendedRankingByLocation.Warsaw.status, "confirmed");
   assert.equal(output.recommendedRankingByLocation.Warsaw.top_offer.provider_name, "Recommended First");
 });
+
+// On the live site (1.01.2027) a click on a page number also scrolled the list down a moment later.
+test("returns to the top of the list when the site scrolls down by itself after a page change", async (t) => {
+  const browser = withVirtualTime(await chromium.launch({ headless: true }));
+  t.after(() => browser.close());
+  const page = await (await browser.newContext()).newPage();
+  const cheapest = card({ provider: "Cheapest", price: "50.00", id: 1, index: 0 });
+  const popular = card({ provider: "Popular", price: "90.00", id: 2, index: 0 });
+  const secondPage = card({ provider: "Second Page", price: "150.00", id: 3, index: 0 });
+  await page.setContent(`<!doctype html><html><body>
+    <label><input type="checkbox" aria-label="Automatic" checked></label>
+    <div class="SearchFiltersGroup-FilterWrapper_transmission-a"><span class="SearchFiltersGroup-Filter_isActive"></span></div>
+    <select aria-label="Sort by"><option value="Recommended">Most popular</option><option value="Price" selected>Price</option></select>
+    <div id="list" style="min-height: 3000px">${secondPage}</div>
+    <div class="Pagination"><div class="Pagination-Pages"><button class="Pagination-Button">1</button>
+      <button class="Pagination-Button" aria-current="page">2</button></div></div>
+    <script>
+      const list = document.querySelector("#list");
+      const [first, second] = document.querySelectorAll(".Pagination-Button");
+      first.addEventListener("click", () => {
+        list.innerHTML = ${JSON.stringify(cheapest)};
+        second.removeAttribute("aria-current");
+        first.setAttribute("aria-current", "page");
+        setTimeout(() => window.scrollTo(0, 400), 50);
+      });
+      document.querySelector("select").addEventListener("change", ({ target }) => {
+        if (target.value === "Recommended") list.innerHTML = ${JSON.stringify(popular)};
+      });
+    </script></body></html>`);
+  const scraper = new DiscoverCarsScraper({
+    baseUrl: "https://www.discovercars.com", artifactsDir: os.tmpdir(), currency: "PLN", headless: true, locations: ["Warsaw"],
+    pickupDate: "2027-01-20", dropoffDate: "2027-01-22", speedMode: "fast", transmissionFilter: "automatic"
+  });
+  const result = await scraper.captureRecommendedRankingFromDom(page, "Warsaw");
+  assert.equal(result.status, "confirmed", JSON.stringify(result));
+  assert.equal(result.top_offer.provider_name, "Popular");
+});
