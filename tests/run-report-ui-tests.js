@@ -252,8 +252,9 @@ async function testFirstTables(browser) {
   for (const [query, arrived] of [["?branches=all", 0], ["?from=2026-08-24", 1]]) {
     half = await openHalfLoaded(browser, lookalikeHtml, query, { arrived });
     for (let index = 0; index < 8; index += 1) {
+      const received = await half.page.evaluate(() => document.documentElement.textContent.length);
       half.send(3001);
-      await half.page.waitForTimeout(100);
+      await half.page.waitForFunction((length) => document.documentElement.textContent.length > length, received);
     }
     await half.finish();
     const whole = await openHalfLoaded(browser, lookalikeHtml, query, { arrived: 0 });
@@ -354,7 +355,8 @@ async function run() {
   });
 
   try {
-    await testFirstTables(browser);
+    const firstTables = testFirstTables(browser); // own pages, so it runs next to the checks below
+    firstTables.catch(() => {}); // reported by the await at the end
     await page.goto(pathToFileURL(reportPath).href);
 
     assert.equal(await page.locator(".scenario:visible").count(), 20);
@@ -441,9 +443,11 @@ async function run() {
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 
     const copyBounds = await page.locator("#copy-view").boundingBox();
+    await page.clock.install();
     await page.locator("#copy-view").click();
     assert.match(await page.locator("#view-feedback").innerText(), /lokalny plik/);
     assert.equal((await page.locator("#copy-view").boundingBox()).width, copyBounds.width);
+    await page.clock.fastForward(5000);
     await page.waitForFunction(() => !document.querySelector("#view-feedback").classList.contains("is-open"), null, { timeout: 7000 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.locator("#filter-duration > summary").click();
@@ -498,6 +502,7 @@ async function run() {
     await page.reload();
     assert.equal(await page.locator(".scenario").count(), 1, "Opening directly in print media must render results");
     assert.deepEqual(browserErrors, []);
+    await firstTables;
   } finally {
     await browser.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

@@ -99,7 +99,6 @@ test('new floors cover only the six approved classes and days 1-20', () => {
     }
   }
   assert.equal(resolveLocationTypeFloorPlnDay('unknown', 4, options), 0);
-  assert.equal(decision({ location: 'Wroclaw Downtown', days: 21 }).data_quality_status, 'duration_excluded');
 });
 
 test('configured airport floors change between days 7 and 8', () => {

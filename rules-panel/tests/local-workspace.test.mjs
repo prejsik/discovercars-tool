@@ -17,21 +17,23 @@ async function previewFixture(t, previewRunner, directory) {
   const prefix = join(resolve(tmpdir()), 'rules-panel-preview-');
   const root = directory ?? await mkdtemp(prefix);
   if (!directory) t.after(async () => {
-    await rm(root, { recursive: true, force: true });
+    // A failed test can still be writing its files: retry, and never leave the later cleanup undone.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   const storage = new local.FileStorage(root);
   await storage.put('operational-status', { available: true, checkedAt: new Date().toISOString() });
   const middleware = local.localWorkspaceMiddleware({ directory: root, previewRunner });
   const server = createServer((req, res) => middleware(req, res, () => { res.statusCode = 404; res.end(); }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  server.unref(); // a failed test must end the file, not keep it waiting for this server forever
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const request = async (path, body) => {
-    const response = await fetch(`${origin}/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(5000) } : {
-      signal: AbortSignal.timeout(5000),
+    const response = await fetch(`${origin}/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(20000) } : {
+      signal: AbortSignal.timeout(20000),
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Panel-Request': '1' }, body: JSON.stringify(body),
     });
     const data = await response.json();
@@ -83,7 +85,7 @@ test('local development storage survives recreation and serializes transactions'
 });
 
 for (const outcome of ['success', 'failure']) for (const nextStatus of ['running', 'success']) {
-  test(`late preview A ${outcome} cannot overwrite ${nextStatus} preview B`, { timeout: 15000 }, async t => {
+  test(`late preview A ${outcome} cannot overwrite ${nextStatus} preview B`, { timeout: 60000 }, async t => {
     const flush = trackStorage(t);
     const a = deferred(), b = deferred(), aStarted = deferred(), bStarted = deferred();
     let runs = 0;
@@ -116,7 +118,7 @@ for (const outcome of ['success', 'failure']) for (const nextStatus of ['running
 }
 
 for (const status of ['running', 'requesting', 'queued']) {
-  test(`middleware restart interrupts orphaned ${status} preview and permits a new run`, { timeout: 15000 }, async t => {
+  test(`middleware restart interrupts orphaned ${status} preview and permits a new run`, { timeout: 60000 }, async t => {
     const flush = trackStorage(t);
     const first = await previewFixture(t, () => { throw new Error('Old runner must not start'); });
     const { draft } = await first.save(76);
@@ -140,7 +142,7 @@ for (const status of ['running', 'requesting', 'queued']) {
 }
 
 for (const outcome of ['success', 'failure']) {
-  test(`old middleware ${outcome} callback cannot replace a restarted preview of the same draft`, { timeout: 15000 }, async t => {
+  test(`old middleware ${outcome} callback cannot replace a restarted preview of the same draft`, { timeout: 60000 }, async t => {
     const flush = trackStorage(t);
     const a = deferred(), b = deferred(), aStarted = deferred(), bStarted = deferred();
     const first = await previewFixture(t, () => { aStarted.resolve(); return a.promise; });

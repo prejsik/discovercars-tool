@@ -94,6 +94,7 @@ for (const mode of ["local", "hosted-preview"]) {
       await page.getByText('Konfiguracja techniczna', { exact: true }).click();
       const timestamp=page.locator('time');
       assert.equal(await timestamp.getAttribute('datetime'),loadedAt);
+      // GOOD TEST: caught a changed date format of the price snapshot (29.12.2026).
       assert.match(await timestamp.innerText(),/15\.10\.2026.*11:30/);
       const sources = await page.locator("main").innerText();
       assert.match(sources, hosted ? /Podgląd online/ : /Tryb lokalny/);

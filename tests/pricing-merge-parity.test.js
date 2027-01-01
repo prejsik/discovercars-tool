@@ -378,6 +378,7 @@ test("jsonEqualWithSharedRef preserves exact JSON.stringify semantics for key-or
   }
 });
 
+// GOOD TEST: caught a shortcut that skipped the full check of verified prices (27.12.2026).
 test("tampered dom_repricing, fingerprints, key order, NaN, and corrupt shards fail closed", async () => {
   const options = makeValidPricingOptions();
   const payload = {

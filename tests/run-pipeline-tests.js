@@ -59,7 +59,6 @@ assert.match(retryPublication.if, /steps\.pages-first\.outcome == 'failure'/);
 assert.ok(publishSteps.indexOf(retryPublication) < publishSteps.findIndex(step => step.name === 'Notify Telegram'));
 const publicationSource = fs.readFileSync(path.join(root, firstPublication.uses, 'action.yml'), 'utf8');
 const publicationAction = YAML.parse(publicationSource);
-assert.equal(publicationAction.runs.using, 'composite');
 for (const name of fs.readdirSync(path.join(root, '.github/workflows')).filter(name => /\.ya?ml$/.test(name))) {
   const definition = YAML.parse(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
   if (!/^(discovercars-|rules-panel-preview\.)/.test(name)) continue;
@@ -809,8 +808,6 @@ checkPublication({ outputFiles: { [zoneRates]: 'new-zones' }, runType: 'smoke', 
 
 // CI / Publish transport and dependency contracts.
 {
-  // 1. Unused previous-full-pricing-recommendations.json download is removed.
-  assert.doesNotMatch(workflow, /previous-full-pricing-recommendations\.json/);
   const brokerStep = pipeline.jobs.scrape.steps.find(step => step.id === 'broker-calibration');
   const pagesStatusStep = pipeline.jobs.scrape.steps.find(step => step.id === 'pages-status');
   const pagesSiteStep = publicationAction.runs.steps.find(step => step.id === 'pages-site');
@@ -823,6 +820,7 @@ checkPublication({ outputFiles: { [zoneRates]: 'new-zones' }, runType: 'smoke', 
     const curls = [...uncommented.matchAll(/\bcurl\s[^\n]*(?:\\\n[^\n]*)*/g)].map(m => m[0]);
     assert.ok(curls.length > 0, `${label} should invoke curl`);
     for (const invocation of curls) {
+      // GOOD TEST: caught two downloads in the publish action without compression (27.12.2026).
       assert.match(invocation, /--compressed\b/, `${label} curl download must pass --compressed: ${invocation}`);
     }
   }

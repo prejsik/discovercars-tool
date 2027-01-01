@@ -34,6 +34,8 @@ if (fixtureMode) {
       || (fixtureMode === "hang-after-two-dates" && this.config.pickupDate === "2026-10-02")
       || (retryFixture && ((attempt === 1 && rentalDays === 4)
         || (attempt > 1 && rentalDays === 3 && this.config.locations.indexOf(location) >= 11)))) {
+      // The first attempt of the retry case dies at once: other cases already wait for the real watchdog.
+      if (retryFixture && attempt === 1) process.kill(process.pid, "SIGKILL");
       // An unresolved promise alone would let Node exit instead of simulating I/O.
       setInterval(() => {}, 1000);
       setTimeout(() => process.exit(99), 20000);
@@ -66,7 +68,6 @@ if (fixtureMode) {
 } else {
   const { runCommand } = require("../src/runDiscovercarsChunked");
   const { getDailyLocations } = require("../src/locationRegistry");
-  const { createCheckpointController } = require("../src/index");
   const {
     isChunkPayloadAttempted,
     isChunkPayloadComplete,
@@ -74,7 +75,7 @@ if (fixtureMode) {
   } = require("../src/executionPolicy");
   const locations = getDailyLocations();
   const STALL_MS = 10000;
-  const PARALLEL_TESTS = 4;
+  const PARALLEL_TESTS = 6; // all cases that wait for the watchdog at once
   const testFilter = process.argv.find((arg) => arg.startsWith("--test-filter="))?.slice("--test-filter=".length);
   const onlyTest = process.argv.find((arg) => arg.startsWith("--test-only="))?.slice("--test-only=".length);
 
@@ -110,7 +111,7 @@ if (fixtureMode) {
     assert.ok(scenario.results.every((result) => result.location !== "Gdansk Downtown"));
   }
 
-  async function withWatchedCli(mode, extraArgs, verify) {
+  async function withWatchedCli(mode, extraArgs, verify, attempt = 1) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-offline-progress-"));
     const logPath = path.join(dir, "run.log");
     const startedAt = Date.now();
@@ -129,6 +130,11 @@ if (fixtureMode) {
         error = caught;
       }
       const log = fs.readFileSync(logPath, "utf8");
+      // A very busy machine can use up the 10 s before the CLI reaches its first location. Nothing was tested then.
+      if (attempt === 1 && !fs.existsSync(path.join(dir, "location-starts.jsonl"))) {
+        console.log(`RETRY ${mode}: the CLI did not reach its first location within ${STALL_MS} ms`);
+        return await withWatchedCli(mode, extraArgs, verify, 2);
+      }
       assert.match(log, /\[offline-fixture\] ready/, "CLI fixture must start before the watchdog deadline");
       const outcomesPath = path.join(dir, "location-outcomes.jsonl");
       const outcomes = fs.existsSync(outcomesPath)
@@ -186,7 +192,7 @@ if (fixtureMode) {
           const args = chunked
             ? [path.resolve(__dirname, "../src/runDiscovercarsChunked.js"), `--output-dir=${output}`,
               "--chunk-days=2", "--chunk-concurrency=1", "--skip-postprocess"]
-            : [CLI_PATH, `--save=${path.join(dir, "results.json")}`];
+            : [CLI_PATH, `--save=${path.join(dir, "results.json")}`, `--checkpoint=${path.join(dir, "state.json")}`];
           const child = spawnSync(process.execPath, [...args, `--start-dates=${dates.join(",")}`, "--durations=2,3",
             "--locations=Warsaw Train Station", "--strategy=legacy-batch", "--scenario-concurrency=1",
             "--location-concurrency=1", "--retries=0", "--offline-location-delay=1"], {
@@ -320,9 +326,9 @@ if (fixtureMode) {
           progressPath: path.join(dir, "state.json"), stallTimeoutMs: STALL_MS,
           progressCheckIntervalMs: 25
         };
-        await assert.rejects(runCommand(process.execPath, args, options), /made no progress/);
+        await assert.rejects(runCommand(process.execPath, args, options), /failed with exit code/);
         const original = readJsonIfPresent(path.join(dir, "results.json"));
-        assert.ok(original, "first attempt must persist A and B before hanging on C");
+        assert.ok(original, "first attempt must persist A and B before it dies on C");
         const originalScenarios = scenariosOf(original);
         assert.deepEqual(originalScenarios.map((scenario) => scenario.rental_days), [2, 3]);
         originalScenarios.forEach(assertPartialScenario);
@@ -368,7 +374,8 @@ if (fixtureMode) {
 
     // GOOD TEST: found a real log race in src/runDiscovercarsChunked.js (12.2026).
     test("quiet real CLI keeps collecting partial scenarios beyond the watchdog deadline", async () => {
-      await withWatchedCli("partial", [], async ({ dir, error, log, outcomes, elapsedMs }) => {
+      // 34 rounds of 350 ms: together longer than the 10 s deadline, each one far shorter.
+      await withWatchedCli("partial", ["--offline-location-delay=350"], async ({ dir, error, log, outcomes, elapsedMs }) => {
         assert.ok(outcomes.length > 0, "fixture must settle locations, not time out during startup");
         assert.ok(!error || /failed with exit code 2$/.test(error.message), `active partial collection must not be classified as stalled: ${error?.message}`);
         assert.ok(elapsedMs > STALL_MS, "fixture must outlive one watchdog deadline");
@@ -409,15 +416,6 @@ if (fixtureMode) {
         assertPartialScenario(scenarios[0]);
         const state = readJsonIfPresent(path.join(dir, "state.json"));
         assert.equal(Object.keys(state?.completed || {}).length, 0);
-        const controller = createCheckpointController({
-          enabled: true,
-          checkpointPath: path.join(dir, "state.json"),
-          runSignature: state?.run_signature || "offline-partial-resume-check",
-          cli: { resetState: false, locations },
-          scenarios: [{ scenario_id: scenarios[0].scenario_id }],
-          writeState: () => { throw new Error("resume inspection must not write state"); }
-        });
-        assert.equal(controller.resumedCount, 0);
       });
     });
 

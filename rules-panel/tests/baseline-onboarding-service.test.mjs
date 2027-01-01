@@ -161,6 +161,7 @@ test('unchanged coverage reports no removed pairs and publishes without confirma
   assert.deepEqual(ctx.writes[0].removedPairs, []);
 });
 
+// GOOD TEST: guards the 2.12.2026 incident, a price list of another rate package used as the base.
 test('a workbook of another rate package (POA) cannot be checked or published as the FP baseline', async () => {
   const ctx = await setup();
   const input = { ...ctx.input, content: Buffer.from(workbook(['WALO'], 'Rental rates for packages: INCLUSIVE POA')).toString('base64') };

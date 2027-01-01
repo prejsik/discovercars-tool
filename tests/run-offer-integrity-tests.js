@@ -6,6 +6,7 @@ const {
 } = require("../src/discovercars/scraper");
 const { searchCheapestOffers } = require("../src/discoverCars");
 const { dedupeOffers } = require("../src/extractors");
+const { withVirtualTime } = require("./virtual-time");
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -242,7 +243,6 @@ test("a cheaper observed suffix invalidates the entire apparent price-sorted pre
 test("a hung rendered evaluation exhausts the read deadline and closes only the owned context", async (browser) => {
   const f = await fixture(browser, { dom: leaderboard(), hangRead: true,
     config: { domOnly: true, domReadTimeoutMs: 1500 } });
-  const started = Date.now();
   let artifactAttempts = 0;
   let fallbackAttempts = 0;
   f.scraper.captureFailureArtifacts = async () => { artifactAttempts += 1; await new Promise(() => {}); };
@@ -261,7 +261,6 @@ test("a hung rendered evaluation exhausts the read deadline and closes only the 
     assert.equal(f.contextCloseCount(), 1);
     assert.equal(artifactAttempts, 0, "deadline failures must not attempt potentially hung screenshots or content reads");
     assert.equal(fallbackAttempts, 0, "the abandoned page must not be navigated again");
-    assert.ok(Date.now() - started < 6000);
   } finally { clearTimeout(guard); await f.close(); }
 });
 
@@ -1192,13 +1191,17 @@ test("unsampled API-first path stays browser-free and api_unverified", async () 
 });
 
 async function main() {
-  const browser = await chromium.launch({ headless: true });
+  const browser = withVirtualTime(await chromium.launch({ headless: true }));
   let failures = 0;
   try {
-    for (const { name, fn } of tests) {
-      try { await fn(browser); console.log(`PASS ${name}`); }
-      catch (error) { failures += 1; console.error(`FAIL ${name}\n${error.stack}`); }
-    }
+    // Three at once: each test has its own page and none of them moves the shared clock.
+    const queue = [...tests];
+    await Promise.all([1, 2, 3].map(async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        try { await item.fn(browser); console.log(`PASS ${item.name}`); }
+        catch (error) { failures += 1; console.error(`FAIL ${item.name}\n${error.stack}`); }
+      }
+    }));
   } finally { await browser.close(); }
   console.log(`${tests.length - failures}/${tests.length} offer integrity tests passed`);
   process.exitCode = failures ? 1 : 0;

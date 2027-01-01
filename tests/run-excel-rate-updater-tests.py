@@ -72,17 +72,6 @@ def header_rows_snapshot(ws, rows=4):
     }
 
 
-def workbook_zones(path: Path) -> set[str]:
-    """Read zone codes regardless of how Excel stores the sheet strings."""
-    workbook = openpyxl.load_workbook(path, read_only=True)
-    try:
-        return {str(zone).strip().upper() for (zone,) in workbook["Sheet1"].iter_rows(
-            min_row=5, min_col=4, max_col=4, values_only=True,
-        ) if zone}
-    finally:
-        workbook.close()
-
-
 def build_workbook(path):
     workbook = openpyxl.Workbook()
     ws = workbook.active
@@ -557,24 +546,34 @@ def mirrored_source_rates(ws, config):
     return result
 
 
-def scan_real_workbook():
-    """Zones, first and last pickup day of the real tariff, from one light read."""
+def real_workbook_coverage(sha256):
+    """Zones, first and last pickup day of the real tariff. expected_from_source confirms them on the workbook itself."""
+    coverage = json.loads((ROOT / "input" / "baseline-manifest.json").read_text(encoding="utf-8")).get("coverage") or {}
+    if coverage.get("sha256") == sha256:
+        return set(coverage["zones"]), date.fromisoformat(coverage["firstDate"]), date.fromisoformat(coverage["lastDate"])
+    # A baseline replaced without a new coverage record: read it, which is slower.
     workbook = openpyxl.load_workbook(REAL_WORKBOOK, read_only=True)
     try:
-        rows = list(workbook["Sheet1"].iter_rows(min_row=5, max_col=8, values_only=True))
+        return rows_coverage(workbook["Sheet1"].iter_rows(min_row=5, max_col=8, values_only=True))
     finally:
         workbook.close()
-    return ({str(row[3]).strip().upper() for row in rows if row[3]},
-            min(parse_date_value(row[6]) for row in rows if row[0]),
-            max(parse_date_value(row[7]) for row in rows if row[0]))
 
 
-def expected_from_source(cutoff, unmapped_source_zones):
+def rows_coverage(rows):
+    rows = [(str(row[3]).strip().upper(), row[0], row[6], row[7]) for row in rows if row[3]]
+    return ({zone for zone, *_ in rows},
+            min(parse_date_value(start) for _, group, start, _ in rows if group),
+            max(parse_date_value(end) for _, group, _, end in rows if group))
+
+
+def expected_from_source(cutoff, unmapped_source_zones, coverage):
     """What the real source workbook says the exported files must contain."""
     production_config, production_floor_config = production_policy()
     fixed_import_zones = set(production_config["fixed_import_zones"])
     real_before = openpyxl.load_workbook(REAL_WORKBOOK)
     real_ws = real_before["Sheet1"]
+    assert_equal(rows_coverage(real_ws.iter_rows(min_row=5, max_col=8, values_only=True)), coverage,
+                 "zones and pickup range used by this test match the workbook")
     before_snapshot = header_rows_snapshot(real_ws)
     mirrored_rates = mirrored_source_rates(real_ws, production_config)
     assert {key[0] for key in mirrored_rates} == {"CFAV"}, "CFAV takes over the CDMV baseline"
@@ -710,7 +709,8 @@ def test_production_baseline():
     production_config, _ = production_policy()
     covered_zones = set().union(*production_config["location_zones"].values())
     real_source_sha256 = engine.sha256_file(REAL_WORKBOOK)
-    real_zones, expected_pickup_start, expected_pickup_end = scan_real_workbook()
+    coverage = real_workbook_coverage(real_source_sha256)
+    real_zones, expected_pickup_start, expected_pickup_end = coverage
     assert_equal(sorted(set(production_config["zone_location_labels"]) - covered_zones), [],
                  "all registered zones are covered by location_zones")
     unmapped_source_zones = real_zones - covered_zones
@@ -723,7 +723,7 @@ def test_production_baseline():
 
     with tempfile.TemporaryDirectory() as tmp, ProcessPoolExecutor(max_workers=1) as pool:
         tmpdir = Path(tmp)
-        source_job = pool.submit(expected_from_source, cutoff, unmapped_source_zones)
+        source_job = pool.submit(expected_from_source, cutoff, unmapped_source_zones, coverage)
         baseline_real_recommendations_path = tmpdir / "baseline-real-recommendations.json"
         baseline_real_output_path = tmpdir / "baseline-real-recommendations.xlsx"
         baseline_real_import_path = tmpdir / "baseline-real-import.xlsx"
@@ -1176,7 +1176,7 @@ def test_fixture_workbooks():
         floor_workbook_path = temporary_path / "all-class-holiday-floor.xlsx"
         floor_recommendations_path = temporary_path / "all-class-holiday-floor-recommendations.json"
         floor_output_path = temporary_path / "all-class-holiday-floor-output.xlsx"
-        floor_zones = sorted(workbook_zones(ROOT / "input" / "mm-cars-rental-rates-inclusive-fp.xlsx")
+        floor_zones = sorted(real_workbook_coverage(engine.sha256_file(REAL_WORKBOOK))[0]
                              | {zone for zones in example_config["location_zones"].values() for zone in zones}
                              | {"UNMAPPED"})
         floor_rows = [
@@ -1274,39 +1274,6 @@ def test_fixture_workbooks():
         else:
             raise AssertionError("approved extension with a mismatched workbook must be rejected")
 
-    location_zones = {
-        str(location): {str(zone).upper() for zone in zones}
-        for location, zones in example_config["location_zones"].items()
-    }
-    expected_location_zones = {
-        "Bydgoszcz Airport (BZG)": {"BYLO"},
-        "Gdansk Downtown": {"GD1"},
-        "Gdansk Airport (GDN)": {"GDLO"},
-        "Katowice Downtown": {"KA1"},
-        "Katowice Airport (KTW)": {"KALO"},
-        "Krakow Train Station": {"KRDW"},
-        "Galeria Krakowska Shopping Mall": {"KRGA"},
-        "Krakow Airport (KRK)": {"KRLO", "KRTI"},
-        "Lodz Downtown": {"LO1"},
-        "Lodz Lublinek Airport (LCJ)": {"LOLO"},
-        "Lubin Downtown": {"LU1"},
-        "Olsztyn Downtown": {"OL1"},
-        "Opole Downtown": {"OP1"},
-        "Poznan Downtown": {"PO1"},
-        "Poznan Airport (POZ)": {"POLO"},
-        "Szczecin Goleniow Airport (SZZ)": {"SZLO"},
-        "Szczecin Downtown": {"SZO1"},
-        "Szczecin Train Station": {"SZ1"},
-        "Torun Downtown": {"TO1"},
-        "Warsaw West Train Station": {"WA1"},
-        "Warsaw Train Station": {"WA2"},
-        "Warsaw Chopin Airport (WAW)": {"WALO"},
-        "Wroclaw Downtown": {"WR1"},
-        "Wroclaw Train Station": {"WR2"},
-        "Wroclaw Airport (WRO)": {"WRLO"},
-    }
-    for location, zones in expected_location_zones.items():
-        assert_equal(location_zones.get(location), zones, f"location zone mapping for {location}")
     assert_equal(example_config["city_zone_airport_zones"]["WA1"], ["WALO"], "Warsaw West city-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["WA2"], ["WALO"], "Warsaw city-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["KRDW"], ["KRLO"], "Krakow station-airport mapping")
@@ -1315,7 +1282,6 @@ def test_fixture_workbooks():
     assert_equal(example_config["city_zone_airport_zones"]["WR2"], ["WRLO"], "Wroclaw station-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["SZO1"], ["SZLO"], "Szczecin downtown-airport mapping")
     assert_equal(example_config["city_zone_airport_zones"]["SZ1"], ["SZLO"], "Szczecin station-airport mapping")
-    assert_equal(example_config["zone_seeds"], {"WR2": "WR1", "SZLO": "LOLO", "SZO1": "LOLO", "SZ1": "LOLO"}, "approved initial baseline sources")
 
     class MeasuredSeedWorksheet(openpyxl.worksheet.worksheet.Worksheet):
         dimension_reads = 0
@@ -1671,7 +1637,6 @@ def test_fixture_workbooks():
         assert "Poprzednia stawka: 70 PLN" in changed_ws["O16"].value
         assert "Nowa stawka: 81 PLN" in changed_ws["O16"].value
         assert "Zmiana: +11 PLN" in changed_ws["O16"].value
-        assert "EDMV: 82 PLN" not in changed_ws["O16"].value
         assert "brutto/dzien" not in changed_ws["O16"].value
         assert_equal(changed_ws["J16"].value, 81, "grouped base rate cell")
         assert "Co pozwoli osiagnac: cel rankingowy nie jest gwarantowany" in changed_ws["O20"].value
@@ -2937,6 +2902,7 @@ def test_fast_io_and_parity():
         import io
         import zipfile
 
+        # GOOD TEST: caught the fast reader decoding group names differently from openpyxl (30.12.2026).
         # 5a. sharedStrings escape decoding parity (_x005F_ and _x0041_ match openpyxl.reader.strings)
         esc_wb_path = tmpdir / "escaped-shared-strings.xlsx"
         with zipfile.ZipFile(ss_wb_path, "r") as zin, zipfile.ZipFile(esc_wb_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:

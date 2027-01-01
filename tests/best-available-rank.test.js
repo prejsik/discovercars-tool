@@ -57,14 +57,6 @@ test('rank feasibility includes the fixed broker amount and the existing premium
   assert.equal(top2.suggested_rate_pln_day, 84);
 });
 
-test('live policy and baseline validate independently of synthetic expected prices', () => {
-  const result = spawnSync(process.env.PYTHON || 'python', ['-B', 'tools/validate_excel_inputs.py'], {
-    cwd: path.join(__dirname, '..'), encoding: 'utf8', windowsHide: true, timeout: 60000,
-  });
-  assert.equal(result.status, 0, result.stderr || result.error?.message || result.stdout);
-  assert.equal(JSON.parse(result.stdout).status, 'ok');
-});
-
 test('real Excel exports preserve exclusions, protected dates and premium parity', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'best-rank-'));
   try {

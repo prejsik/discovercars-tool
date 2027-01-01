@@ -124,6 +124,7 @@ test("streaming reduction retains full decisions and verifies duplicate recommen
   assert.notEqual(invalid.status, 0);
 });
 
+// GOOD TEST: caught in CI an import that made the request check need npm packages (27.12.2026).
 test("validate CLI authenticates before npm installation without node_modules or scraper imports", async (t) => {
   const { request, snapshot } = await fixture();
   request.requestedAt = new Date().toISOString();

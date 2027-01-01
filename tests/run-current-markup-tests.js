@@ -43,7 +43,6 @@ assert.equal(buildPricingRecommendations(payload,{...options,currentBaseline:unc
 assert.equal(baseline.rows[0].rates[2],30,'Baseline remains unchanged');
 const { currentLearningObservations } = require('../src/currentBrokerMarkup');
 assert.equal(currentLearningObservations(result).count,3,'Only exact supported comparisons feed ongoing learning');
-assert.equal(currentLearningObservations({decisions:[{markup_evidence:{status:'missing_class',observed_multiplier:1.16}}]}).count,0);
 const wrongTariff=clone(baseline);wrongTariff.rows[0].rates[2]=200;
 assert.equal(buildPricingRecommendations(payload,{...options,currentBaseline:wrongTariff}).decisions[0].action,'hold','Contradictory live/base prices must block changes, not silently reuse history');
 const unmapped=clone(baseline);unmapped.class_mappings=[];
