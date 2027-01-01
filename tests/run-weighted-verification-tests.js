@@ -92,11 +92,11 @@ test("deterministic weighted greedy lowers maximum predicted load compared with 
 });
 
 test("queued verification waves leave shards with nearest dates until last without changing weighted loads", () => {
-  const current = base([1, 1, 1, 1, 1, 1, 1, 1]);
-  const report = buildRecommendationWorkload({ current, shardCount: 8 });
-  assert.deepEqual(report.matrix.shard, [7, 6, 5, 4, 3, 2, 1, 0]);
-  assert.deepEqual(report.cost_plan.shards.map((shard) => shard.estimated_cost_ms), Array(8).fill(30000));
-  assert.equal(report.max_parallel, 6);
+  const current = base(Array(10).fill(1));
+  const report = buildRecommendationWorkload({ current, shardCount: 10 });
+  assert.deepEqual(report.matrix.shard, [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  assert.deepEqual(report.cost_plan.shards.map((shard) => shard.estimated_cost_ms), Array(10).fill(30000));
+  assert.equal(report.max_parallel, 8);
   assert.equal(report.estimated_runner_waves, 2);
 });
 
