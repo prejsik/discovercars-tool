@@ -2576,6 +2576,88 @@ class DiscoverCarsScraper {
   }
 
   async captureRecommendedRankingFromDom(page, location) {
+    const ranking = await this.captureRecommendedAfterPriceSort(page, location);
+    // Both orders can open with the same cards, so a list that did not change proves nothing either way.
+    // A results page opened in a clean session starts in the Recommended order; the site remembers a chosen order within a session.
+    if (!["recommended_refresh_unconfirmed", "recommended_page_refresh_unconfirmed"].includes(ranking.reason)) return ranking;
+    const fresh = await this.captureRecommendedFromFreshPage(page, location);
+    return fresh.status === "confirmed" ? fresh : ranking;
+  }
+
+  async captureRecommendedFromFreshPage(page, location) {
+    const failed = (reason) => ({ status: "failed", reason });
+    const url = page.url();
+    if (!/^https?:/i.test(url)) return failed("recommended_fresh_page_unavailable");
+    const deadline = Date.now() + 30_000;
+    const bounded = (operation) => withinDomDeadline(operation, deadline);
+    let context = null;
+    try {
+      context = await page.context().browser().newContext({ viewport: page.viewportSize(), locale: "en-US" });
+      await this.configureContext(context);
+      const fresh = await context.newPage();
+      fresh.setDefaultTimeout(30_000);
+      await bounded(fresh.goto(url, { waitUntil: "domcontentloaded" }));
+      await bounded(fresh.locator(".SearchList-Card").first().waitFor({ state: "visible" }));
+      await bounded(fresh.locator("select[aria-label='Sort by']:visible, .SearchSorting-NativeSelectOverlay:visible").first().waitFor());
+      const readState = async () => {
+        await bounded(fresh.evaluate(() => window.scrollTo(0, 0)));
+        const state = {};
+        await bounded(this.extractOffersFromDom(fresh, location, { readState: state }));
+        return state;
+      };
+      if (!(await readState()).recommendedConfirmed) return failed("recommended_not_default");
+      // Filtering keeps the order, so the first automatic card is the same before and after the filter settles.
+      await bounded(this.prepareAutomaticDomSearch(fresh, deadline, { sortByPrice: false }));
+      await bounded(fresh.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {}));
+
+      let previousCards = null;
+      while (Date.now() < deadline) {
+        const state = await readState();
+        const ready = state.recommendedConfirmed && state.automaticConfirmed && !state.pending && state.atTop
+          && state.indexed && state.cards?.[0]?.index === 0 && (!state.pagination || state.pagination.page === 1);
+        const cards = ready ? JSON.stringify(state.cards) : null;
+        if (cards && cards === previousCards) return this.describeRecommendedTop(state.cards[0].offer, location);
+        previousCards = cards;
+        await bounded(fresh.waitForTimeout(250));
+      }
+      return failed("recommended_results_not_stable");
+    } catch {
+      return failed("recommended_observation_failed");
+    } finally {
+      await context?.close().catch(() => {});
+    }
+  }
+
+  describeRecommendedTop(firstOffer, location) {
+    const failed = (reason) => ({ status: "failed", reason });
+    if (!firstOffer || firstOffer.source !== "dom" || !normalizeWhitespace(firstOffer.provider)
+      || !Number.isFinite(firstOffer.totalPrice) || firstOffer.totalPrice <= 0) {
+      return failed("recommended_top_offer_missing");
+    }
+    if (normalizeCurrency(firstOffer.currency) !== "PLN") {
+      return failed("recommended_top_offer_not_pln");
+    }
+    if (normalizeTransmission(firstOffer.transmission) !== "automatic") {
+      return failed("recommended_top_offer_not_automatic");
+    }
+
+    return {
+      status: "confirmed",
+      sort: "Recommended",
+      transmission: "automatic",
+      top_offer: {
+        provider_name: normalizeWhitespace(firstOffer.provider),
+        total_price: firstOffer.totalPrice,
+        currency: "PLN",
+        transmission: "automatic",
+        ...(isMmCarsRentalProvider(firstOffer.provider) && !this.isOwnMmOffer(firstOffer, location)
+          ? { foreign_mm_station: firstOffer.pickupStation || "unknown" } : {})
+      },
+      observed_at: new Date().toISOString()
+    };
+  }
+
+  async captureRecommendedAfterPriceSort(page, location) {
     const failed = (reason) => ({ status: "failed", reason });
     const deadline = Date.now() + 10_000;
     const actionTimeout = () => Math.max(1, Math.min(1500, deadline - Date.now()));
@@ -2843,31 +2925,7 @@ class DiscoverCarsScraper {
       if (stableReads < 2) {
         return failed("recommended_results_not_stable");
       }
-      if (!firstOffer || firstOffer.source !== "dom" || !normalizeWhitespace(firstOffer.provider)
-        || !Number.isFinite(firstOffer.totalPrice) || firstOffer.totalPrice <= 0) {
-        return failed("recommended_top_offer_missing");
-      }
-      if (normalizeCurrency(firstOffer.currency) !== "PLN") {
-        return failed("recommended_top_offer_not_pln");
-      }
-      if (normalizeTransmission(firstOffer.transmission) !== "automatic") {
-        return failed("recommended_top_offer_not_automatic");
-      }
-
-      return {
-        status: "confirmed",
-        sort: "Recommended",
-        transmission: "automatic",
-        top_offer: {
-          provider_name: normalizeWhitespace(firstOffer.provider),
-          total_price: firstOffer.totalPrice,
-          currency: "PLN",
-          transmission: "automatic",
-          ...(isMmCarsRentalProvider(firstOffer.provider) && !this.isOwnMmOffer(firstOffer, location)
-            ? { foreign_mm_station: firstOffer.pickupStation || "unknown" } : {})
-        },
-        observed_at: new Date().toISOString()
-      };
+      return this.describeRecommendedTop(firstOffer, location);
     } catch (error) {
       return failed(error?.code === "DOM_READ_TIMEOUT"
         ? "recommended_observation_timeout"
@@ -2880,7 +2938,7 @@ class DiscoverCarsScraper {
     }
   }
 
-  async prepareAutomaticDomSearch(page, deadline) {
+  async prepareAutomaticDomSearch(page, deadline, { sortByPrice = true } = {}) {
     if (Date.now() >= deadline) return;
     await this.acceptCookies(page, { deadline });
     if (Date.now() >= deadline) return;
@@ -2895,6 +2953,7 @@ class DiscoverCarsScraper {
         if (!active) await row.locator(".SearchFiltersGroup-Filter").first().click({ timeout: timeout() }).catch(() => {});
       }
     }
+    if (!sortByPrice) return;
     const sort = page.locator("select[aria-label='Sort by']:visible, .SearchSorting-NativeSelectOverlay:visible").first();
     if (await sort.isVisible().catch(() => false)) {
       await sort.selectOption({ label: "Price" }, { timeout: timeout() }).catch(() => {});
