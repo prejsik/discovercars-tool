@@ -444,7 +444,11 @@ if (fixtureMode) {
       assert.ok(selected.length, "no test matches the filter");
       for (const item of selected) await runHere(item);
     } else {
-      const queue = [...tests];
+      // The two longest cases wait over 20 s each. Started last, they would stretch the whole run.
+      const startFirst = ["quiet real CLI keeps collecting", "regression: identical retry"]
+        .map((prefix) => tests.find(({ name }) => name.startsWith(prefix)));
+      assert.ok(startFirst.every(Boolean), "a case that starts first was renamed");
+      const queue = [...new Set([...startFirst, ...tests])];
       await Promise.all(Array.from({ length: PARALLEL_TESTS }, async () => {
         while (queue.length) await runInOwnProcess(queue.shift());
       }));
