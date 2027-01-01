@@ -3,6 +3,7 @@ const os = require("node:os");
 const test = require("node:test");
 const { chromium } = require("playwright");
 const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { withVirtualTime } = require("./virtual-time");
 
 function card({ provider, price, transmission = "Automatic transmission", id, index = id, indexed = true }) {
   const indexAttribute = indexed ? `data-search-list-card-index="${index}"` : "";
@@ -337,4 +338,84 @@ test("captures a requested Recommended offer when no policy callback is configur
 
   assert.equal(output.recommendedRankingByLocation.Warsaw.status, "confirmed");
   assert.equal(output.recommendedRankingByLocation.Warsaw.top_offer.provider_name, "Recommended First");
+});
+
+// Sorts and pages in the browser, like the live site on 1.01.2027: MM Cars Rental filled the first page in every order.
+function pagedResultsPage({ orders, sortApplied = true, sortDelayMs = 0, paginated = true, startPage = 1, scrollsAfterPaging = false, losesFirstClicks = false }) {
+  const cardsOf = (offers) => offers.map(([provider, price, id], index) => card({ provider, price, id, index })).join("");
+  const pages = Object.fromEntries(Object.entries(orders).map(([sort, list]) => [sort, list.map(cardsOf)]));
+  return `<!doctype html><html><body>
+    <label><input type="checkbox" aria-label="Automatic" checked></label>
+    <div class="SearchFiltersGroup-FilterWrapper_transmission-a"><span class="SearchFiltersGroup-Filter_isActive"></span></div>
+    <select aria-label="Sort by"><option value="Recommended">Most popular</option><option value="Price" selected>Price</option>
+      <option value="SupplierRating">Supplier rating</option></select>
+    <div id="list" style="min-height: 3000px"></div>
+    ${paginated ? `<div class="Pagination"><div class="Pagination-Pages"><button class="Pagination-Button">1</button>
+      <button class="Pagination-Button">2</button></div></div>` : ""}
+    <script>
+      const pages = ${JSON.stringify(pages)};
+      const buttons = [...document.querySelectorAll(".Pagination-Button")];
+      let order = "Price", page = ${startPage}, lostClick = null;
+      const render = () => {
+        document.querySelector("#list").innerHTML = pages[order][page - 1];
+        buttons.forEach((button, index) => index + 1 === page ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current"));
+      };
+      document.querySelector("select").addEventListener("change", ({ target }) => {
+        const chosen = target.value;
+        page = 1;
+        setTimeout(() => { if (${sortApplied}) order = chosen; render(); }, ${sortDelayMs});
+      });
+      buttons.forEach((button, index) => button.addEventListener("click", () => {
+        if (${losesFirstClicks} && lostClick !== index) { lostClick = index; return; }
+        lostClick = null;
+        page = index + 1;
+        render();
+        if (${scrollsAfterPaging}) setTimeout(() => window.scrollTo(0, 400), 300);
+      }));
+      render();
+    </script></body></html>`;
+}
+
+test("an unchanged first page counts as Recommended only when the second page proves that sorting works", async (t) => {
+  const browser = withVirtualTime(await chromium.launch({ headless: true }));
+  const context = await browser.newContext();
+  t.after(() => browser.close());
+  const mm = [["MM Cars Rental", "61.12", 1], ["MM Cars Rental", "61.12", 2]];
+  const [a, b, c] = [["Kaizen Rent", "90.00", 3], ["GO Rental Cars", "134.34", 4], ["Car Net", "150.00", 5]];
+  const sameFirstPage = { Price: [mm, [a, b]], Recommended: [mm, [b, a]], SupplierRating: [mm, [b, a]] };
+  const capture = async (options) => {
+    const page = await context.newPage();
+    const scraper = new DiscoverCarsScraper({
+      baseUrl: "https://www.discovercars.com", artifactsDir: os.tmpdir(), currency: "PLN", headless: true, locations: ["Poznan Downtown"],
+      pickupDate: "2027-01-06", dropoffDate: "2027-01-08", speedMode: "fast", transmissionFilter: "automatic"
+    });
+    await page.setContent(pagedResultsPage(options));
+    const result = await scraper.captureRecommendedRankingFromDom(page, "Poznan Downtown");
+    return { ...result, sortAfter: await page.locator("select").inputValue() };
+  };
+  const cases = [
+    { orders: sameFirstPage },
+    // Only the rating order differs; the site loses every first click on a page number and scrolls down after paging.
+    { orders: { ...sameFirstPage, Recommended: [mm, [a, b]], SupplierRating: [mm, [c, a]] }, startPage: 2,
+      losesFirstClicks: true, scrollsAfterPaging: true },
+    { orders: sameFirstPage, sortApplied: false },
+    { orders: { Price: [mm, [a, b]], Recommended: [mm, [a, b]], SupplierRating: [mm, [a, b]] } },
+    { orders: sameFirstPage, paginated: false },
+    // The label says Recommended at once, the real order with a competitor in front comes much later.
+    { orders: { ...sameFirstPage, Recommended: [[b, ...mm], [a, c]] }, sortDelayMs: 6000 }
+  ];
+  const results = [];
+  for (const options of cases) results.push(await capture(options));
+  const [differsFromPrice, differsFromRating, frozen, sameEverywhere, notPaginated, late] = results;
+  for (const confirmed of [differsFromPrice, differsFromRating]) {
+    assert.equal(confirmed.status, "confirmed", JSON.stringify(confirmed));
+    assert.equal(confirmed.top_offer.provider_name, "MM Cars Rental");
+    assert.equal(confirmed.top_offer.total_price, 61.12);
+  }
+  for (const rejected of [frozen, sameEverywhere, notPaginated]) {
+    assert.equal(rejected.status, "failed", JSON.stringify(rejected));
+    assert.equal(rejected.reason, "recommended_refresh_unconfirmed");
+  }
+  assert.notEqual(late.top_offer?.provider_name, "MM Cars Rental", "a late list must never confirm the old first offer");
+  for (const result of results) assert.equal(result.sortAfter, "Price");
 });

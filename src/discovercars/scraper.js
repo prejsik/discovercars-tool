@@ -2577,7 +2577,7 @@ class DiscoverCarsScraper {
 
   async captureRecommendedRankingFromDom(page, location) {
     const failed = (reason) => ({ status: "failed", reason });
-    const deadline = Date.now() + 10_000;
+    let deadline = Date.now() + 10_000;
     const actionTimeout = () => Math.max(1, Math.min(1500, deadline - Date.now()));
     const bounded = (operation) => withinDomDeadline(operation, deadline);
     const getCardTextSignature = () => page.evaluate(() => {
@@ -2600,8 +2600,14 @@ class DiscoverCarsScraper {
       }));
     });
     const readDomSnapshot = async () => {
-      const state = {};
+      let state = {};
       await bounded(this.extractOffersFromDom(page, location, { readState: state }));
+      if (!state.atTop) {
+        // The site can scroll down by itself after a page change: go back up and read again.
+        await bounded(page.evaluate(() => window.scrollTo(0, 0)));
+        state = {};
+        await bounded(this.extractOffersFromDom(page, location, { readState: state }));
+      }
       const identitySignature = JSON.stringify((state.cards || []).map(({ index, quoteKey, offer }) => [
         index,
         quoteKey || offer?.offerId || "",
@@ -2621,6 +2627,59 @@ class DiscoverCarsScraper {
       && (!state.pagination || state.pagination.page === 1);
     let sort = null;
     let sortChanged = false;
+    const readStableResultsPage = async (pageNumber, isSortShown, previousIdentity) => {
+      const pageDeadline = Math.min(deadline, Date.now() + 4000);
+      let previous = null;
+      while (Date.now() < pageDeadline) {
+        const snapshot = await readDomSnapshot();
+        const { state, identitySignature, textSignature } = snapshot;
+        const ready = state.automaticConfirmed && isSortShown(state) && !state.pending && indexedTopConfirmed(state)
+          && state.pagination?.page === pageNumber && identitySignature !== previousIdentity;
+        if (ready && previous?.identitySignature === identitySignature && previous.textSignature === textSignature) {
+          return identitySignature;
+        }
+        previous = ready ? snapshot : null;
+        await bounded(page.waitForTimeout(100));
+      }
+      return null;
+    };
+    const openResultsPage = async (pageNumber, isSortShown, previousIdentity) => {
+      const button = page.locator(".Pagination .Pagination-Pages button.Pagination-Button")
+        .filter({ hasText: new RegExp(`^${pageNumber}$`) }).first();
+      if (!(await bounded(button.isVisible().catch(() => false)))) return null;
+      // A click can get lost while the list rebuilds, or work although Playwright reports a timeout; the reads decide.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await bounded(button.click({ timeout: actionTimeout() })).catch((error) => {
+          if (error.code === "DOM_READ_TIMEOUT") throw error;
+        });
+        await bounded(page.evaluate(() => window.scrollTo(0, 0)));
+        const identity = await readStableResultsPage(pageNumber, isSortShown, previousIdentity);
+        if (identity) return identity;
+      }
+      return null;
+    };
+    // One supplier can fill the whole first page in every order, so choosing Recommended changes nothing there.
+    // The second page then has to prove that the list follows the chosen order: it must differ from the second page
+    // of another order and come back with Recommended. Returns its identity and leaves the first page open, else null.
+    const proveOrderOnSecondPage = async (recommendedValue, firstPageIdentity) => {
+      const isRecommended = (state) => state.recommendedConfirmed;
+      const secondPageAfterChoosing = async (value, isSortShown, openSecondPage) => {
+        await bounded(sort.selectOption({ value }, { timeout: actionTimeout() }));
+        await bounded(page.evaluate(() => window.scrollTo(0, 0)));
+        const firstPage = await readStableResultsPage(1, isSortShown, openSecondPage);
+        return firstPage && openResultsPage(2, isSortShown, firstPage);
+      };
+      const recommended = await openResultsPage(2, isRecommended, firstPageIdentity);
+      if (!recommended) return null;
+      let other = await secondPageAfterChoosing("SupplierRating",
+        (state) => !state.priceConfirmed && !state.recommendedConfirmed, recommended);
+      if (other === recommended) {
+        other = await secondPageAfterChoosing("Price", (state) => state.priceConfirmed, recommended);
+      }
+      if (!other || other === recommended) return null;
+      if (await secondPageAfterChoosing(recommendedValue, isRecommended, other) !== recommended) return null;
+      return await openResultsPage(1, isRecommended, recommended) ? recommended : null;
+    };
 
     try {
       await bounded(this.prepareAutomaticDomSearch(page, deadline));
@@ -2787,7 +2846,12 @@ class DiscoverCarsScraper {
         await bounded(page.waitForTimeout(Math.min(100, Math.max(1, refreshDeadline - Date.now()))));
       }
       if (!refreshConfirmed) {
-        return failed("recommended_refresh_unconfirmed");
+        deadline = Date.now() + 30_000;
+        // From here on only the second page would mean that the list is not back on the first one.
+        baselineIdentitySignature = await proveOrderOnSecondPage(recommendedValue, baselineIdentitySignature);
+        if (!baselineIdentitySignature) {
+          return failed("recommended_refresh_unconfirmed");
+        }
       }
       await bounded(page.waitForLoadState("networkidle", {
         timeout: Math.max(1, Math.min(2000, deadline - Date.now()))
