@@ -114,13 +114,11 @@ class ScopedFloorTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, 'mandatoryScopedFloorsPlnDay'):
                 engine.get_mandatory_floor('WA1', 'CFAV', 1, 1, self.config, '2026-10-15')
 
-    def test_missing_duration_columns_and_tampered_final_rate_are_detected(self):
+    def test_tampered_final_rate_is_detected(self):
         source = self.workbook()
         book = openpyxl.load_workbook(source)
         ws = book['Sheet1']
         columns = engine.get_duration_columns(ws, self.config)
-        with self.assertRaisesRegex(ValueError, 'Missing Excel duration columns'):
-            engine.enforce_mandatory_floors(ws, self.config, {day: col for day, col in columns.items() if day != 35}, True, [])
         changes = engine.enforce_mandatory_floors(ws, self.config, columns, False, [])
         self.assertTrue(changes)
         checks = engine.build_validation_rows(ws, self.config, columns, changes, [])

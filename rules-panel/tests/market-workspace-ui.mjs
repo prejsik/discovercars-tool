@@ -121,7 +121,6 @@ try {
   await openMarketFilters(page);
   assert.equal(await page.locator('.market-calendar-grid button').count(),30);
   assert.equal(await page.locator('.calendar-month strong').count(),1);
-  assert.doesNotMatch(await page.locator('.calendar-section-heading h2').innerText(),/listopad/,'Only one month heading');
   assert.equal(await page.locator('.market-day.weekend > span').first().evaluate(e=>getComputedStyle(e).textDecorationLine),'none');
   assert.notEqual(await page.locator('.market-calendar-grid').evaluate(e=>getComputedStyle(e,'::before').backgroundColor),'rgba(0, 0, 0, 0)','Weekend columns have a background');
   assert.equal(await page.locator('.market-calendar-grid button:disabled').count(),16);

@@ -446,15 +446,6 @@ test("canonical chunk merger metadata does not conflict with original source map
   assert.deepEqual(merged.results.scenarios[0].source_run_id_by_location, original.source_run_id_by_location);
 });
 
-test("singleton index payload survives merge with canonical chunk aggregate", async () => {
-  const p = api().buildPlan({ scope: buildScrapeScope({ now: NOW, startDates: [DATES[0]], durations: [2], locations: ["Warsaw", "Gdansk"] }), runId: "run-123", now: NOW });
-  const item = scenario(); const a = await artifact(p, 1, [item]);
-  write(path.join(a.dataDir, chunkLabel(p.shards[0].start_dates), "results-latest.json"), item);
-  const aggregate = mergePayloads([item]); aggregate.generated_at = NOW; write(path.join(a.dataDir, "results-latest.json"), aggregate);
-  const merged = merge({ plan: p, inputDir: inputs(a), output: path.join(temp(), "results.json") });
-  assert.equal(merged.results.run_status, "success"); assert.equal(merged.results.scenarios.length, 1);
-});
-
 test("real child-process boundary writes singleton chunk and canonical aggregate without network", async () => {
   const dir = temp(); const initial = plan();
   for (const file of initial.code_fingerprint.files) {

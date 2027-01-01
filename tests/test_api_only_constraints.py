@@ -710,6 +710,7 @@ class ApiOnlyConstraintTests(unittest.TestCase):
         self.assertFalse(targets)
         self.assertTrue(skipped)
 
+    # GOOD TEST: caught an import check that asked for rental lengths nobody collects (22.12.2026).
     def test_eight_length_schedule_needs_only_collected_days_8_11_14(self):
         # Production since 21.12.2026: the schedule collects 8, 11 and 14 days, 11 as an API-only reference.
         self.fixture.config["duration_band_evidence_days"] = {"8-20": [8, 11, 14]}
@@ -736,6 +737,7 @@ class ApiOnlyConstraintTests(unittest.TestCase):
                 self.assertFalse(targets)
                 self.assertTrue(skipped)
 
+    # GOOD TEST: caught the same mistake against the production schedule (22.12.2026).
     def test_production_schedule_collects_every_required_band_duration(self):
         workflow = (ROOT / ".github" / "workflows" / "discovercars-daily.yml").read_text(encoding="utf-8")
         scheduled = {int(day) for day in re.search(r'SCHEDULE_DURATIONS: "([0-9,]+)"', workflow).group(1).split(",")}

@@ -325,6 +325,11 @@ test("runTestCommand escalates to SIGKILL and waits for full process group death
   const dir = await mkdtemp(join(tmpdir(), "impact-sigkill-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
+  // Both processes must be up before the timeout, also on a busy machine. They leave a mark every 20 ms for as
+  // long as they live, so a survivor is visible right after the rejection.
+  const timeout = 2000;
+  const marks = async (path) => (await stat(path)).size;
+
   // Case 1: Direct child ignores SIGTERM.
   const pidFile = join(dir, "child.pid");
   const lateFile = join(dir, "late-write.txt");
@@ -332,17 +337,19 @@ test("runTestCommand escalates to SIGKILL and waits for full process group death
     const fs = require("node:fs");
     process.on("SIGTERM", () => {});
     fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-    setTimeout(() => fs.writeFileSync(${JSON.stringify(lateFile)}, "leaked"), 800);
+    setInterval(() => fs.appendFileSync(${JSON.stringify(lateFile)}, "x"), 20);
   `;
   await assert.rejects(
-    job.runTestCommand(process.execPath, ["-e", script], { cwd: dir, env: process.env, timeout: 300 }),
+    job.runTestCommand(process.execPath, ["-e", script], { cwd: dir, env: process.env, timeout }),
     /timeout/,
   );
   const childPid = Number((await readFile(pidFile, "utf8")).trim());
   assert.ok(Number.isFinite(childPid) && childPid > 0);
   assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" }, "SIGTERM-ignoring child must be dead when runTestCommand rejects");
-  await new Promise((r) => setTimeout(r, 400));
-  await assert.rejects(stat(lateFile), { code: "ENOENT" }, "killed process must never create late files");
+  const childMarks = await marks(lateFile);
+  assert.ok(childMarks > 0, "the child was writing before the timeout");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await marks(lateFile), childMarks, "killed process must never write late");
 
   // Case 2: Direct child exits immediately on SIGTERM, while a grandchild in its process group ignores SIGTERM.
   const grandchildPidFile = join(dir, "grandchild.pid");
@@ -351,7 +358,7 @@ test("runTestCommand escalates to SIGKILL and waits for full process group death
     const fs = require("node:fs");
     process.on("SIGTERM", () => {});
     fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(process.pid));
-    setTimeout(() => fs.writeFileSync(${JSON.stringify(grandchildLateFile)}, "leaked"), 1000);
+    setInterval(() => fs.appendFileSync(${JSON.stringify(grandchildLateFile)}, "x"), 20);
   `;
   const parentScript = `
     const { spawn } = require("node:child_process");
@@ -360,14 +367,16 @@ test("runTestCommand escalates to SIGKILL and waits for full process group death
     setTimeout(() => child.kill("SIGTERM"), 5000);
   `;
   await assert.rejects(
-    job.runTestCommand(process.execPath, ["-e", parentScript], { cwd: dir, env: process.env, timeout: 300 }),
+    job.runTestCommand(process.execPath, ["-e", parentScript], { cwd: dir, env: process.env, timeout }),
     /timeout/,
   );
   const grandchildPid = Number((await readFile(grandchildPidFile, "utf8")).trim());
   assert.ok(Number.isFinite(grandchildPid) && grandchildPid > 0);
   assert.throws(() => process.kill(grandchildPid, 0), { code: "ESRCH" }, "SIGTERM-ignoring grandchild must be dead when runTestCommand rejects");
-  await new Promise((r) => setTimeout(r, 500));
-  await assert.rejects(stat(grandchildLateFile), { code: "ENOENT" }, "killed grandchild must never create late files");
+  const grandchildMarks = await marks(grandchildLateFile);
+  assert.ok(grandchildMarks > 0, "the grandchild was writing before the timeout");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await marks(grandchildLateFile), grandchildMarks, "killed grandchild must never write late");
 });
 
 test("impact_normalize.py supports both post-#81 slim and pre-#81 full formats, trailing whitespace, and rejects corruption", async (t) => {

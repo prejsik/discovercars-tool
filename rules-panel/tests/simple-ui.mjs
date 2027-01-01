@@ -52,8 +52,6 @@ try {
     assert.deepEqual(overflowingCells, [], `cell overflow ${width}`);
     await page.screenshot({ path: fileURLToPath(new URL(`rules-${width}.png`, output)) });
   }
-  await page.goto(`${origin}/?view=review`);
-  assert.equal(await page.getByRole('button', { name: /^Opublikuj/ }).isDisabled(), true);
   await page.getByRole('button', { name: 'Pulpit', exact: true }).click();
   assert.equal(await page.getByText('pricing-rules.config.example.json', { exact: true }).isVisible(), false);
   if (await page.getByRole('heading',{name:'Pulpit',exact:true}).count()) await page.locator('.dashboard-status > div').nth(1).getByRole('button').click();

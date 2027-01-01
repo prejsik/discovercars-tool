@@ -3,6 +3,7 @@ const os = require("node:os");
 const test = require("node:test");
 const { chromium } = require("playwright");
 const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { withVirtualTime } = require("./virtual-time");
 
 const location = "Gdansk Airport (GDN)";
 
@@ -96,7 +97,7 @@ function scraperConfig(browser, changes = {}) {
     speedMode: "fast",
     transmissionFilter: "automatic",
     domReadMaxPasses: 2,
-    domReadTimeoutMs: 5000,
+    domReadTimeoutMs: 30000, // virtual; large, because one slow browser call still spends it in real time
     ...changes
   };
 }
@@ -133,7 +134,7 @@ async function extractFixture(browser, markup, changes = {}) {
 
 let browser;
 test.before(async () => {
-  browser = await chromium.launch({ headless: true });
+  browser = withVirtualTime(await chromium.launch({ headless: true }));
 });
 test.after(async () => {
   await browser?.close();
@@ -195,6 +196,7 @@ test("price_top1 for Galeria keeps reading past another MM point and prices only
 });
 
 for (const ownFirst of [true, false]) {
+  // GOOD TEST: caught our own offer dropped when another MM point had the same car and price (22.12.2026).
   test(`price_top1 keeps own MM offer when another MM point has the same car and price (own ${ownFirst ? "first" : "second"})`, async () => {
     const location = "Szczecin Train Station";
     const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domRankingGoal: "price_top1", locations: [location] }));
@@ -235,7 +237,7 @@ test("required-provider read does not stop at another MM point before this zone'
         offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz", station: "Downtown" })
       ]
     }));
-    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domOnly: true, locations: [location], domReadMaxPasses: 6, domReadTimeoutMs: 8000 }));
+    const scraper = new DiscoverCarsScraper(scraperConfig(browser, { domOnly: true, locations: [location], domReadMaxPasses: 6 }));
     const domEvidence = { ranking_complete: false, listing_complete: false, observed_offer_count: 0, read_pass_count: 0 };
     const offers = await scraper.extractOffersFromDomWithScroll(page, location, {
       domOnly: true, domEvidence, domReadBudget: {}, requiredProviders: ["MM Cars Rental", "Budget"]
@@ -257,7 +259,7 @@ test("price_top1 accepts MM from page two after a fresh quote-identified transit
       offerCard({ provider: "MM Cars Rental", price: "125.00", index: 0, id: "page2-mm" }),
       offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz" })
     ]
-  }), { domReadMaxPasses: 12, domReadTimeoutMs: 10_000 });
+  }), { domReadMaxPasses: 12 });
 
   assert.equal(result.domEvidence.ranking_complete, true);
   assert.equal(result.domEvidence.ranking_goal, "price_top1");
@@ -281,7 +283,7 @@ test("price_top1 rejects a page-two label change without fresh quote identities"
       offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz" })
     ],
     refreshCards: false
-  }), { domReadMaxPasses: 4, domReadTimeoutMs: 5000 });
+  }), { domReadMaxPasses: 4 });
 
   assert.equal(result.domEvidence.ranking_complete, false);
   assert.equal(Object.hasOwn(result.domEvidence, "ranking_goal"), false);
@@ -297,7 +299,7 @@ test("price_top1 will not paginate from an unknown first-page quote", async () =
       offerCard({ provider: "MM Cars Rental", price: "125.00", index: 0, id: "page2-mm" }),
       offerCard({ provider: "Hertz", price: "150.00", index: 1, id: "page2-hertz" })
     ]
-  }), { domReadMaxPasses: 4, domReadTimeoutMs: 5000 });
+  }), { domReadMaxPasses: 4 });
 
   assert.equal(result.domEvidence.ranking_complete, false);
   assert.equal(Object.hasOwn(result.domEvidence, "ranking_goal"), false);
@@ -372,7 +374,7 @@ test("Top1 reread reaches the next page before it can confirm the full listing",
       offerCard({ provider: "Hertz", price: "275.00", index: 1, id: "full-page2-hertz" }),
       offerCard({ provider: "Hertz", price: "285.00", index: 2, id: "full-page2-hertz2" })
     ]
-  }), { requireCompleteDomListing: true, domReadMaxPasses: 12, domReadTimeoutMs: 10_000 });
+  }), { requireCompleteDomListing: true, domReadMaxPasses: 12 });
   assert.equal(result.domEvidence.listing_complete, true);
   assert.equal(result.domEvidence.observed_offer_count, 6);
   assert.ok(result.offers.some(offer => offer.provider === "Hertz"));

@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test --test-timeout=120000 tests/*.test.mjs",
     "test:engine": "node tests/engine-compat.mjs",
     "test:worker": "node tests/worker-runtime.mjs && node tests/report-runtime.mjs && node tests/price-reader-runtime.mjs",
     "check:deploy": "npm run build && wrangler deploy --dry-run",

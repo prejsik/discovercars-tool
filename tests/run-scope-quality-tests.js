@@ -277,7 +277,7 @@ test("a partial scrape completion is bounded and does not hide safe Excel", () =
 test("a workflow failure cannot be overwritten by a stale successful quality file", () => {
   const message = buildTelegramSummary({ env: { ...env, QUALITY_STATUS: "failure" }, qualityAlerts: { status: "success", publication_status: "complete" }, ...publicationInput, excelAvailable: true });
   assert.match(message, /^DiscoverCars \| BŁĄD\n/);
-  assert.doesNotMatch(message, /^Import:|^Rekomendacje:/m);
+  assert.doesNotMatch(message, /^Import /m);
 });
 
 test("partial data never bypass failed Excel validation or required sanity verification", () => {

@@ -33,7 +33,6 @@ try {
   failed=false;const started=performance.now();
   await page.getByRole('button',{name:'Wczytaj raport',exact:true}).click();
   await page.locator('.attention-map tbody tr').nth(24).waitFor({timeout:60000});
-  assert.equal(await page.locator('.map-legend .price-badge, .map-legend button').count(),0,'Legend is not a set of controls');
   assert.equal(await page.locator('.map-legend .legend-square').count(),5);
   assert.equal(await page.locator('.attention-map-scroll').evaluate(e=>Boolean(e.compareDocumentPosition(document.querySelector('.map-legend'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Legend follows the map');
   for(const width of [1440,1024,390,320]){

@@ -12,7 +12,6 @@ const all=view('80,00 PLN/d','70,00 PLN/d','Top 2');
 const bytes=strToU8(`<script type="application/json" id="report-data">${JSON.stringify({scenarios:[{date:'2026-11-04',duration:'3',rows:[['Krakow Airport (KRK)','airport',auto,all]],errors:[]}]})}</script>`);
 
 test('market comparison excludes MM, separates transmissions and keeps total gap consistent',()=>{
-  assert.equal(typeof evidence.readMarketRows,'function');
   const rows=evidence.readMarketRows(bytes);
   assert.equal(rows.length,2);
   assert.equal(rows[0].competitor,100);assert.equal(rows[0].mm,80);
@@ -22,7 +21,6 @@ test('market comparison excludes MM, separates transmissions and keeps total gap
 });
 
 test('unavailable or failed market data never becomes a zero price or confirmed missing MM',()=>{
-  assert.equal(typeof evidence.readMarketRows,'function');
   const empty=view('Brak oferty','Brak oferty');empty[0]='';empty[2]='Brak oferty';empty[8]='';empty[10]='Brak oferty';empty[13]='Brak oferty';empty[14]='Brak danych';
   const b=strToU8(`<script type="application/json" id="report-data">${JSON.stringify({scenarios:[{date:'2026-11-04',duration:'3',rows:[['Krakow','airport',empty,empty]],errors:[{location:'Krakow',error:'timeout'}]}]})}</script>`);
   const row=evidence.readMarketRows(b)[0];
@@ -76,8 +74,7 @@ test('scenario links select city branches as well as airports in the pinned repo
 });
 
 test('chart geometry leaves gaps and calendar dates respect leap years and Monday alignment',async()=>{
-  const model=await import('../src/market-model.mjs').catch(()=>({}));
-  assert.equal(typeof model.lineSegments,'function');
+  const model=await import('../src/market-model.mjs');
   assert.deepEqual(model.lineSegments([{mm:10},{mm:null},{mm:20},{mm:30}],'mm',i=>i,v=>v),['0,10','2,20 3,30']);
   assert.equal(model.monthDates('2028-02').length,29);
   assert.deepEqual(model.monthDates('invalid'),[]);

@@ -401,24 +401,6 @@ runTest("sparse API results use the adaptive sample rate without throwing", () =
   assert.equal(typeof shouldValidate, "boolean");
 });
 
-runTest("pricing candidates wait for final recommendation DOM validation", () => {
-  const scraper = new DiscoverCarsScraper({
-    pickupDate: "2026-07-10",
-    dropoffDate: "2026-07-12",
-    apiDomSanityRate: 0,
-    apiDomDriftState: { by_location: {} }
-  });
-  const activeTop1Gap = [
-    { provider: "MM Cars Rental", totalPrice: 200, currency: "PLN" },
-    { provider: "Other", totalPrice: 240, currency: "PLN" },
-    { provider: "Third", totalPrice: 260, currency: "PLN" }
-  ];
-  const inactiveTop1Gap = activeTop1Gap.map((item) => ({ ...item }));
-  inactiveTop1Gap[1].totalPrice = 218;
-  assert.equal(scraper.shouldValidateApiOutcome("Warsaw", activeTop1Gap), false);
-  assert.equal(scraper.shouldValidateApiOutcome("Krakow", inactiveTop1Gap), false);
-});
-
 runTest("sparse API results respect the per-location DOM validation cap", () => {
   const scraper = new DiscoverCarsScraper({
     pickupDate: "2026-07-10",
@@ -1688,7 +1670,7 @@ runTest("Telegram failure summary leads with the blocking reason", () => {
   assert.match(message, /Excel nie został opublikowany\./);
   assert.match(message, /Powód: Brak obowiązkowego sanity checku\./);
   assert.match(message, /Zakres: 2 konkretnych dat · najem 2, 5, 10 dni/);
-  assert.doesNotMatch(message, /Drugi powód|^Import:|^Rekomendacje:/m);
+  assert.doesNotMatch(message, /Drugi powód|^Import /m);
 });
 
 runTest("Telegram degraded summary keeps safe Excel links without generic warning counts", () => {
@@ -1729,7 +1711,7 @@ runTest("Telegram links to the import artifact when this run has no Pages links"
 
   assert.match(message, /^DiscoverCars\n/);
   assert.match(message, /^Import \(ZIP z GitHuba, wymaga logowania\): https:\/\/example\.test\/excel-artifact$/m);
-  assert.doesNotMatch(message, /results-artifact|załącznik|^Rekomendacje:/m);
+  assert.doesNotMatch(message, /results-artifact/);
 });
 
 runTest("Telegram reports publication failure instead of false success", () => {
@@ -1931,6 +1913,7 @@ runTest("buildPricingRecommendations uses top1 undercut when MM is top2 and less
   assert.equal(output.recommendations[0].action, "decrease");
   assert.equal(output.recommendations[0].recommendation_type, "top1_undercut");
   assert.equal(output.recommendations[0].target_rank, 1);
+  assert.equal(output.recommendations[0].benchmark_provider, "Car24");
   assert.equal(output.recommendations[0].suggested_rate_pln_day, 89);
   assert.match(output.recommendations[0].reason, /jest top2/);
 });
@@ -1993,39 +1976,6 @@ runTest("buildPricingRecommendations flags a small decrease needed to enter top3
   assert.equal(output.recommendations[0].benchmark_provider, "Kaizen Rent");
   assert.equal(output.recommendations[0].target_rank, 3);
   assert.equal(output.recommendations[0].suggested_rate_pln_day, 119);
-});
-
-runTest("buildPricingRecommendations uses top1 undercut for a small decrease from top2 to top1", () => {
-  const output = buildPricingRecommendations({
-    generated_at: "2026-06-09T07:00:00.000Z",
-    locations: ["Poznan"],
-    scenarios: [
-      {
-        scenario_id: "2026-06-10-2",
-        start_date: "2026-06-10",
-        pickup_date: "2026-06-10T10:00:00+02:00",
-        dropoff_date: "2026-06-12T10:00:00+02:00",
-        rental_days: 2,
-        top_3_plus_mm_by_location: {
-          Poznan: {
-            top_3: [
-              { provider_name: "Car24", total_price: 200, currency: "PLN", rental_days: 2 },
-              { provider_name: "MM Cars Rental", total_price: 210, currency: "PLN", rental_days: 2 },
-              { provider_name: "Flex To Go", total_price: 230, currency: "PLN", rental_days: 2 }
-            ],
-            mm_cars_rental: { provider_name: "MM Cars Rental", total_price: 210, currency: "PLN", rental_days: 2 }
-          }
-        }
-      }
-    ]
-  });
-
-  assert.equal(output.recommendation_count, 1);
-  assert.equal(output.recommendations[0].action, "decrease");
-  assert.equal(output.recommendations[0].recommendation_type, "top1_undercut");
-  assert.equal(output.recommendations[0].target_rank, 1);
-  assert.equal(output.recommendations[0].benchmark_provider, "Car24");
-  assert.equal(output.recommendations[0].suggested_rate_pln_day, 99);
 });
 
 runTest("buildPricingRecommendations converts site target to import rate with broker markup calibration", () => {

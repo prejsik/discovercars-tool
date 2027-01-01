@@ -8,22 +8,22 @@ const { spawn } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 
-// Seconds on a GitHub runner, 27.12.2026. They decide the order and the split between machines,
+// Seconds on a GitHub runner, 1.01.2027. They decide the order and the split between machines,
 // never which tests run: a missing or stale entry only makes the run less even.
 const SECONDS = {
-  "run-excel-rate-updater-tests.py": 90, // 30-55 s; the extra weight keeps other tests off its machine
-  "run-collection-progress-tests.js": 28,
-  "run-pricing-policy-tests.py": 19,
-  "price-top1-dom.test.js": 19,
-  "run-offer-integrity-tests.js": 18,
-  "run-report-ui-tests.js": 11,
+  "run-excel-rate-updater-tests.py": 90, // about 20 s; the extra weight keeps other tests off its machine
+  "run-collection-progress-tests.js": 14,
+  "run-pricing-policy-tests.py": 13,
+  "impact-preview.test.mjs": 12,
+  "run-offer-integrity-tests.js": 11,
+  "run-pipeline-tests.js": 11,
   "run-discovercars-tests.js": 10,
-  "impact-preview.test.mjs": 9,
-  "run-pipeline-tests.js": 8,
-  "recommended-sort.test.js": 8,
-  "api-only-integration.test.js": 6,
-  "run-excel-preflight-isolation-tests.py": 3,
-  "run-scoped-floor-tests.py": 3
+  "impact-preview-perf-parity.test.mjs": 10,
+  "run-report-ui-tests.js": 6,
+  "recommended-sort.test.js": 5,
+  "price-top1-dom.test.js": 4,
+  "api-only-integration.test.js": 4,
+  "test_api_only_constraints.py": 2
 };
 const secondsOf = (command) => SECONDS[command.split("/").pop()] ?? 1;
 

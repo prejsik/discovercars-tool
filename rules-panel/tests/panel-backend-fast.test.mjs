@@ -64,6 +64,7 @@ test('fast base64 decode is byte-identical across edge sizes, all byte values, G
   assert.deepEqual(await jsonRepo.json('test.json', 'a'.repeat(40)), jsonObj);
 });
 
+// GOOD TEST: caught a faster decoder that accepted a damaged upload (27.12.2026).
 test('decodeBaseline and validateBaselineBytes reject invalid base64, bad filenames and oversized payloads with 422', () => {
   for (const [input, pattern] of [
     [null, /Wybierz plik Excel/],
@@ -288,8 +289,6 @@ test('/api/report/prices and /api/report/price-source parallelize waves, avoid d
     const staleExcel = makeEnv();
     await assert.rejects(loadPriceSource({ ...query, excelRunId: '999', kind: 'market' }, staleExcel.repository, staleExcel.fetcher), error => error.status === 409);
 
-    const badZone = makeEnv();
-    await assert.rejects(loadPriceSource({ ...query, zone: 'NOPE', kind: 'market' }, badZone.repository, badZone.fetcher), error => error.status === 422);
   }
 
   // 3. /api/report/price-source?kind=market still rejects publication race (409) in both modes

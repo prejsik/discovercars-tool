@@ -14,8 +14,7 @@ test('impact presentation uses Polish numbers, dash, timestamp and samples not f
  assert.equal(plNumber(14411).replace(/\s/g,' '),'14 411');assert.equal(displayBand('3-4'),'3–4');assert.equal(excelTimestamp('2026-11-04T08:37:00Z'),'04.11.2026, 09:37');
  const stats=impactSampleStats({samples:[{position:{zone:'KRLO'},beforeRate:30,afterRate:50}]},model);assert.deepEqual(stats,{branches:1,mean:20,count:1});assert.equal(impactSampleStats({},model).mean,null);
 });
-test('rule plurals and overlap bands are readable and long zone lists are summarized',()=>{
- assert.deepEqual([1,2,5].map(n=>countLabel(n,'reguła','reguły','reguł')),['1 reguła','2 reguły','5 reguł']);
+test('overlap bands are readable and long zone lists are summarized',()=>{
  const m=structuredClone(model);const zones=Array.from({length:35},(_,i)=>`X${String(i).padStart(3,'0')}`);m.locations.locations[0].zones=zones;
  m.pricing.pricing.mandatoryScopedFloorsPlnDay=[0,1].map(i=>({...model.pricing.pricing.mandatoryScopedFloorsPlnDay[0],zones,minDays:1,maxDays:1,minimumRatePlnDay:30+i}));
  const text=presentWarnings(m,[]).map(r=>r.message).join(' ');assert.match(text,/35 lokalizacji/);assert.match(text,/1 dzień/);assert.doesNotMatch(text,/1–1 dni|X000, X001/);

@@ -3,6 +3,7 @@ const os = require("node:os");
 const test = require("node:test");
 const { chromium } = require("playwright");
 const { DiscoverCarsScraper } = require("../src/discovercars/scraper");
+const { withVirtualTime } = require("./virtual-time");
 
 function card({ provider, price, transmission = "Automatic transmission", id, index = id, indexed = true }) {
   const indexAttribute = indexed ? `data-search-list-card-index="${index}"` : "";
@@ -97,7 +98,7 @@ function resultsPage({
 }
 
 test("captures only requested Recommended first cards without changing price results", async (t) => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = withVirtualTime(await chromium.launch({ headless: true }));
   t.after(() => browser.close());
 
   const apiCalls = [];
@@ -110,7 +111,7 @@ test("captures only requested Recommended first cards without changing price res
     currency: "PLN",
     headless: true,
     locations: ["Warsaw", "Gdansk", "Lodz", "Szczecin", "Gdynia", "Rzeszow", "Torun", "Bydgoszcz", "Olsztyn", "Poznan", "Krakow"],
-    locationConcurrency: 5,
+    locationConcurrency: 1, // all pages share one virtual clock
     maxProvidersPerLocation: 2,
     pickupDate: "2026-11-10",
     dropoffDate: "2026-11-11",
@@ -300,7 +301,7 @@ test("captures only requested Recommended first cards without changing price res
 });
 
 test("captures a requested Recommended offer when no policy callback is configured", async (t) => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = withVirtualTime(await chromium.launch({ headless: true }));
   t.after(() => browser.close());
 
   const scraper = new DiscoverCarsScraper({
