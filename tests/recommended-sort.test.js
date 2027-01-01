@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const http = require("node:http");
 const os = require("node:os");
 const test = require("node:test");
 const { chromium } = require("playwright");
@@ -376,3 +377,47 @@ test("returns to the top of the list when the site scrolls down by itself after 
   assert.equal(result.status, "confirmed", JSON.stringify(result));
   assert.equal(result.top_offer.provider_name, "Popular");
 });
+
+// On the live site (1.01.2027) MM opened both orders in Gdansk, Lodz and Warsaw, and every such reading was rejected.
+// The site also remembers the chosen order in localStorage, so only a clean session starts with Recommended.
+for (const { name, defaultSort = "Recommended", freshProvider = "Same First", status } of [
+  { name: "confirms Recommended in a clean session when both orders open with the same cards", status: "confirmed" },
+  { name: "takes the clean session's own first card when the site ignored the sort change", freshProvider: "Popular", status: "confirmed" },
+  { name: "does not trust a clean session that opens in the price order", defaultSort: "Price", status: "failed" }
+]) {
+  test(name, async (t) => {
+    let opened = 0;
+    const server = http.createServer((request, response) => {
+      if (!request.url.startsWith("/search/")) return response.writeHead(404).end();
+      opened += 1;
+      response.setHeader("content-type", "text/html");
+      response.end(`<!doctype html><html><body>
+        <label><input type="checkbox" aria-label="Automatic"></label>
+        <select aria-label="Sort by"><option value="Recommended">Most popular</option><option value="Price">Price</option></select>
+        <div id="list">${card({ provider: opened === 1 ? "Same First" : freshProvider, price: "70.00", id: 1, index: 0 })}</div>
+        <script>
+          const sort = document.querySelector("select");
+          sort.value = localStorage.getItem("sort") || "${defaultSort}";
+          sort.addEventListener("change", () => localStorage.setItem("sort", sort.value));
+        </script></body></html>`);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const chrome = await chromium.launch({ headless: true });
+    const browser = withVirtualTime(chrome);
+    t.after(() => browser.close());
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${baseUrl}/search/test?sq=1`);
+    const scraper = new DiscoverCarsScraper({
+      baseUrl, artifactsDir: os.tmpdir(), currency: "PLN", headless: true, locations: ["Warsaw"],
+      pickupDate: "2027-01-20", dropoffDate: "2027-01-22", speedMode: "fast", transmissionFilter: "automatic"
+    });
+    const result = await scraper.captureRecommendedRankingFromDom(page, "Warsaw");
+    assert.equal(opened, 2);
+    assert.equal(result.status, status, JSON.stringify(result));
+    if (status === "confirmed") assert.equal(result.top_offer.provider_name, freshProvider);
+    else assert.equal(result.reason, "recommended_refresh_unconfirmed");
+    assert.equal(chrome.contexts().length, 1, "the clean session is closed");
+  });
+}
