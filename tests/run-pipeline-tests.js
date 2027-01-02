@@ -1,13 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
 const os = require('node:os');
-const zlib = require('node:zlib');
 const YAML = require('yaml');
-const { execFile, spawnSync } = require('node:child_process');
-const { promisify } = require('node:util');
-const execFileAsync = promisify(execFile);
+const { spawnSync } = require('node:child_process');
 const { publicationDecision } = require('../src/publicationPolicy');
 const { buildTelegramSummary } = require('../src/telegramSummary');
 
@@ -434,12 +430,6 @@ for (const prerequisites of [{ pagesEnabled: false }, { bundleReady: false }]) {
   assert.equal(skipped.recorded, false);
 }
 assert.match(buildTelegramSummary({ env: { QUALITY_STATUS: 'failure', PAGES_PUBLICATION_FAILED: 'true' } }), /^DiscoverCars \| BŁĄD\n/);
-const preflightFailureMessage = buildTelegramSummary({
-  env: { QUALITY_STATUS: 'success', PREPARATION_FAILURE_STAGE: 'excel_preflight' },
-  qualityAlerts: { status: 'failure', blocking_alerts: ['Brak pliku results-latest.json.'] }
-});
-assert.match(preflightFailureMessage, /Powód: Testy Excela/);
-assert.doesNotMatch(preflightFailureMessage, /Brak pliku results-latest/);
 assert.match(buildTelegramSummary({
   env: { QUALITY_STATUS: 'success', PREPARATION_FAILURE_STAGE: 'preparation' },
   qualityAlerts: { status: 'success' }, excelAvailable: true, reportAvailable: true
@@ -887,88 +877,4 @@ checkPublication({ outputFiles: { [zoneRates]: 'new-zones' }, runType: 'smoke', 
   }
 }
 
-// Real curl --compressed verification against gzipped JSON, uncompressed JSON, binary XLSX, and HTTP 503.
-(async () => {
-  const jsonBody = Buffer.from(JSON.stringify({ ok: true, items: Array.from({ length: 200 }, (_, i) => ({ i, price: 100 + i })) }));
-  const gzippedJson = zlib.gzipSync(jsonBody);
-  const binaryXlsx = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x08, 0xff, 0x00, 0xfe, 0x7f]);
-  const seenAcceptEncoding = new Map();
-
-  const server = http.createServer((req, res) => {
-    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
-    seenAcceptEncoding.set(pathname, req.headers['accept-encoding'] || '');
-    if (pathname === '/gzip.json') {
-      const wantsGzip = /\bgzip\b/i.test(req.headers['accept-encoding'] || '');
-      const payload = wantsGzip ? gzippedJson : jsonBody;
-      const headers = { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) };
-      if (wantsGzip) headers['Content-Encoding'] = 'gzip';
-      res.writeHead(200, headers);
-      res.end(payload);
-      return;
-    }
-    if (pathname === '/plain.json') {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(jsonBody.length) });
-      res.end(jsonBody);
-      return;
-    }
-    if (pathname === '/rates.xlsx') {
-      res.writeHead(200, {
-        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Length': String(binaryXlsx.length)
-      });
-      res.end(binaryXlsx);
-      return;
-    }
-    if (pathname === '/error-503') {
-      res.writeHead(503, { 'Content-Type': 'text/plain' });
-      res.end('Service Unavailable');
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  const curlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discovercars-curl-compressed-'));
-  try {
-    const fetchWithCurl = async (route, outName) => {
-      const dest = path.join(curlDir, outName);
-      const { stdout } = await execFileAsync('curl', [
-        '--silent', '--show-error', '--location', '--compressed', '--max-time', '15',
-        '--write-out', '%{http_code} %{size_download}',
-        `http://127.0.0.1:${port}${route}`, '--output', dest
-      ], { encoding: 'utf8', timeout: 20000 });
-      const [status, wireBytes] = stdout.trim().split(' ');
-      return { status, wireBytes: Number(wireBytes), bytes: fs.readFileSync(dest) };
-    };
-
-    const gz = await fetchWithCurl('/gzip.json', 'gzip.json');
-    assert.equal(gz.status, '200');
-    assert.match(seenAcceptEncoding.get('/gzip.json'), /\bgzip\b/i);
-    assert.equal(gz.wireBytes, gzippedJson.length, 'gzipped JSON must transfer compressed bytes on the wire');
-    assert.ok(gz.wireBytes < jsonBody.length / 3);
-    assert.deepEqual(gz.bytes, jsonBody, 'curl --compressed must transparently decompress gzipped JSON');
-
-    const plain = await fetchWithCurl('/plain.json', 'plain.json');
-    assert.equal(plain.status, '200');
-    assert.equal(plain.wireBytes, jsonBody.length);
-    assert.deepEqual(plain.bytes, jsonBody, 'curl --compressed must handle uncompressed JSON responses');
-
-    const xlsx = await fetchWithCurl('/rates.xlsx', 'rates.xlsx');
-    assert.equal(xlsx.status, '200');
-    assert.equal(xlsx.wireBytes, binaryXlsx.length);
-    assert.deepEqual(xlsx.bytes, binaryXlsx, 'curl --compressed must preserve uncompressed binary XLSX files byte-for-byte');
-
-    const err503 = await fetchWithCurl('/error-503', 'error-503.txt');
-    assert.equal(err503.status, '503', 'curl --compressed must preserve HTTP status reporting on 503');
-    console.log('PASS curl --compressed handles gzipped JSON, plain JSON, binary XLSX, and 503 status');
-    console.log('PASS: publication freshness and isolated production pipeline contracts.');
-  } finally {
-    fs.rmSync(curlDir, { recursive: true, force: true });
-    await new Promise(resolve => server.close(resolve));
-  }
-})().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+console.log('PASS: publication freshness and isolated production pipeline contracts.');

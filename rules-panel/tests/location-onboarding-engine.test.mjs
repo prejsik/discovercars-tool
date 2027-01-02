@@ -53,6 +53,7 @@ test('onboarded points work in the real scraper registry, pricing engine and bot
   try {
     await writeFile(join(directory, 'locations.json'), JSON.stringify(registry));
     await writeFile(join(directory, 'excel.json'), JSON.stringify({ ...documents.excel, baseline_manifest_file: '',
+      protected_rate_periods: [{ start_date: '2026-12-15', end_date: '2027-01-01' }],
       pickup_date_expansion: { ...documents.excel.pickup_date_expansion, start_date: '2026-11-03' },
       location_registry_file: join(directory, 'locations.json'), pricing_rules_file: join(root, 'pricing-rules.config.example.json') }));
     const script = `import json,sys

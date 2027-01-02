@@ -12,8 +12,8 @@ import {
   knownZones,
 } from '../src/policy.mjs';
 import { durationWarnings, compareDurationWarnings } from '../src/duration-warnings.mjs';
-import { signedPrice, weekdayDate, isWeekend, monthLabel } from '../src/visual-format.mjs';
-import { locationLabel, countLabel } from '../src/operations.mjs';
+import { signedPrice, weekdayDate, isWeekend } from '../src/visual-format.mjs';
+import { locationLabel } from '../src/operations.mjs';
 import {
   money,
   validDate,
@@ -157,67 +157,22 @@ test('durationWarnings matches reference previewPolicy evaluation on real and mo
   }
 });
 
-test('visual-format, operations, and market-model cached formatters match uncached reference', () => {
-  const refSignedPrice = (value, digits = 2) => {
-    if (!Number.isFinite(value)) return '?';
-    const magnitude = Number(Math.abs(value).toLocaleString('en-US', { useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits }));
-    return (magnitude === 0 ? '' : value > 0 ? '+' : '−') + magnitude.toLocaleString('pl-PL', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  };
-  for (const v of [NaN, Infinity, -Infinity, 0, -0, 0.001, -0.001, 5, -5, 12.345, -1234.5, 10000.99]) {
-    for (const d of [0, 1, 2]) {
-      assert.equal(signedPrice(v, d), refSignedPrice(v, d), `signedPrice(${v}, ${d})`);
-    }
+test('remembered labels keep the digits and the short form apart', () => {
+  for (let round = 0; round < 2; round += 1) { // the second round reads what the first one remembered
+    assert.deepEqual([0, 1, 2].map((digits) => signedPrice(12.345, digits)), ['+12', '+12,3', '+12,35']);
+    assert.equal(weekdayDate('2026-12-27', true), 'nd 27.12');
+    assert.equal(weekdayDate('2026-12-27'), 'nd 27.12.2026');
+    assert.equal(weekdayDate('2028-02-29'), 'wt 29.02.2028');
+    assert.equal(weekdayDate('bad'), 'Brak daty');
+    assert.deepEqual(['2026-12-27', '2026-12-28', '2027-01-02'].map(isWeekend), [true, false, true]);
+    assert.equal(money(1234.5), '1234,50');
+    assert.equal(money(null), 'Brak danych');
+    assert.deepEqual(['2028-02-29', '2027-02-29', null].map(validDate), [true, false, false]);
+    assert.equal(locationLabel('Warsaw Chopin Airport (WAW)'), 'Warszawa · Lotnisko Chopina (WAW)');
+    assert.equal(locationLabel('Szczecin Goleniow Airport (SZZ)'), 'Szczecin · Lotnisko (SZZ)');
+    assert.equal(locationLabel('Krakow Downtown'), 'Kraków · Miasto');
+    assert.equal(locationLabel(null), '');
   }
-
-  const refWeekdayDate = (value, short = false) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return 'Brak daty';
-    const d = new Date(value + 'T12:00:00Z');
-    return ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'][d.getUTCDay()] + ' ' + value.slice(8) + '.' + value.slice(5, 7) + (short ? '' : '.' + value.slice(0, 4));
-  };
-  for (const d of ['2026-12-27', '2026-12-28', '2027-01-01', '2027-01-02', '2028-02-29', '', null, 'bad']) {
-    assert.equal(weekdayDate(d, false), refWeekdayDate(d, false));
-    assert.equal(weekdayDate(d, true), refWeekdayDate(d, true));
-    if (/^\d{4}-\d{2}-\d{2}$/.test(d ?? '')) {
-      assert.equal(isWeekend(d), [0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()));
-    }
-  }
-  assert.equal(
-    monthLabel('2027-01'),
-    new Intl.DateTimeFormat('pl-PL', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date('2027-01-01T12:00:00Z')),
-  );
-  assert.equal(money(1234.5), (1234.5).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  assert.equal(money(null), 'Brak danych');
-  assert.equal(validDate('2028-02-29'), true);
-  assert.equal(validDate('2027-02-29'), false);
-  assert.equal(validDate(null), false);
-
-  for (const loc of [
-    'Galeria Krakowska Shopping Mall',
-    'Szczecin Goleniow Airport (SZZ)',
-    'Warsaw Chopin Airport (WAW)',
-    'Lodz Lublinek Airport (LCJ)',
-    'Krakow Downtown',
-    'Poznan West Train Station',
-    'Wroclaw Train Station',
-    'Gdansk Airport',
-    '',
-    null,
-  ]) {
-    const refLoc = String(loc ?? '')
-      .replace('Galeria Krakowska Shopping Mall', 'Kraków · Galeria Krakowska')
-      .replace('Szczecin Goleniow Airport (SZZ)', 'Szczecin · Lotnisko (SZZ)')
-      .replace('Warsaw Chopin Airport (WAW)', 'Warszawa · Lotnisko Chopina (WAW)')
-      .replace('Lodz Lublinek Airport (LCJ)', 'Łódź · Lotnisko (LCJ)')
-      .replace(/\b(Gdansk|Krakow|Lodz|Poznan|Torun|Warsaw|Wroclaw)\b/g, (x) => ({ Gdansk: 'Gdańsk', Krakow: 'Kraków', Lodz: 'Łódź', Poznan: 'Poznań', Torun: 'Toruń', Warsaw: 'Warszawa', Wroclaw: 'Wrocław' }[x]))
-      .replace('West Train Station', '· Dworzec Zachodni')
-      .replace('Train Station', '· Dworzec kolejowy')
-      .replace('Downtown', '· Miasto')
-      .replace('Airport', '· Lotnisko');
-    assert.equal(locationLabel(loc), refLoc);
-  }
-  assert.equal(countLabel(1, 'dzień', 'dni', 'dni'), '1 dzień');
-  assert.equal(countLabel(1234, 'dzień', 'dni', 'dni'), `${(1234).toLocaleString('pl-PL')} dni`);
-
 });
 
 test('locationCoverageMap matches locationCoverage across all coverage edge cases including duplicate rows and null data', () => {

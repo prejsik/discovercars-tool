@@ -381,6 +381,7 @@ test("two-hour checkpoint reuse and twelve-hour current-run evidence have indepe
   assert.equal(stale.recommendation_count, 0);
 });
 
+// GOOD TEST: caught a clean-up error that hid the real reason of a failed price check (27.12.2026).
 test("one shared browser closes after isolated location contexts, with DOM-only config", async () => {
   const originals = {
     launch: chromium.launch, configure: DiscoverCarsScraper.prototype.configureContext,

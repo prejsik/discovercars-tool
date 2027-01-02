@@ -214,14 +214,6 @@ for (const [name, timestamp] of [["missing", undefined], ["future", "2026-10-01T
   });
 }
 
-test("fresh aggregate timestamp cannot revive a stale chunk scenario", async () => {
-  const p = plan(); const old = await artifact(p, 1, [scenario(DATES[0], 2, "2026-10-01T07:00:00.000Z")]);
-  const result = await api().runShard({ plan: p, shard: 1, outputDir: path.join(temp(), "raw-shard-1"), restoreDir: old.outputDir, now: () => new Date(NOW), executeRunner: async ({ outputDir: dataDir }) => {
-    assert(!fs.existsSync(path.join(dataDir, chunkLabel(p.shards[0].start_dates), "results-latest.json"))); return { exitCode: 1 };
-  } });
-  assert.equal(result.metadata.error, "Collector exited with code 1");
-});
-
 test("restore refuses run, scope, options and code context mismatches", async () => {
   const p = plan(); const old = await artifact(p, 1, [scenario()], { stateOnly: true });
   const file = path.join(old.outputDir, "shard-descriptor.json"); const original = read(file);

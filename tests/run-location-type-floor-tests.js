@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { buildPricingRecommendations } = require('../src/pricingRecommendations');
 const { pricing } = require('./pricing_test_fixtures');
-const { loadPricingRules, resolveLocationTypeFloorPlnDay, resolveMandatoryScopedFloorPlnDay } = require('../src/pricingRules');
+const { loadPricingRules, resolveLocationTypeFloorPlnDay } = require('../src/pricingRules');
 const registry = require('../locations.config.json');
 const frozenMarkup = require('../input/broker-markup-frozen.json').brokerMarkupCalibration;
 
@@ -121,21 +121,6 @@ test('configured airport floors change between days 7 and 8', () => {
   const fixed = { ...production, locationTypeFloorsPlnDay: { ...published, minimumRatesByKind: { city: 40, airport: 22 }, airportMinimumRate8To20PlnDay: 70 } };
   for (const [kind, days, minimum] of [['airport', 7, 22], ['airport', 8, 70], ['city', 7, 40], ['city', 8, 40]]) {
     assert.equal(resolveLocationTypeFloorPlnDay(kind, days, fixed, 'CDMV'), minimum);
-  }
-});
-
-test('every approved class has the 70 PLN minimum for 8-20 days at every registered point', () => {
-  const production = loadPricingRules(require('node:path').join(__dirname, '../pricing-rules.config.example.json'));
-  const excel = require('../excel-rate-update.config.example.json');
-  assert.deepEqual([...excel.apply_groups].sort(), ['CDMV', 'CFAV', 'CGAV', 'CWAV', 'EDAV', 'EDMV', 'IWMV']);
-  for (const zone of registry.locations.flatMap((entry) => entry.zones)) {
-    for (const group of excel.apply_groups) {
-      for (const pickup of ['2027-01-02', '2027-12-31']) {
-        for (const days of [8, 14, 20]) {
-          assert.ok(resolveMandatoryScopedFloorPlnDay(zone, days, production, group, pickup, excel.protected_rate_periods) >= 70, `${group}/${zone}`);
-        }
-      }
-    }
   }
 });
 

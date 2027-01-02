@@ -341,7 +341,8 @@ test("captures a requested Recommended offer when no policy callback is configur
   assert.equal(output.recommendedRankingByLocation.Warsaw.top_offer.provider_name, "Recommended First");
 });
 
-// On the live site (1.01.2027) a click on a page number also scrolled the list down a moment later.
+// GOOD TEST: guards a live fault of 1.01.2027: a click on a page number also scrolled the list down a moment later,
+// and the price stayed unconfirmed. The old code fails here.
 test("returns to the top of the list when the site scrolls down by itself after a page change", async (t) => {
   const browser = withVirtualTime(await chromium.launch({ headless: true }));
   t.after(() => browser.close());

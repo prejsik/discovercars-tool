@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '../../node_modules/playwright/index.mjs';
+import {buildRules} from '../src/policy.mjs';
 const before=process.argv.includes('--before'),origin=process.env.PANEL_URL??'http://127.0.0.1:4318';
 const browser=await chromium.launch(),page=await browser.newPage();page.on('pageerror',e=>console.error(e.message));
 await page.clock.setFixedTime(new Date('2026-11-04T10:00:00Z'));
 const snapshot=await(await page.request.get(`${origin}/policy-snapshot.json`)).json();
+const fvmd=buildRules(snapshot.documents).find(r=>r.id.startsWith('group:FVMD:')&&r.minDays<=3&&r.maxDays>=3).amount;
 const model=structuredClone(snapshot.documents);model.pricing.pricing.locationTypeFloorsPlnDay.minimumRatesByKind.airport+=1;
 const workspace={snapshot,draft:{revision:'a',model},history:[],capabilities:{sharedDraft:true,publish:false,preview:true},status:{available:false},preview:{draftRevision:'a',status:'success',dataCollectedAt:'2026-11-04T08:37:00Z',impact:{increasedRateCells:14411,decreasedRateCells:2,unchangedRateCells:1000,samples:[{position:{zone:'KRLO',group:'CDMV',pickupDate:'2026-12-20',durationBand:'3-4'},beforeRate:30,afterRate:50}]}}};
 await page.route('**/api/workspace',r=>r.fulfill({json:workspace}));
@@ -18,7 +20,7 @@ try{for(const width of [1440,390]){
  await page.getByRole('button',{name:'Kalendarz',exact:true}).click();await page.locator('.rule-calendar-view').waitFor();await page.locator('.rule-calendar-view select').nth(1).selectOption('FVMD');
  if(before)await page.getByLabel('Miesiąc',{exact:true}).fill('2026-12');else{await page.getByRole('button',{name:'Następny miesiąc',exact:true}).click();await page.getByText('grudzień 2026',{exact:true}).waitFor();}
  const cell=page.locator('.rule-calendar button').filter({hasText:/^20/});await cell.click();
- if(!before){assert.match(await cell.innerText(),/600/);assert.match(await cell.getAttribute('aria-label'),/chroniona data, minimum 600 PLN/);assert.equal(await cell.locator('svg').count(),1);assert.equal(await page.locator('.exception-day').filter({hasText:'—'}).count(),0);}
+ if(!before){assert.ok((await cell.innerText()).includes(String(fvmd)));assert.ok((await cell.getAttribute('aria-label')).includes(`chroniona data, minimum ${fvmd} PLN`));assert.equal(await cell.locator('svg').count(),1);assert.equal(await page.locator('.exception-day').filter({hasText:'—'}).count(),0);}
  await page.locator('.rule-calendar-view').scrollIntoViewIfNeeded();await shot('calendar',width);
  await page.goto(`${origin}/?view=review`);await page.locator('.impact-review').waitFor();
  if(!before){await page.getByText('Próbka:',{exact:false}).waitFor();const text=(await page.locator('.impact-review').innerText()).replaceAll('\u00a0',' ');assert.match(text,/14 411/);assert.match(text,/3–4/);assert.match(text,/Excel z 04.11.2026, 09:37/);assert.match(text,/Kraków/);}

@@ -31,15 +31,17 @@ try {
   assert.equal(await legacy.locator('.rule-row:visible').count(), 0);
   const szlo = page.locator('.rule-family').filter({ has: page.locator('summary', { hasText: 'SZLO:' }) });
   assert.equal(await szlo.getAttribute('open'), null);
+  // The owner changes these amounts in the panel, so expect what the settings say.
+  const szloRules = configuredRules.filter(rule => rule.id.startsWith('zone:SZLO:'));
   await szlo.locator('summary').click();
-  assert.equal(await szlo.locator('article[data-rule-id]:visible').count(), 6);
+  assert.equal(await szlo.locator('article[data-rule-id]:visible').count(), szloRules.length);
   await szlo.locator('article[data-rule-id]').first().getByRole('button').click();
-  assert.equal(await page.getByLabel('Stawka minimalna (PLN / dobę)', { exact: true }).inputValue(), '300');
+  assert.equal(await page.getByLabel('Stawka minimalna (PLN / dobę)', { exact: true }).inputValue(), String(szloRules[0].amount));
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await szlo.locator('summary').click();
   await page.getByLabel('Szukaj zasad').fill('SZLO');
-  assert.equal(await page.locator('article[data-rule-id^="zone:SZLO:"]:visible').count(), 6, 'Search exposes all six SZLO duration bands');
+  assert.equal(await page.locator('article[data-rule-id^="zone:SZLO:"]:visible').count(), szloRules.length, 'Search exposes every SZLO duration band');
   await page.getByRole('button', { name: 'Wyczyść wyszukiwanie' }).click();
   await page.getByLabel('Rodzaj reguły').selectOption('legacy');
   assert.ok(await page.locator('.supplementary-rules article[data-rule-id]:visible').count() > 0, 'Explicit filter reveals supplementary rules');

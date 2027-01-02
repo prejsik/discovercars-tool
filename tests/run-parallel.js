@@ -3,24 +3,24 @@
 // Runs the commands of an npm script (joined with "&&") in parallel, each one once:
 //   node tests/run-parallel.js test:all:serial
 // package.json stays the only list of tests. JOBS limits the number of commands at once.
-// SHARD=2/3 runs the second of three parts of about equal length, one part per CI machine.
+// SHARD=2/4 runs the second of four parts of about equal length, one part per CI machine.
 const { spawn } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 
-// Seconds on a GitHub runner, 1.01.2027. They decide the order and the split between machines,
+// Seconds on a GitHub runner, 2.01.2027. They decide the order and the split between machines,
 // never which tests run: a missing or stale entry only makes the run less even.
 const SECONDS = {
   "run-excel-rate-updater-tests.py": 90, // about 20 s; the extra weight keeps other tests off its machine
   "run-collection-progress-tests.js": 14,
-  "run-pricing-policy-tests.py": 13,
-  "impact-preview.test.mjs": 12,
-  "run-offer-integrity-tests.js": 11,
-  "run-pipeline-tests.js": 11,
-  "run-discovercars-tests.js": 10,
+  "run-offer-integrity-tests.js": 13,
+  "run-pipeline-tests.js": 13,
+  "run-pricing-policy-tests.py": 12, // split between four processes, so it takes about 5 s of a free machine
   "impact-preview-perf-parity.test.mjs": 10,
-  "run-report-ui-tests.js": 6,
-  "recommended-sort.test.js": 5,
+  "run-discovercars-tests.js": 9,
+  "run-report-ui-tests.js": 9,
+  "recommended-sort.test.js": 9,
+  "impact-preview.test.mjs": 6,
   "price-top1-dom.test.js": 4,
   "api-only-integration.test.js": 4,
   "test_api_only_constraints.py": 2

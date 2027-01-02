@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "../../node_modules/playwright/index.mjs";
+import { buildRules } from "../src/policy.mjs";
 
 const origin = process.env.PANEL_URL ?? "http://127.0.0.1:4317";
 const browser = await chromium.launch({ headless: true });
@@ -67,8 +68,10 @@ try {
   assert.equal(await page.getByLabel("Długość najmu", { exact: true }).inputValue(), "2");
   await minima.getByRole("button", { name: "3–4 dni", exact: true }).click();
   await page.getByLabel("Lokalizacja", { exact: true }).selectOption("SZLO");
-  assert.match(await page.locator(".result-primary").innerText(), /130 PLN/);
-  assert.match(await minima.locator("tr.chosen").innerText(), /130 PLN/);
+  const { documents } = await (await context.request.get(`${origin}/policy-snapshot.json`)).json();
+  const szlo = buildRules(documents).find((rule) => rule.id.startsWith("zone:SZLO:") && rule.minDays <= 3 && rule.maxDays >= 3);
+  assert.match(await page.locator(".result-primary").innerText(), new RegExp(`\\b${szlo.amount} PLN`));
+  assert.match(await minima.locator("tr.chosen").innerText(), new RegExp(`\\b${szlo.amount} PLN`));
   await page.getByRole("button", { name: /Zmiany do publikacji:/ }).click();
   await page.getByText('Eksport i przywracanie szkicu', { exact: true }).click();
   const [download] = await Promise.all([

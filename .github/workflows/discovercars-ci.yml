@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Three machines share the tests; tests/run-parallel.js decides which one runs what.
+  # Four machines share the tests; tests/run-parallel.js decides which one runs what.
   # No npm cache: the root project has three small packages, restoring a cache takes longer.
   test:
     runs-on: ubuntu-24.04
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/3', '2/3', '3/3']
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       # The parent commit is the base branch the pull request is compared with.
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
       # every push to main and every unreadable comparison still runs it.
       - name: Check whether the change can affect the Excel test
         id: excel
-        if: matrix.shard == '1/3' && github.event_name == 'pull_request'
+        if: matrix.shard == '1/4' && github.event_name == 'pull_request'
         run: node tests/excel-test-needed.js >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
@@ -55,7 +55,7 @@ jobs:
         shell: bash
         env:
           # The first machine gets only the Excel test (checked in tests/run-parallel.test.js).
-          BROWSER: ${{ matrix.shard != '1/3' }}
+          BROWSER: ${{ matrix.shard != '1/4' }}
         run: |
           python -m pip install 'openpyxl>=3.1,<4' > "$RUNNER_TEMP/pip.log" 2>&1 & pip_pid=$!
           npm ci --no-audit --no-fund
@@ -97,6 +97,13 @@ jobs:
           npm ci --no-audit --no-fund --prefix rules-panel
           wait "$pip_pid" || { cat "$RUNNER_TEMP/pip.log"; exit 1; }
           wait "$root_pid" || { cat "$RUNNER_TEMP/root.log"; exit 1; }
-      - run: npm --prefix rules-panel test
-      - run: npm --prefix rules-panel run check:deploy
-      - run: npm --prefix rules-panel run test:worker
+      # The worker checks serve the built page, so they follow the build; the unit tests need neither.
+      - name: Unit tests next to the build, deployment and worker checks
+        shell: bash
+        run: |
+          npm --prefix rules-panel test > "$RUNNER_TEMP/unit.log" 2>&1 & unit_pid=$!
+          status=0
+          { npm --prefix rules-panel run check:deploy && npm --prefix rules-panel run test:worker; } || status=1
+          wait "$unit_pid" || status=1
+          cat "$RUNNER_TEMP/unit.log"
+          exit "$status"
