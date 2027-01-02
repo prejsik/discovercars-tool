@@ -1471,5 +1471,20 @@ class LocationTypeFloorTests(unittest.TestCase):
         book.close()
 
 
+def main():
+    """Every test runs once, split between four processes: they are CPU-bound and share nothing.
+
+    Names on the command line run only those tests, in this process."""
+    if len(sys.argv) > 1:
+        unittest.main(verbosity=2)
+    names = [f"{case.__name__}.{name}" for case in (PricingPolicyTests, ImportPackageTests, LocationTypeFloorTests)
+             for name in unittest.defaultTestLoader.getTestCaseNames(case)]
+    parts = [subprocess.Popen([sys.executable, __file__, *names[index::4]], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) for index in range(4)]
+    for part in parts:
+        sys.stdout.buffer.write(part.communicate()[0])
+    sys.exit(any(part.returncode for part in parts))
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    main()
