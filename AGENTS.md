@@ -24,6 +24,7 @@ Ten plik czytają oba narzędzia; `CLAUDE.md` tylko go importuje. Repozytorium j
 
 - Lokalnie: `npm test` (Node i Python); pełny zestaw: `npm run test:all`. Oba uruchamiają pliki równolegle (`tests/run-parallel.js`, liczba naraz: `JOBS=2`). Nowy test dopisz do `test:serial` albo `test:all:serial` w `package.json`; po kolei: `npm run test:all:serial`.
 - Test z komentarzem `GOOD TEST` złapał już prawdziwy błąd: nie usuwaj go ani nie osłabiaj bez zgody użytkownika.
+- Kwoty, daty i klasy, które właściciel zmienia w panelu, test czyta z ustawień albo podaje własne. Publikacja z panelu trafia prosto na `main`, więc wartość wpisana na sztywno psuje CI każdemu PR.
 - Test przeglądarkowy scrapera uruchamiaj przez `withVirtualTime` (`tests/virtual-time.js`): pauzy przesuwają sztuczny zegar, więc obciążony serwer go nie psuje.
 - Na GitHubie „DiscoverCars regression tests” uruchamia się dla każdego PR.
 - `npm run test:ui` w `rules-panel` wymaga dwóch serwerów: `vite` na porcie 4317 i `vite preview` na 4318 (po `npm run build`). Testy nadpisują zrzuty w `rules-panel/docs/`, więc po nich je cofnij. `pkill -f "vite preview"` w tym samym poleceniu ubija własną powłokę.

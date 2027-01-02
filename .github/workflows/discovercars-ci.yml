@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Three machines share the tests; tests/run-parallel.js decides which one runs what.
+  # Four machines share the tests; tests/run-parallel.js decides which one runs what.
   # No npm cache: the root project has three small packages, restoring a cache takes longer.
   test:
     runs-on: ubuntu-24.04
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/3', '2/3', '3/3']
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       # The parent commit is the base branch the pull request is compared with.
       - uses: actions/checkout@v4
@@ -41,9 +41,12 @@ jobs:
       # every push to main and every unreadable comparison still runs it.
       - name: Check whether the change can affect the Excel test
         id: excel
-        if: matrix.shard == '1/3' && github.event_name == 'pull_request'
+        if: matrix.shard == '1/4' && github.event_name == 'pull_request'
         run: node tests/excel-test-needed.js >> "$GITHUB_OUTPUT"
+      # The Excel test is pure Python and the Node built into the machine can start it. Starting npm
+      # for the first time takes up to 5 s, so that machine does without it.
       - uses: actions/setup-node@v4
+        if: matrix.shard != '1/4'
         with:
           node-version: '22'
       - uses: actions/setup-python@v5
@@ -55,11 +58,11 @@ jobs:
         shell: bash
         env:
           # The first machine gets only the Excel test (checked in tests/run-parallel.test.js).
-          BROWSER: ${{ matrix.shard != '1/3' }}
+          BROWSER: ${{ matrix.shard != '1/4' }}
         run: |
           python -m pip install 'openpyxl>=3.1,<4' > "$RUNNER_TEMP/pip.log" 2>&1 & pip_pid=$!
-          npm ci --no-audit --no-fund
           if [[ "$BROWSER" == true ]]; then
+            npm ci --no-audit --no-fund
             for attempt in 1 2 3; do
               if timeout --kill-after=15s 180s npx playwright install chromium --only-shell; then break; fi
               if (( attempt == 3 )); then exit 1; fi
@@ -67,14 +70,20 @@ jobs:
             done
           fi
           wait "$pip_pid" || { cat "$RUNNER_TEMP/pip.log"; exit 1; }
-      - run: npm run test:all
+      - run: node tests/run-parallel.js test:all:serial
         if: steps.excel.outputs.needed != 'false'
         env:
           SHARD: ${{ matrix.shard }}
 
+  # Each half fills the four cores of one machine, so they run on two.
+  # No npm cache here either: restoring its 107 MB takes as long as the download.
   panel:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [unit, deploy]
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
@@ -82,10 +91,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            rules-panel/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -97,6 +102,8 @@ jobs:
           npm ci --no-audit --no-fund --prefix rules-panel
           wait "$pip_pid" || { cat "$RUNNER_TEMP/pip.log"; exit 1; }
           wait "$root_pid" || { cat "$RUNNER_TEMP/root.log"; exit 1; }
-      - run: npm --prefix rules-panel test
-      - run: npm --prefix rules-panel run check:deploy
-      - run: npm --prefix rules-panel run test:worker
+      - if: matrix.check == 'unit'
+        run: npm --prefix rules-panel test
+      # The worker checks serve the built page, so they follow the build.
+      - if: matrix.check == 'deploy'
+        run: npm --prefix rules-panel run check:deploy && npm --prefix rules-panel run test:worker

@@ -16,6 +16,8 @@ test('presentation removes duplicate warnings and omitted group-zone overlaps wi
   assert.deepEqual(validation,copy);
 });
 test('unchanged source overlaps are known rather than new warnings',()=>{
-  const result=display.warningChanges(source,source);
+  const model=structuredClone(source);
+  model.excel.protected_rate_periods=[{start_date:'2026-12-15',end_date:'2027-01-01'},{start_date:'2026-12-30',end_date:'2027-01-05'}];
+  const result=display.warningChanges(model,model);
   assert.ok(result.known.length>0);
 });

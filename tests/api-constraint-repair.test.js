@@ -148,18 +148,17 @@ test("failed repair is consumed before the call and checkpoint resume does not r
   let preResultCheckpoint;
   await withScraperRun(async function () {
     calls += 1;
-    const checkpointPath = path.join(directory, "checkpoint.json");
-    const checkpointBytes = fs.readFileSync(checkpointPath);
-    const checkpoint = JSON.parse(checkpointBytes.toString("utf8"));
-    assert.equal(checkpoint.entries[0].status, "repair_attempted");
-    assert.equal(checkpoint.entries[0].repair_attempted, true);
-    preResultCheckpoint = checkpointBytes;
+    preResultCheckpoint = fs.readFileSync(path.join(directory, "checkpoint.json"));
     throw new Error("synthetic DOM failure");
   }, async () => {
     const failed = await verifyActiveRecommendations(input, { workDir: directory, concurrency: 1 });
     assert.equal(calls, 1);
     assert.equal(failed.decisions[0].action, "hold");
     assert.equal(failed.decisions[0].api_constraint_repair.status, "failed");
+    // Checked here, because the verifier turns any error thrown inside the collector into a failed repair.
+    const attempt = JSON.parse(preResultCheckpoint.toString("utf8")).entries[0];
+    assert.equal(attempt.status, "repair_attempted");
+    assert.equal(attempt.repair_attempted, true);
 
     fs.writeFileSync(path.join(directory, "checkpoint.json"), preResultCheckpoint);
     const resumed = await verifyActiveRecommendations(input, { workDir: directory, concurrency: 1 });

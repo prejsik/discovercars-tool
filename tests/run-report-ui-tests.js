@@ -333,6 +333,11 @@ async function testFirstTables(browser) {
   await desktopPage.close();
 }
 
+// Chromium may keep a table far below the screen at zero height until it is scrolled to (content-visibility).
+// ":visible" skips such a table, so count every table the report itself shows.
+const shownScenarios = (page) => page.locator(".scenario").evaluateAll((items) =>
+  items.filter((item) => item.checkVisibility({ visibilityProperty: true })).length);
+
 async function run() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discovercars-report-ui-"));
   const reportPath = path.join(tempDir, "report.html");
@@ -359,11 +364,11 @@ async function run() {
     firstTables.catch(() => {}); // reported by the await at the end
     await page.goto(pathToFileURL(reportPath).href);
 
-    assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await shownScenarios(page), 20);
     assert.equal(await page.locator("#report-results table").count(), 1);
     assert.equal(await page.locator("td.gap").first().textContent(), "+20,00");
     await page.locator("#load-more").click();
-    assert.equal(await page.locator(".scenario:visible").count(), 30);
+    assert.equal(await shownScenarios(page), 30);
     assert.equal(await page.locator(".scenario").nth(20).locator("h2").evaluate((element) => element === document.activeElement), true);
     assert.match(await page.locator("#results-status").innerText(), /Scenariusze: 30\/30/);
     assert.equal(await page.locator("#report-filters").getAttribute("hidden"), "");
@@ -402,7 +407,7 @@ async function run() {
 
     await page.locator("#toggle-filters").click();
     await page.locator("#reset-filters").click();
-    assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await shownScenarios(page), 20);
     assert.equal(new URL(page.url()).search, "");
 
     await page.fill("#filter-date-from", "2026-08-22");
@@ -412,7 +417,7 @@ async function run() {
     assert.equal(await page.locator("#filter-date-to").getAttribute("aria-invalid"), "true");
     await page.locator("#empty-reset").click();
     assert.equal(await page.locator("#date-error").isVisible(), false);
-    assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await shownScenarios(page), 20);
     assert.equal(await page.locator(".offer-view-automatic").count(), 0, "Do not render the inactive transmission view");
     assert.equal(await page.locator(".scenario").first().evaluate((element) => getComputedStyle(element).contentVisibility), "auto");
     assert.equal(await page.locator("#summary-checks").innerText(), "30");
@@ -430,7 +435,7 @@ async function run() {
     await page.locator("#reset-filters").click();
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.reload();
-    assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await shownScenarios(page), 20);
     assert.equal(await page.locator("#report-filters").getAttribute("hidden"), "");
     assert.equal(await page.locator("tbody tr[data-location]").first().evaluate((row) => getComputedStyle(row).display), "grid");
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
@@ -438,7 +443,7 @@ async function run() {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("#report-filters").waitFor({ state: "visible" });
     await page.waitForFunction(() => document.querySelectorAll(".scenario:not([hidden])").length === 20);
-    assert.equal(await page.locator(".scenario:visible").count(), 20);
+    assert.equal(await shownScenarios(page), 20);
     assert.equal(await page.locator("#report-filters").isVisible(), true);
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 

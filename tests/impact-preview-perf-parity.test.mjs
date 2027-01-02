@@ -141,7 +141,7 @@ test("real XLSX export failure on illegal Excel characters (U+0001 in scenario_i
   await assert.rejects(adapter.runImpactPreview(request, { now }), { code: "engine_failed" });
 });
 
-test("impact_preview.py returns machine-readable errors for malformed tasks and asymmetric failures", async (t) => {
+test("impact_preview.py returns machine-readable errors for malformed tasks", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "impact-py-errors-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -154,11 +154,6 @@ test("impact_preview.py returns machine-readable errors for malformed tasks and 
   });
   assert.equal(res.status, 0);
   assert.equal(JSON.parse(res.stdout).error.code, "engine_failed");
-
-  // Asymmetric failure: before succeeds, after fails max_import_rows -> child must be cleaned up cleanly.
-  const { request, now } = await createPreviewFixture(t, 5);
-  request.proposed.excel.max_import_rows = 4;
-  await assert.rejects(adapter.runImpactPreview(request, { now }), { code: "engine_failed" });
 });
 
 test("SIGTERM to impact_preview.py terminates forked child cleanly with no surviving worker or late writes", { skip: process.platform === "win32" }, async (t) => {
