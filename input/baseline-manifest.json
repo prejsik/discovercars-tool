@@ -2,19 +2,19 @@
   "schema_version": 1,
   "status": "user_approved_baseline",
   "approved_by": "user",
-  "approved_at": "2026-12-31T10:16:19.533Z",
-  "workbook_sha256": "1b72215475a251af41ec23932f562cbd25477dfa54cfcdffa9b6cd3c97e38b0a",
-  "source_filename": "INCLUSIVE-FP-02-31-01-2027-korekta.xlsx",
+  "approved_at": "2027-01-02T09:15:57.226Z",
+  "workbook_sha256": "8c64fb4e5196d0616789a6b34f8be7057b13cf13db2d8ce66e460500ced58f1b",
+  "source_filename": "INCLUSIVE-FP-110-PLN-02-01-25-03-2027.xlsx",
   "confirmed": true,
-  "previous_baseline_sha256": "111159b4a2d2babde9939d40380b4cf6109856c2260786fc382606e4c32f52da",
+  "previous_baseline_sha256": "1b72215475a251af41ec23932f562cbd25477dfa54cfcdffa9b6cd3c97e38b0a",
   "source_baseline": {
     "status": "user_supplied",
-    "workbook_sha256": "1b72215475a251af41ec23932f562cbd25477dfa54cfcdffa9b6cd3c97e38b0a",
-    "source_filename": "INCLUSIVE-FP-02-31-01-2027-korekta.xlsx"
+    "workbook_sha256": "8c64fb4e5196d0616789a6b34f8be7057b13cf13db2d8ce66e460500ced58f1b",
+    "source_filename": "INCLUSIVE-FP-110-PLN-02-01-25-03-2027.xlsx"
   },
   "coverage": {
-    "sha256": "1b72215475a251af41ec23932f562cbd25477dfa54cfcdffa9b6cd3c97e38b0a",
-    "rowCount": 60959,
+    "sha256": "8c64fb4e5196d0616789a6b34f8be7057b13cf13db2d8ce66e460500ced58f1b",
+    "rowCount": 61001,
     "groups": [
       "CDMV",
       "CFAV",
