@@ -42,7 +42,7 @@ assert.match(pipeline.jobs.prepare.steps.find(step => step.name === 'Freeze requ
 assert.equal(pipeline.jobs.scrape.steps.find(step => step.name === 'Download collection plan')['continue-on-error'], true);
 assert.doesNotMatch(pipeline.jobs.scrape.steps.find(step => step.name === 'Upload scraper checkpoint').with.path, /^output\s*$|raw-shards/);
 assert.match(pipeline.jobs.scrape.steps.find(step => step.name === 'Upload scraper checkpoint').with.path, /output\/previous-full-final-pricing-recommendations.json/);
-assert.equal(pipeline.jobs.verify.strategy['max-parallel'], 6);
+assert.equal(pipeline.jobs.verify.strategy['max-parallel'], 8);
 assert.deepEqual(pipeline.jobs.assemble.needs, ['scrape', 'verify']);
 assert.deepEqual(pipeline.jobs.publish.needs, ['scrape', 'assemble']);
 assert.equal(pipeline.jobs.publish.concurrency.group, 'discovercars-pages-site');

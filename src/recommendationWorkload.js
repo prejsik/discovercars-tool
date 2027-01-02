@@ -62,7 +62,7 @@ function buildRecommendationWorkload({
   const totalCostMs = [...weights.values()].reduce((total, group) => total + group.estimated_cost_ms, 0);
   const observedSecondsPerGroup = pendingGroups.size ? totalCostMs / 1000 / pendingGroups.size : defaultLocationCost / 1000;
   const targetWorkerSeconds = 5400;
-  const maxParallel = 6; // the same as max-parallel of the verify job
+  const maxParallel = 8; // the same as max-parallel of the verify job
   // A partly filled last wave leaves machines idle, so more than one wave always means full waves (at most 16 shards).
   const fullWaves = Math.floor(16 / maxParallel) * maxParallel;
   const neededShards = Math.max(4, Math.ceil(totalCostMs / 1000 / targetWorkerSeconds));

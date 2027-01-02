@@ -670,15 +670,15 @@ test("unfinished groups remain budget-blocked while completed checkpoint survive
   } finally { Date.now = realNow; }
 });
 
-test("adaptive shard plan fills both six-runner waves, so no machine waits idle", () => {
+test("adaptive shard plan fills both eight-runner waves, so no machine waits idle", () => {
   const current = { decisions: Array.from({ length: 600 }, (_, index) => item({ rental_days: index + 1 })) };
   const report = buildRecommendationWorkload({ current, defaultSecondsPerGroup: 90 });
-  assert.equal(report.shard_count, 12);
-  assert.deepEqual(report.matrix, { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
-  assert.equal(report.estimated_worker_duration_seconds, 4500);
-  assert.equal(report.estimated_dom_duration_seconds, 9000);
+  assert.equal(report.shard_count, 16);
+  assert.deepEqual(report.matrix, { shard: [...Array(16).keys()] });
+  assert.equal(report.estimated_worker_duration_seconds, 3420);
+  assert.equal(report.estimated_dom_duration_seconds, 6840);
   assert.equal(report.estimated_runner_waves, 2);
-  assert.equal(report.max_parallel, 6);
+  assert.equal(report.max_parallel, 8);
 });
 
 test("workload and split CLIs emit the same workflow matrix and bounded shard count", () => {
@@ -692,21 +692,21 @@ test("workload and split CLIs emit the same workflow matrix and bounded shard co
     `--output=${output}`, "--default-seconds-per-group=90"], { cwd, encoding: "utf8" });
   assert.equal(workload.status, 0, workload.stderr);
   const report = JSON.parse(workload.stdout);
-  assert.equal(report.shard_count, 12);
-  assert.deepEqual(report.matrix, { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
+  assert.equal(report.shard_count, 16);
+  assert.deepEqual(report.matrix, { shard: [...Array(16).keys()] });
   assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), report);
   const split = spawnSync(process.execPath, ["src/recommendationDomShards.js", "split", `--input=${input}`,
-    `--output-dir=${path.join(dir, "shards")}`, "--shard-count=12"], { cwd, encoding: "utf8" });
+    `--output-dir=${path.join(dir, "shards")}`, "--shard-count=16"], { cwd, encoding: "utf8" });
   assert.equal(split.status, 0, split.stderr);
   const plan = JSON.parse(split.stdout);
-  assert.equal(plan.shard_count, 12);
+  assert.equal(plan.shard_count, 16);
   assert.deepEqual(plan.matrix, report.matrix);
-  assert.deepEqual(plan.input_counts, Array(12).fill(50));
+  assert.deepEqual(plan.input_counts, [...Array(8).fill(38), ...Array(8).fill(37)]);
 });
 
 test("shard plan uses min four when possible, small plans avoid empties, more than one wave means two full ones", () => {
-  // 360 groups of 90 s fit in one wave of six; 361 need a second wave, which then gets six shards too.
-  for (const [groups, count] of [[0, 1], [2, 2], [4, 4], [360, 6], [361, 12], [5000, 12]]) {
+  // 480 groups of 90 s fit in one wave of eight; 481 need a second wave, which then gets eight shards too.
+  for (const [groups, count] of [[0, 1], [2, 2], [4, 4], [480, 8], [481, 16], [5000, 16]]) {
     const report = buildRecommendationWorkload({
       current: { decisions: Array.from({ length: groups }, (_, index) => item({ rental_days: index + 1 })) },
       defaultSecondsPerGroup: 90
