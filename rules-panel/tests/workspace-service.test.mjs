@@ -44,13 +44,14 @@ function input(model = change(), expectedRevision = null) {
 test('both airport amounts can be saved independently through the panel', async () => {
   const { service } = setup();
   const original = createModel(snapshot.documents);
+  const cityBefore = snapshot.documents.pricing.pricing.locationTypeFloorsPlnDay.minimumRatesByKind.city;
   const short = updateRule(original, 'location:airport', { amount: 23 });
   const both = updateRule(short, 'location:airport:8-20', { amount: 36 });
   const result = await service.save(input(both), actor);
   const floor = result.draft.model.pricing.pricing.locationTypeFloorsPlnDay;
   assert.equal(floor.minimumRatesByKind.airport, 23);
   assert.equal(floor.airportMinimumRate8To20PlnDay, 36);
-  assert.equal(floor.minimumRatesByKind.city, 40);
+  assert.equal(floor.minimumRatesByKind.city, cityBefore);
 });
 
 test('the airport split cannot be removed by a draft save', async () => {

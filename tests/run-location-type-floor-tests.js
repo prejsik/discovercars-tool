@@ -105,12 +105,22 @@ test('configured airport floors change between days 7 and 8', () => {
   const production = loadPricingRules(require('node:path').join(__dirname, '../pricing-rules.config.example.json'));
   const groups = ['CDMV', 'CFAV', 'CGAV', 'CWAV', 'IWMV', 'EDAV', 'EDMV'];
   assert.deepEqual([...production.locationTypeFloorsPlnDay.groups].sort(), [...groups].sort());
+  // The director changes these amounts in the panel, so read them from the published settings.
+  const published = require('../pricing-rules.config.example.json').pricing.locationTypeFloorsPlnDay;
+  const { city, airport } = published.minimumRatesByKind;
+  const airportLong = published.airportMinimumRate8To20PlnDay;
+  for (const amount of [city, airport, airportLong]) assert.ok(amount > 0, 'published minimum must be positive');
   for (const group of groups) {
-    for (const [days, minimum] of [[1, 22], [7, 22], [8, 70], [20, 70], [21, 0]]) {
+    for (const [days, minimum] of [[1, airport], [7, airport], [8, airportLong], [20, airportLong], [21, 0]]) {
       assert.equal(resolveLocationTypeFloorPlnDay('airport', days, production, group), minimum);
     }
-    assert.equal(resolveLocationTypeFloorPlnDay('city', 7, production, group), 40);
-    assert.equal(resolveLocationTypeFloorPlnDay('city', 8, production, group), 40);
+    assert.equal(resolveLocationTypeFloorPlnDay('city', 7, production, group), city);
+    assert.equal(resolveLocationTypeFloorPlnDay('city', 8, production, group), city);
+  }
+  // Fixed amounts keep the switch visible even if the director sets both airport bands to the same value.
+  const fixed = { ...production, locationTypeFloorsPlnDay: { ...published, minimumRatesByKind: { city: 40, airport: 22 }, airportMinimumRate8To20PlnDay: 70 } };
+  for (const [kind, days, minimum] of [['airport', 7, 22], ['airport', 8, 70], ['city', 7, 40], ['city', 8, 40]]) {
+    assert.equal(resolveLocationTypeFloorPlnDay(kind, days, fixed, 'CDMV'), minimum);
   }
 });
 
