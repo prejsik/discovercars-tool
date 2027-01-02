@@ -92,7 +92,7 @@ for (const [name, definition] of [...Object.entries(pipeline.jobs), ['publicatio
 assert.doesNotMatch(workflow.split('\njobs:')[0], /\n  push:/);
 assert.doesNotMatch(workflow.split('\njobs:')[0], /\nconcurrency:/);
 assert.match(ci, /\n  push:/);
-assert.match(ci, /npm run test:all/);
+assert.match(ci, /run-parallel\.js test:all:serial/);
 assert.doesNotMatch(ci, /TELEGRAM|deploy-pages|pages: write/);
 assert.match(job('gate'), /group: discovercars-schedule-claim/);
 assert.match(job('prepare'), /node src\/scrapeScope\.js/);

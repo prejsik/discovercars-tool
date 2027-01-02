@@ -43,7 +43,10 @@ jobs:
         id: excel
         if: matrix.shard == '1/4' && github.event_name == 'pull_request'
         run: node tests/excel-test-needed.js >> "$GITHUB_OUTPUT"
+      # The Excel test is pure Python and the Node built into the machine can start it. Starting npm
+      # for the first time takes up to 5 s, so that machine does without it.
       - uses: actions/setup-node@v4
+        if: matrix.shard != '1/4'
         with:
           node-version: '22'
       - uses: actions/setup-python@v5
@@ -58,8 +61,8 @@ jobs:
           BROWSER: ${{ matrix.shard != '1/4' }}
         run: |
           python -m pip install 'openpyxl>=3.1,<4' > "$RUNNER_TEMP/pip.log" 2>&1 & pip_pid=$!
-          npm ci --no-audit --no-fund
           if [[ "$BROWSER" == true ]]; then
+            npm ci --no-audit --no-fund
             for attempt in 1 2 3; do
               if timeout --kill-after=15s 180s npx playwright install chromium --only-shell; then break; fi
               if (( attempt == 3 )); then exit 1; fi
@@ -67,7 +70,7 @@ jobs:
             done
           fi
           wait "$pip_pid" || { cat "$RUNNER_TEMP/pip.log"; exit 1; }
-      - run: npm run test:all
+      - run: node tests/run-parallel.js test:all:serial
         if: steps.excel.outputs.needed != 'false'
         env:
           SHARD: ${{ matrix.shard }}
