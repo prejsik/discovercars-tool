@@ -72,9 +72,15 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
 
+  # Each half fills the four cores of one machine, so they run on two.
+  # No npm cache here either: restoring its 107 MB takes as long as the download.
   panel:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [unit, deploy]
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
@@ -82,10 +88,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            rules-panel/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -97,13 +99,8 @@ jobs:
           npm ci --no-audit --no-fund --prefix rules-panel
           wait "$pip_pid" || { cat "$RUNNER_TEMP/pip.log"; exit 1; }
           wait "$root_pid" || { cat "$RUNNER_TEMP/root.log"; exit 1; }
-      # The worker checks serve the built page, so they follow the build; the unit tests need neither.
-      - name: Unit tests next to the build, deployment and worker checks
-        shell: bash
-        run: |
-          npm --prefix rules-panel test > "$RUNNER_TEMP/unit.log" 2>&1 & unit_pid=$!
-          status=0
-          { npm --prefix rules-panel run check:deploy && npm --prefix rules-panel run test:worker; } || status=1
-          wait "$unit_pid" || status=1
-          cat "$RUNNER_TEMP/unit.log"
-          exit "$status"
+      - if: matrix.check == 'unit'
+        run: npm --prefix rules-panel test
+      # The worker checks serve the built page, so they follow the build.
+      - if: matrix.check == 'deploy'
+        run: npm --prefix rules-panel run check:deploy && npm --prefix rules-panel run test:worker

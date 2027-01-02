@@ -144,8 +144,13 @@ def build_minimal_workbook(path, rows):
 
 
 def expected_production_floor_rates(group, zone, pickup_date, rates, config):
-    return tuple(max(rate, get_mandatory_correction_floor(zone, group, low, high, config, pickup_date)[0] or 0)
-                 for rate, (low, high) in zip(rates, ((1, 1), (2, 2), (3, 4), (5, 7), (8, 20), (21, 35))))
+    """`config` comes from production_policy(): its "_expected_floors" keeps each answer, asked for several times per row."""
+    key = group, zone, pickup_date
+    if key not in config["_expected_floors"]:
+        config["_expected_floors"][key] = [
+            get_mandatory_correction_floor(zone, group, low, high, config, pickup_date)[0] or 0
+            for low, high in ((1, 1), (2, 2), (3, 4), (5, 7), (8, 20), (21, 35))]
+    return tuple(map(max, rates, config["_expected_floors"][key]))
 
 
 def expected_approved_floor_rates(group, zone, pickup_date, rates):
@@ -529,6 +534,7 @@ def production_policy():
         "_mandatory_scoped_floors": engine.get_mandatory_scoped_floors(config),
         "_location_type_floors": engine.get_location_type_floors(config),
         "_location_type_allowed_groups": engine.resolve_apply_groups(config, None),
+        "_expected_floors": {},
     }
 
 
