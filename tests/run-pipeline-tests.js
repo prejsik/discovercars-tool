@@ -29,7 +29,8 @@ assert.deepEqual(Object.keys(pipeline.jobs), ['gate', 'prepare', 'collect', 'scr
 assert.equal(pipeline.env.SCHEDULE_ROLLING_DAYS, '45');
 assert.equal(pipeline.jobs.prepare.needs, 'gate');
 assert.equal(pipeline.jobs.collect.needs, 'prepare');
-assert.equal(pipeline.jobs.collect.strategy['max-parallel'], 3);
+assert.equal(pipeline.jobs.collect.strategy['max-parallel'], 4);
+assert.match(pipeline.jobs.prepare.steps.find(step => step.id === 'collection-plan').run, /--shard-count=4 /);
 assert.equal(pipeline.jobs.collect.strategy['fail-fast'], false);
 assert.deepEqual(pipeline.jobs.scrape.needs, ['gate', 'prepare', 'collect']);
 assert.match(pipeline.jobs.scrape.if, /always\(\)/);

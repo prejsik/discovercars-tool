@@ -9,8 +9,8 @@ const { isScenarioCheckpointComplete, isChunkPayloadAttempted } = require("./exe
 const REPO_ROOT = path.resolve(__dirname, "..");
 const TTL_MS = 2 * 60 * 60 * 1000;
 const MERGE_TTL_MS = 12 * 60 * 60 * 1000;
-// Three runners with four pages each open as many DiscoverCars pages at once as price verification does.
-const MAX_SHARDS = 3;
+// Four runners with four pages each open 16 DiscoverCars pages at once; price verification opens 18.
+const MAX_SHARDS = 4;
 const DESCRIPTOR = "shard-descriptor.json";
 const METADATA = "shard-metadata.json";
 const CODE_FILES = [

@@ -289,7 +289,7 @@ jobs:
           SPEED_MODE: ${{ steps.options.outputs.speed_mode }}
         run: |
           node src/scrapeShards.js plan --scope=output/scrape-scope.json \
-            --run-id="$GITHUB_RUN_ID" --shard-count=3 --speed-mode="$SPEED_MODE" \
+            --run-id="$GITHUB_RUN_ID" --shard-count=4 --speed-mode="$SPEED_MODE" \
             --output=output/collection-plan.json
           node -e "const fs=require('fs'); const p=require('./output/collection-plan.json'); fs.appendFileSync(process.env.GITHUB_OUTPUT,'matrix='+JSON.stringify({shard:p.shards.map(s=>s.index)})+'\n');"
 
@@ -327,7 +327,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.prepare.outputs.collection_matrix || '{"shard":[1]}') }}
     steps:
       - name: Checkout repository
