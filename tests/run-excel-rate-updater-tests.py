@@ -1,13 +1,14 @@
 import gc
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 import openpyxl
 from openpyxl.comments import Comment
@@ -633,8 +634,8 @@ def expected_from_source(cutoff, unmapped_source_zones, coverage):
             "frozen_intervals": frozen_source_intervals, "unmapped_rows": expected_unmapped_rows}
 
 
-def check_review_workbook(path, source, cutoff, expected_pickup_end, unmapped_source_zones):
-    """Every check of the saved review workbook; returns its row count and tariff for the comparison with the import."""
+def check_review_workbook(path, source, cutoff, expected_pickup_end, unmapped_source_zones, with_tariff):
+    """Every check of the saved review workbook; returns its row count and, if asked, its tariff to compare with the import."""
     production_config, production_floor_config = production_policy()
     fixed_import_zones = set(production_config["fixed_import_zones"])
     frozen_source_intervals = source["frozen_intervals"]
@@ -650,7 +651,7 @@ def check_review_workbook(path, source, cutoff, expected_pickup_end, unmapped_so
     assert_equal(header_rows_snapshot(baseline_real_ws), source["snapshot"],
                  "Sheet1 rows 1-4 values and formatting")
     assert_declared_range(path, baseline_real_ws, "review file declares all its rows")
-    review_tariff = daily_tariff(baseline_real_workbook)
+    review_tariff = daily_tariff(baseline_real_workbook) if with_tariff else None
     pickup_dates = []
     pickup_ends = []
     frozen_output_rates = {}
@@ -705,12 +706,24 @@ def check_import_workbook(path, before_snapshot):
     return import_rows, import_tariff
 
 
+def same_sheet_bytes(review_path, import_path):
+    """True when both files store the same Sheet1 and styles, so a check of one of them covers the other."""
+    parts = []
+    for path in (review_path, import_path):
+        with zipfile.ZipFile(path) as package:
+            strings = [package.read(name) for name in package.namelist() if name == "xl/sharedStrings.xml"]
+            # Only the review file has comments on its rates, and so a link to their drawing.
+            sheet = re.sub(rb"<legacyDrawing [^>]*/>", b"", package.read("xl/worksheets/sheet1.xml"))
+            parts.append((sheet, package.read("xl/styles.xml"), strings))
+    return parts[0] == parts[1]
+
+
 # GOOD TEST: caught an import file above the size limit in CI (12.2026).
 def test_production_baseline():
     """The full production workbook: the slowest case, independent of the fixture cases.
 
-    Reading the 60 000 row files takes as long as the export itself, so the source is read during the export
-    and the review file is checked in a second process while the export still writes the import file."""
+    Reading a 60 000 row file takes as long as the export itself, so the source is read during the export, and
+    the import file is read only when its sheet differs from the review file (with merged ranges it does)."""
     gc.disable()  # millions of live cells and no cycles to free: collecting only makes each read a quarter slower
     production_config, _ = production_policy()
     covered_zones = set().union(*production_config["location_zones"].values())
@@ -734,25 +747,15 @@ def test_production_baseline():
         baseline_real_output_path = tmpdir / "baseline-real-recommendations.xlsx"
         baseline_real_import_path = tmpdir / "baseline-real-import.xlsx"
         baseline_real_recommendations_path.write_text(json.dumps({"recommendations": []}), encoding="utf-8")
-        save_import = engine.save_import_ready_workbook
-        review_jobs = []
-
-        def check_review_and_save_import(*args, **kwargs):
-            # The engine calls this once the review file is complete on disk.
-            review_jobs.append(pool.submit(check_review_workbook, baseline_real_output_path, source_job.result(), cutoff,
-                                           expected_pickup_end, unmapped_source_zones))
-            return save_import(*args, **kwargs)
-
-        with patch.object(engine, "save_import_ready_workbook", check_review_and_save_import):
-            baseline_real_summary = apply_updates(
-                workbook_path=REAL_WORKBOOK,
-                recommendations_path=baseline_real_recommendations_path,
-                output_path=baseline_real_output_path,
-                config=production_config,
-                cli_groups=None,
-                dry_run=False,
-                import_output_path=baseline_real_import_path,
-            )
+        baseline_real_summary = apply_updates(
+            workbook_path=REAL_WORKBOOK,
+            recommendations_path=baseline_real_recommendations_path,
+            output_path=baseline_real_output_path,
+            config=production_config,
+            cli_groups=None,
+            dry_run=False,
+            import_output_path=baseline_real_import_path,
+        )
         assert_equal(baseline_real_summary["change_count"], baseline_real_summary["mandatory_zone_floor_change_count"]
                      + baseline_real_summary["mandatory_group_floor_change_count"],
                      "empty recommendations only enforce approved zone and class minima without market changes")
@@ -760,9 +763,18 @@ def test_production_baseline():
                      "mandatory floor correction never lowers baseline prices")
         assert all(row["status"] != "FAIL" for row in baseline_real_summary["validation"]), baseline_real_summary["validation"]
         assert_equal(baseline_real_summary["max_import_rows"], None, "real workbook has no row limit")
-        import_rows, import_tariff = check_import_workbook(baseline_real_import_path, source_job.result()["snapshot"])
-        [review_job] = review_jobs
-        review_row_count, review_tariff = review_job.result()
+        source = source_job.result()
+        import_job = None
+        if not same_sheet_bytes(baseline_real_output_path, baseline_real_import_path):
+            import_job = pool.submit(check_import_workbook, baseline_real_import_path, source["snapshot"])
+        review_row_count, review_tariff = check_review_workbook(
+            baseline_real_output_path, source, cutoff, expected_pickup_end, unmapped_source_zones, import_job is not None)
+        if import_job:
+            import_rows, import_tariff = import_job.result()
+        else:
+            imported = openpyxl.load_workbook(baseline_real_import_path, read_only=True)
+            import_rows, import_tariff = imported["Sheet1"].max_row, review_tariff
+            imported.close()
         compaction = baseline_real_summary["import_compaction"]
         if production_config.get("compact_import_ranges"):
             assert_equal(review_row_count, compaction["source_row_count"],
@@ -2625,7 +2637,6 @@ def _workbook_exact_snapshot(path: Path) -> dict:
 
 def _build_shared_strings_workbook(path: Path) -> None:
     """Build a minimal Sheet1 workbook with x: prefix, sharedStrings.xml, and numFmtId=164 ('')."""
-    import zipfile
 
     with zipfile.ZipFile(ROOT / "input/mm-cars-rental-rates-inclusive-fp.xlsx", "r") as zin:
         s1_str = zin.read("xl/worksheets/sheet1.xml").decode("utf-8")
@@ -2909,7 +2920,6 @@ def test_fast_io_and_parity():
         #    _fast_set_cell_value ERROR_CODES + >32767 truncation, nan/inf guard, BytesIO + export,
         #    freeze_panes reuse guard, and preserve_pickup_date_ranges comment clearing on seg_idx==0.
         import io
-        import zipfile
 
         # GOOD TEST: caught the fast reader decoding group names differently from openpyxl (30.12.2026).
         # 5a. sharedStrings escape decoding parity (_x005F_ and _x0041_ match openpyxl.reader.strings)
