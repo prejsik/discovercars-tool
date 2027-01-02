@@ -69,7 +69,7 @@ function pricedPayload(rates = [["MM Cars Rental", 50], ["Budget", 100], ["Avis"
   const location = "Warsaw Chopin Airport (WAW)";
   const { pricing } = require("./pricing_test_fixtures");
   const pricingOptions = { ...pricing, brokerMarkupCalibration: mergeBrokerMarkupCalibration(
-    pricing.brokerMarkupCalibration, require("../input/broker-markup-frozen.json")) };
+    pricing.brokerMarkupCalibration, require("./fixtures/broker-markup-2026-09-30.json")) };
   const list = rates.map(([provider, rate]) => ({ provider_name: provider, total_price: rate * 2,
     rental_days: 2, currency: "PLN", transmission: "automatic" }));
   const view = { top_3: list.slice(0, 3), mm_cars_rental: list.find((offer) => offer.provider_name === "MM Cars Rental") };
