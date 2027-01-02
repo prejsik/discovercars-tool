@@ -13,10 +13,10 @@
       "minDays": 1,
       "maxDays": 20,
       "minimumRatesByKind": {
-        "city": 40,
-        "airport": 22
+        "city": 41,
+        "airport": 21
       },
-      "airportMinimumRate8To20PlnDay": 70
+      "airportMinimumRate8To20PlnDay": 76
     },
     "mandatoryGroupFloorsPlnDay": {
       "PDAH": [
